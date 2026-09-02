@@ -12,6 +12,7 @@ import type {
 	RunRecord,
 	RunSummary,
 } from "../src/core/types.ts";
+import { sectionsOf } from "../src/extract/headings.ts";
 import { renderPage } from "../src/output/page.ts";
 import {
 	commitStagedOutput,
@@ -101,8 +102,12 @@ export function testPage(
 		qualityReasons: [],
 		outputPath: "guide.md",
 	};
-	const rendered = renderPage(base);
-	return { ...base, rendered, outputHash: hashContent(rendered) };
+	return {
+		...base,
+		rendered: renderPage(base),
+		outputHash: hashContent(markdown),
+		sections: sectionsOf(markdown),
+	};
 }
 
 export function testFailure(overrides: Partial<PageFailure> = {}): PageFailure {

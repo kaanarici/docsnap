@@ -44,8 +44,6 @@ export type PriorPage = Omit<
 	sourceHash?: string;
 	extractorVersion?: string;
 	links?: string[];
-	linksCount?: number;
-	linksTruncated?: true;
 };
 
 export type PriorState = {
@@ -118,8 +116,6 @@ export function conditionalRequestForPrior(
 	if (
 		!record ||
 		record.byteSource === "chrome" ||
-		record.linksTruncated ||
-		(record.linksCount ?? 0) > (record.links?.length ?? 0) ||
 		(!record.etag && !record.lastModified)
 	) {
 		return undefined;
@@ -149,10 +145,10 @@ export async function recoverPriorPage(
 	const { outputHash, sourceHash, extractorVersion } = prior;
 	if (!outputHash || !sourceHash || !extractorVersion) return undefined;
 	const rendered = await readPriorOutput(config, prior.outputPath);
-	if (!rendered || hashContent(rendered) !== outputHash) return undefined;
+	if (!rendered) return undefined;
+	const markdown = markdownFromRendered(rendered);
+	if (hashContent(markdown) !== outputHash) return undefined;
 	const {
-		linksCount: _linksCount,
-		linksTruncated: _linksTruncated,
 		outputHash: _outputHash,
 		sourceHash: _sourceHash,
 		extractorVersion: _extractorVersion,
@@ -163,7 +159,7 @@ export async function recoverPriorPage(
 		sourceHash,
 		extractorVersion,
 		links: record.links ?? [],
-		markdown: markdownFromRendered(rendered),
+		markdown,
 		fetchedAt:
 			record.fetchedAt ?? updates.fetchedAt ?? new Date().toISOString(),
 	};
@@ -285,9 +281,6 @@ function parseReusablePrior(
 	};
 	if (isJsonString(value["fetchedAt"])) record.fetchedAt = value["fetchedAt"];
 	if (value["wasSeed"] === true) record.wasSeed = true;
-	if (value["linksTruncated"] === true) record.linksTruncated = true;
-	if (isJsonNumber(value["linksCount"]))
-		record.linksCount = value["linksCount"];
 	for (const key of [
 		"outputHash",
 		"sourceHash",

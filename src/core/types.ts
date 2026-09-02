@@ -222,7 +222,19 @@ export type PageSuccess = PageBase & {
 
 export type PathedPage = PageSuccess & { outputPath: string };
 
-export type PageOutput = PathedPage & { rendered: string; outputHash: string };
+// One heading and the text beneath it, with an estimated token count.
+export type PageSection = {
+	heading: string;
+	id: string;
+	level: number;
+	tokens: number;
+};
+
+export type PageOutput = PathedPage & {
+	rendered: string;
+	outputHash: string;
+	sections: PageSection[];
+};
 
 export type PageFailure = PageBase & {
 	ok: false;

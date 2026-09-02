@@ -1,4 +1,5 @@
 import { wordCount } from "../core/text.ts";
+import { headingIdFor } from "./headings.ts";
 import {
 	codeBlock,
 	inlineMarkdown,
@@ -29,6 +30,8 @@ import {
 } from "./structured-fallback-shared.ts";
 
 type OutputState = { chars: number; truncated: boolean };
+
+const anchorId = /^[\w.:@+-]+$/u;
 
 export function structuredFallback(document: Document, baseUrl: string) {
 	const root = document.body ?? document.documentElement;
@@ -152,7 +155,15 @@ function renderElement(
 	budget: VisitBudget,
 ) {
 	if (isHeading(tag)) {
-		return `${"#".repeat(Number(tag[1]))} ${inlineMarkdown(element, baseUrl, budget).trim()}`;
+		const text = inlineMarkdown(element, baseUrl, budget).trim();
+		const id = headingIdFor(element);
+		return `${"#".repeat(Number(tag[1]))} ${text}${id ? ` {#${id}}` : ""}`;
+	}
+	// An empty span or anchor with an id is a link target (Sphinx labels,
+	// module targets); keep it so fragment links to it resolve.
+	if ((tag === "span" || tag === "a") && !element.textContent?.trim()) {
+		const id = element.getAttribute("id") ?? element.getAttribute("name");
+		return id && anchorId.test(id) ? `<a id="${id}"></a>` : undefined;
 	}
 	const common = commonBlock(element, tag, baseUrl, budget);
 	if (common !== undefined) return common;
@@ -203,7 +214,8 @@ function renderDefinitionList(
 			skipDefinitionLists: true,
 		}).trim();
 		if (tag === "dt") {
-			if (text) lines.push(`**${text}**`);
+			const id = child.getAttribute("id");
+			if (text) lines.push(`**${text}**${id ? ` {#${id}}` : ""}`);
 			for (
 				let sibling = child.nextElementSibling;
 				sibling && tagName(sibling) === "dd";

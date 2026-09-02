@@ -29,7 +29,8 @@ export function titleFromContent(
 function cleanTitle(value: string | undefined): string | undefined {
 	return (
 		value
-			?.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+			?.replace(/\s*\{#[^}\s]+\}\s*$/, "")
+			.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
 			.replace(/[`*_]+/g, "")
 			?.replace(/\s*¶\s*$/u, "")
 			.replace(/([a-z])((?:Deprecated|Beta|Preview))$/u, "$1 $2")

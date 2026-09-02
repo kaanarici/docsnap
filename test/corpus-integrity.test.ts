@@ -21,11 +21,14 @@ import {
 } from "./fixtures.ts";
 
 describe("corpus integrity", () => {
-	test("keeps page frontmatter limited to source metadata", () => {
+	test("keeps page frontmatter to provenance fields", () => {
 		const page = testPage();
 		expect(page.rendered).toContain('url: "https://docs.example.com/guide"');
+		expect(page.rendered).toContain(`source_hash: "${page.sourceHash}"`);
+		expect(page.rendered).toContain('captured_at: "2026-01-01T00:00:00.000Z"');
+		expect(page.rendered).toMatch(/^docsnap: "\d+\.\d+\.\d+"$/m);
+		expect(page.rendered).not.toContain("source_url:");
 		expect(page.rendered).not.toContain("contentHash:");
-		expect(page.rendered).not.toContain("fetchedAt:");
 		expect(page.rendered).not.toContain("extractor:");
 		expect(page.rendered).not.toContain("redirects:");
 	});
@@ -122,8 +125,8 @@ describe("corpus integrity", () => {
 		expect(entry.links).toEqual(["https://docs.example.com/public"]);
 	});
 
-	test("refetches pages whose persisted discovery links were truncated", async () => {
-		const root = await tempDir("prior-truncated-links");
+	test("keeps every discovered link so a prior page can be revalidated", async () => {
+		const root = await tempDir("prior-links");
 		const links = Array.from(
 			{ length: 500 },
 			(_, index) => `https://docs.example.com/${index}/${"x".repeat(80)}`,
@@ -134,9 +137,17 @@ describe("corpus integrity", () => {
 		await writeRunMetadata([page], summary, config);
 		const prior = await loadPrior(config);
 		expect(prior.enabled).toBe(true);
-		expect(
-			conditionalRequestForPrior(prior, { url: page.url }),
-		).toBeUndefined();
+		expect(prior.records[0]?.links).toHaveLength(500);
+		expect(conditionalRequestForPrior(prior, { url: page.url })).toMatchObject({
+			etag: '"v1"',
+		});
+		const entry = JSON.parse(
+			(await readFile(join(root, runFiles.manifest), "utf8")).trim(),
+		);
+		expect(entry.links).toHaveLength(500);
+		expect(entry.sections).toEqual([
+			{ heading: "Guide", id: "guide", level: 1, tokens: expect.any(Number) },
+		]);
 	});
 
 	test("keeps maximum-run manifests inside the read limit", async () => {
@@ -161,10 +172,8 @@ describe("corpus integrity", () => {
 			(await readFile(join(root, runFiles.manifest), "utf8")).split("\n")[0] ??
 				"{}",
 		);
-		expect(entry).toMatchObject({
-			linksCount: links.length,
-			linksTruncated: true,
-		});
+		expect(entry.links).toHaveLength(links.length);
+		expect(entry.linksTruncated).toBeUndefined();
 	});
 
 	test("bounds prior metadata before parsing", async () => {

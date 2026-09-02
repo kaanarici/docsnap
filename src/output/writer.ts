@@ -272,9 +272,8 @@ const manifestKeyOrder = [
 	"byteSource",
 	"qualityReasons",
 	"redirects",
+	"sections",
 	"links",
-	"linksCount",
-	"linksTruncated",
 	"error",
 	"failureKind",
 ];
@@ -302,37 +301,21 @@ type ManifestCollections = {
 	qualityReasons: string[];
 };
 
+// Every public link a page carries is kept, so manifest.jsonl doubles as
+// the corpus link graph.
 function compactManifestFields<T extends ManifestCollections>(record: T) {
 	const { links, aliases = [], redirects, qualityReasons, ...fields } = record;
-	const validLinks = publicManifestUrls(links);
-	const boundedLinks = boundedManifestUrls(validLinks);
 	return {
 		...fields,
-		links: boundedLinks,
+		links: publicManifestUrls(links),
 		aliases: aliases.length ? aliases : undefined,
 		redirects: redirects.length ? redirects : undefined,
 		qualityReasons: qualityReasons.length ? qualityReasons : undefined,
-		linksCount:
-			boundedLinks.length < validLinks.length ? validLinks.length : undefined,
-		linksTruncated: boundedLinks.length < validLinks.length ? true : undefined,
 	};
 }
 
 function publicManifestUrls(values: readonly string[]) {
 	return values.filter((value) => !validatePublicHttpUrl(value));
-}
-
-function boundedManifestUrls(value: readonly string[]) {
-	const output: string[] = [];
-	let bytes = 2;
-	for (const item of value) {
-		const next =
-			Buffer.byteLength(JSON.stringify(item)) + (output.length ? 1 : 0);
-		if (bytes + next > 1_536) break;
-		output.push(item);
-		bytes += next;
-	}
-	return output;
 }
 
 async function stagedRemoval(

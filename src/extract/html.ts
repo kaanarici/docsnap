@@ -28,6 +28,7 @@ import {
 } from "./content.ts";
 import { parseWithDefuddle } from "./defuddle.ts";
 import { extractDocument } from "./document.ts";
+import { headingIdMap } from "./headings.ts";
 import { extractInlineState } from "./inline-state.ts";
 import { scriptBlocks } from "./inline-state-scan.ts";
 import {
@@ -292,6 +293,7 @@ async function extractArticleHtml(
 	if (document.querySelectorAll("*").length > maxDefuddleElements) {
 		return htmlFallback(document, result, title, canonical);
 	}
+	const headingIds = headingIdMap(document);
 	const parsed = await parseWithDefuddle(document, result.finalUrl);
 	if (parsed?.content.trim()) {
 		const parsedTitle = title || parsed.title;
@@ -316,6 +318,7 @@ async function extractArticleHtml(
 		}
 		const article = extractedBody(markdown, "html", parsedTitle, canonical);
 		article.engine = "defuddle";
+		article.headingIds = headingIds;
 		return article;
 	}
 	return htmlFallback(freshDocument(result.body), result, title, canonical);

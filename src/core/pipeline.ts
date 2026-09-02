@@ -5,6 +5,7 @@ import { type CapturePlan, planCapture } from "../discover/plan.ts";
 import { loadRobots } from "../discover/robots.ts";
 import { seedInputUrl } from "../discover/seed.ts";
 import { normalizeUrl, pathAllowed } from "../discover/url.ts";
+import { sectionsOf } from "../extract/headings.ts";
 import { createExtractionPool, type ExtractionPool } from "../extract/pool.ts";
 import { isLowQuality } from "../extract/quality.ts";
 import { fetchMany } from "../fetch/candidate.ts";
@@ -18,7 +19,6 @@ import {
 	conditionalRequestForPrior,
 	loadPrior,
 	type PriorState,
-	readPriorOutput,
 	recoverPriorPage,
 	resolvePriorOutputPath,
 } from "../output/prior.ts";
@@ -562,22 +562,25 @@ async function materializeOutputs(
 			key: () => "output",
 		},
 		async (record) => {
+			// A page whose source and extracted content match the prior run keeps
+			// its original capture time, so unchanged pages render identically.
 			const previous = prior.enabled ? prior.find(record) : undefined;
-			let fetchedAt = record.fetchedAt;
-			const rendered = renderPage(record);
-			if (
-				previous?.fetchedAt &&
+			const unchanged =
+				previous?.fetchedAt !== undefined &&
 				previous.outputPath === record.outputPath &&
 				previous.contentHash === record.contentHash &&
-				(await readPriorOutput(config, previous.outputPath)) === rendered
-			) {
-				fetchedAt = previous.fetchedAt;
-			}
+				previous.sourceHash === record.sourceHash;
+			const dated = unchanged
+				? { ...record, fetchedAt: previous.fetchedAt! }
+				: record;
+			// outputHash covers the Markdown body as written, after link
+			// rewriting and without the frontmatter, so capture time never
+			// changes it.
 			return {
-				...record,
-				fetchedAt,
-				rendered,
-				outputHash: hashContent(rendered),
+				...dated,
+				rendered: renderPage(dated),
+				outputHash: hashContent(dated.markdown),
+				sections: sectionsOf(dated.markdown),
 			};
 		},
 	);

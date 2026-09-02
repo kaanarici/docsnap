@@ -1,0 +1,200 @@
+import { expect, onTestFinished, test } from "bun:test";
+import { readFile } from "node:fs/promises";
+import { parseHTML } from "linkedom";
+import { buildPipelineConfig } from "../src/core/config.ts";
+import { runPipeline } from "../src/core/pipeline.ts";
+import {
+	annotateHeadings,
+	estimateTokens,
+	headingIdFor,
+	sectionsOf,
+	slugify,
+} from "../src/extract/headings.ts";
+import { extractPage } from "../src/extract/html.ts";
+import { okFetch, setTestEnv, tempDir } from "./fixtures.ts";
+
+test("slugs headings the way Markdown renderers do", () => {
+	expect(slugify("Hello, World!")).toBe("hello-world");
+	expect(slugify("`useState` hook")).toBe("usestate-hook");
+	expect(slugify("[Link](https://x.test) text")).toBe("link-text");
+	expect(slugify("Café menu")).toBe("café-menu");
+	expect(slugify("Usage {#custom}")).toBe("usage");
+});
+
+test("annotates headings outside code fences with unique ids", () => {
+	const markdown = [
+		"# Title",
+		"",
+		"## Usage",
+		"",
+		"```",
+		"# not a heading",
+		"```",
+		"",
+		"## Usage",
+		"",
+		"### Custom {#my-id}",
+	].join("\n");
+	expect(annotateHeadings(markdown)).toBe(
+		[
+			"# Title {#title}",
+			"",
+			"## Usage {#usage}",
+			"",
+			"```",
+			"# not a heading",
+			"```",
+			"",
+			"## Usage {#usage-2}",
+			"",
+			"### Custom {#my-id}",
+		].join("\n"),
+	);
+	expect(
+		annotateHeadings(
+			"## API Reference",
+			new Map([["api reference", "api-ref"]]),
+		),
+	).toBe("## API Reference {#api-ref}");
+});
+
+test("splits pages into sections with token estimates", () => {
+	const sections = sectionsOf(
+		"Intro text before any heading.\n\n# Title {#title}\n\nSome words here.\n\n## Usage {#usage}\n\n```js\nconst x = 1;\n```\n",
+	);
+	expect(
+		sections.map(({ heading, id, level }) => [heading, id, level]),
+	).toEqual([
+		["", "", 0],
+		["Title", "title", 1],
+		["Usage", "usage", 2],
+	]);
+	expect(sections.every((section) => section.tokens > 0)).toBe(true);
+	expect(estimateTokens("Hello world.")).toBe(3);
+	expect(estimateTokens("configuration")).toBe(3);
+	expect(estimateTokens("a.b(c)")).toBe(6);
+});
+
+test("takes heading ids from the element, its anchor, or its section", () => {
+	const { document } = parseHTML(
+		`<section id="chainmap-objects"><h2>ChainMap objects<a class="headerlink" href="#chainmap-objects">¶</a></h2></section><h3 id="own">Own</h3><h4><a href="#linked">Linked</a></h4><div id="wrapper"><h5>Wrapped</h5></div><h6>Plain</h6>`,
+	);
+	const ids = [...document.querySelectorAll("h2,h3,h4,h5,h6")].map((heading) =>
+		headingIdFor(heading),
+	);
+	expect(ids).toEqual([
+		"chainmap-objects",
+		"own",
+		"linked",
+		"wrapper",
+		undefined,
+	]);
+});
+
+test("writes source ids from structured and article extraction", async () => {
+	const prose =
+		"Container datatypes offer alternatives to the general purpose built-in containers. ".repeat(
+			6,
+		);
+	const [docs] = await extractPage({
+		source: "seed",
+		wasSeed: true,
+		result: okFetch(
+			"https://docs.example.com/library/collections.html",
+			`<html><head><meta name="generator" content="Sphinx 7.0"><title>collections</title></head><body><div class="body"><section id="module-collections"><h1>collections — Container datatypes</h1><p>${prose}</p><section id="chainmap-objects"><h2>ChainMap objects<a class="headerlink" href="#chainmap-objects">¶</a></h2><p>A <a href="#collections.ChainMap">ChainMap</a> groups mappings.</p><dl class="py class"><dt id="collections.ChainMap">class collections.ChainMap(maps)</dt><dd><p>Groups multiple dicts together to create a single view.</p></dd></dl></section></section></div></body></html>`,
+		),
+	});
+	if (!docs.ok) throw new Error(docs.error);
+	expect(docs.title).toBe("collections — Container datatypes");
+	expect(docs.markdown).toContain(
+		"# collections — Container datatypes {#module-collections}",
+	);
+	expect(docs.markdown).toContain("## ChainMap objects {#chainmap-objects}");
+	expect(docs.markdown).toContain(
+		"**class collections.ChainMap(maps)** {#collections.ChainMap}",
+	);
+	expect(docs.markdown).toContain("[ChainMap](#collections.ChainMap)");
+
+	const [article] = await extractPage({
+		source: "seed",
+		wasSeed: true,
+		result: okFetch(
+			"https://blog.example.com/hashing",
+			`<html><head><title>Why hashing matters</title></head><body><article><h1>Why hashing matters</h1><p>${"Hash-verified documentation lets agents trust a local corpus after a capture run. ".repeat(4)}</p><h2 id="drift-detection">Drift detection</h2><p>${"Each page records a content hash so later refreshes can detect drift without rereading every file. ".repeat(4)}</p></article></body></html>`,
+		),
+	});
+	if (!article.ok) throw new Error(article.error);
+	expect(article.extractor).toBe("html");
+	expect(article.markdown).toContain("## Drift detection {#drift-detection}");
+});
+
+test("keeps empty label anchors so cross-references resolve", async () => {
+	const [record] = await extractPage({
+		source: "seed",
+		wasSeed: true,
+		result: okFetch(
+			"https://docs.example.com/reference/compound.html",
+			`<html><head><meta name="generator" content="Sphinx 7.0"></head><body><div class="body"><section id="compound-statements"><span id="module-compound"></span><h1>Compound statements</h1><p>${"Compound statements contain groups of other statements. ".repeat(6)}</p><span id="with"></span><section id="the-with-statement"><h2>The with statement<a class="headerlink" href="#the-with-statement">¶</a></h2><p>${"The with statement wraps a block with a context manager. ".repeat(4)}</p></section></section></div></body></html>`,
+		),
+	});
+	if (!record.ok) throw new Error(record.error);
+	expect(record.markdown).toContain('<a id="module-compound"></a>');
+	expect(record.markdown).toContain('<a id="with"></a>');
+	expect(record.markdown).toContain(
+		"## The with statement {#the-with-statement}",
+	);
+});
+
+test("fragment links between captured pages resolve to written ids", async () => {
+	const server = Bun.serve({
+		port: 0,
+		hostname: "127.0.0.1",
+		fetch(request) {
+			const path = new URL(request.url).pathname;
+			if (path === "/robots.txt")
+				return new Response("User-agent: *\nAllow: /\n");
+			const html = (body: string) =>
+				new Response(
+					`<html><head><meta name="generator" content="Sphinx 7.0"></head><body><div class="body">${body}</div></body></html>`,
+					{ headers: { "content-type": "text/html" } },
+				);
+			if (path === "/docs/")
+				return html(
+					`<section id="index"><h1>Index</h1><p>${"Start with the containers chapter. ".repeat(8)}</p><p>See <a href="/docs/collections#chainmap-objects">ChainMap objects</a> and <a href="/docs/collections#collections.Counter">Counter</a>.</p></section>`,
+				);
+			if (path === "/docs/collections")
+				return html(
+					`<section id="collections"><h1>Collections</h1><p>${"Specialized container datatypes. ".repeat(8)}</p><section id="chainmap-objects"><h2>ChainMap objects</h2><p>${"A ChainMap groups multiple dicts. ".repeat(4)}</p></section><dl><dt id="collections.Counter">class collections.Counter</dt><dd><p>Counts hashable objects.</p></dd></dl></section>`,
+				);
+			return new Response("missing", { status: 404 });
+		},
+	});
+	onTestFinished(() => server.stop(true));
+	const origin = server.url.origin;
+	setTestEnv("DOCSNAP_ALLOW_TEST_HOST", origin);
+	const outDir = await tempDir("fragments");
+	const result = await runPipeline(
+		buildPipelineConfig({
+			seedUrl: `${origin}/docs/`,
+			outDir,
+			max: 2,
+			cache: false,
+		}),
+	);
+	expect(result.summary).toMatchObject({ ok: true, written: 2 });
+	const index = await readFile(`${outDir}/index.md`, "utf8");
+	const target = await readFile(`${outDir}/collections.md`, "utf8");
+	expect(index).toContain("(./collections.md#chainmap-objects)");
+	expect(index).toContain("(./collections.md#collections.Counter)");
+	expect(target).toContain("{#chainmap-objects}");
+	expect(target).toContain("{#collections.Counter}");
+	const record = (await readFile(`${outDir}/manifest.jsonl`, "utf8"))
+		.trim()
+		.split("\n")
+		.map((line) => JSON.parse(line))
+		.find((entry) => entry.outputPath === "collections.md");
+	expect(record.sections.map((section: { id: string }) => section.id)).toEqual([
+		"collections",
+		"chainmap-objects",
+	]);
+});

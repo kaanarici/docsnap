@@ -92,11 +92,20 @@ docsnap/react-dev-reference/
 `summary.json` describes the run and carries `corpusHash`, a SHA-256 over every
 written page's path and output hash. `manifest.jsonl` records every page:
 output path, source URL, redirects, failures, `extractor` with
-`extractorVersion`, and three hashes. `sourceHash` is the fetched document
-bytes, or the decoded text for HTML and text pages. `contentHash` is the
-extracted Markdown before links to other captured pages are rewritten, so it
-changes only when the source changes. `outputHash` is the file as written. The
-remaining files are the captured Markdown.
+`extractorVersion`, every public link the page carries, `sections`, and three
+hashes. `sourceHash` is the fetched document bytes, or the decoded text for
+HTML and text pages. `contentHash` is the extracted Markdown before links to
+other captured pages are rewritten, so it changes only when the source
+changes. `outputHash` is the Markdown body as written, after link rewriting
+and without the frontmatter, so it does not depend on capture time.
+
+Every heading in a captured page ends with `{#id}`. The id is the one the
+source page used when it had one, so fragment links between captured pages
+resolve, and the heading's slug otherwise. `sections` lists each heading with
+its id, level, and an estimated token count for the text beneath it. Page
+frontmatter carries `title`, `url`, `source_url` when the bytes came from a
+Markdown alternate or a data route, `captured_at`, `source_hash`, and the
+`docsnap` version.
 
 Agents can inspect the corpus with ordinary file tools:
 

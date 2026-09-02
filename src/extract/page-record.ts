@@ -18,6 +18,7 @@ import {
 	isLoadingShellPlaceholder,
 	reportedNotFoundError,
 } from "./app-shell.ts";
+import { annotateHeadings } from "./headings.ts";
 import { cleanMarkdown } from "./markdown.ts";
 import { qualityReasons } from "./quality.ts";
 import { titleFromContent } from "./title.ts";
@@ -30,6 +31,8 @@ export type ExtractedBody = {
 	title?: string;
 	canonicalUrl?: string;
 	truncated?: boolean;
+	// Source heading ids for extractors that return Markdown without ids.
+	headingIds?: ReadonlyMap<string, string>;
 };
 
 export function recordFromExtracted(
@@ -38,8 +41,9 @@ export function recordFromExtracted(
 	kind: PageKind,
 ): PageRecord {
 	const { result, source, wasSeed } = input;
-	const markdown = cleanMarkdown(extracted.markdown);
-	const title = titleFromContent(markdown, extracted.title);
+	const cleaned = cleanMarkdown(extracted.markdown);
+	const title = titleFromContent(cleaned, extracted.title);
+	const markdown = annotateHeadings(cleaned, extracted.headingIds);
 	const shell = kind === "app-shell";
 	const emptyError = shell ? shellError : "empty content";
 	const fail = (error: string, failureKind: FailureKind) =>

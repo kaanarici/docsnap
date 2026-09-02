@@ -30,6 +30,7 @@ test("keeps the requested seed record on an identity collision", () => {
 		outputPath: seed.outputPath,
 		rendered: seed.rendered,
 		outputHash: seed.outputHash,
+		sections: seed.sections,
 	};
 	const summary = buildSummary(
 		[output],
