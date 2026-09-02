@@ -241,10 +241,54 @@ function boundedRunFile(file: string, body: string, maxBytes: number) {
 function manifestRecord(record: RunRecord) {
 	if (record.ok) {
 		const { markdown: _markdown, rendered: _rendered, ...fields } = record;
-		return compactManifestFields(fields);
+		return orderManifestFields(compactManifestFields(fields));
 	}
 	const { markdown: _markdown, ...fields } = record;
-	return compactManifestFields(fields);
+	return orderManifestFields(compactManifestFields(fields));
+}
+
+const manifestKeyOrder = [
+	"ok",
+	"url",
+	"finalUrl",
+	"status",
+	"source",
+	"wasSeed",
+	"kind",
+	"extractor",
+	"title",
+	"canonicalUrl",
+	"aliases",
+	"contentHash",
+	"outputHash",
+	"outputPath",
+	"fetchedAt",
+	"etag",
+	"lastModified",
+	"byteSource",
+	"qualityReasons",
+	"redirects",
+	"links",
+	"linksCount",
+	"linksTruncated",
+	"error",
+	"failureKind",
+];
+
+// Records reused from a prior manifest and records built fresh carry the
+// same fields in different property order; a fixed order keeps reruns
+// byte-stable.
+function orderManifestFields(record: Record<string, unknown>) {
+	const ordered: Record<string, unknown> = {};
+	for (const key of manifestKeyOrder) {
+		if (record[key] !== undefined) ordered[key] = record[key];
+	}
+	for (const key of Object.keys(record).sort()) {
+		if (!(key in ordered) && record[key] !== undefined) {
+			ordered[key] = record[key];
+		}
+	}
+	return ordered;
 }
 
 type ManifestCollections = {

@@ -547,79 +547,11 @@ export function fetchMany(
 	);
 }
 
-type CompletedFetch = {
-	id: number;
-	result: FetchedUrl;
-	origin: string;
-};
-
-export async function* fetchBatches(
-	urls: DiscoveredUrl[],
-	config: PipelineConfig,
-	conditionalFor?: (item: DiscoveredUrl) => ConditionalRequest | undefined,
-	allowUrl?: FetchUrlGate,
-): AsyncGenerator<FetchedUrl[]> {
-	const queue = [...urls];
-	const active = new Map<number, Promise<CompletedFetch>>();
-	const activeByOrigin = new Map<string, number>();
-	const controller = new AbortController();
-	const batchSize = Math.min(64, config.concurrency);
-	let nextId = 0;
-
-	try {
-		fill();
-		let batch: FetchedUrl[] = [];
-		while (active.size > 0) {
-			const completed = await Promise.race(active.values());
-			active.delete(completed.id);
-			const count = (activeByOrigin.get(completed.origin) ?? 1) - 1;
-			if (count) activeByOrigin.set(completed.origin, count);
-			else activeByOrigin.delete(completed.origin);
-			batch.push(completed.result);
-			fill();
-			if (batch.length === batchSize) {
-				yield batch;
-				batch = [];
-			}
-		}
-		if (batch.length) yield batch;
-	} finally {
-		controller.abort();
-		await Promise.allSettled(active.values());
-	}
-
-	function fill() {
-		while (active.size < config.concurrency) {
-			const index = queue.findIndex((item) => {
-				const origin = new URL(item.url).origin;
-				return (activeByOrigin.get(origin) ?? 0) < config.perOrigin;
-			});
-			if (index < 0) return;
-			const [item] = queue.splice(index, 1);
-			if (!item) return;
-			const origin = new URL(item.url).origin;
-			activeByOrigin.set(origin, (activeByOrigin.get(origin) ?? 0) + 1);
-			const id = nextId++;
-			active.set(
-				id,
-				fetchDiscovered(
-					item,
-					config,
-					conditionalFor,
-					allowUrl,
-					controller.signal,
-				).then((result) => ({ id, result, origin })),
-			);
-		}
-	}
-}
-
 async function fetchDiscovered(
 	item: DiscoveredUrl,
 	config: PipelineConfig,
 	conditionalFor?: (item: DiscoveredUrl) => ConditionalRequest | undefined,
 	allowUrl?: FetchUrlGate,
-	signal?: AbortSignal,
 ): Promise<FetchedUrl> {
 	const discovery: FetchDiscovery = { source: item.source };
 	if (item.wasSeed) discovery.wasSeed = true;
@@ -640,7 +572,6 @@ async function fetchDiscovered(
 			preferredMarkdownAccept,
 			conditional,
 			allowUrl,
-			signal ? { signal } : undefined,
 		));
 	return { ...discovery, result };
 }

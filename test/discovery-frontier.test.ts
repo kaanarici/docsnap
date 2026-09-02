@@ -128,6 +128,7 @@ describe("discovery frontier", () => {
 	});
 
 	test("stops after a full batch is rate limited", async () => {
+		const rateLimited = new Set<string>();
 		const server = Bun.serve({
 			port: 0,
 			hostname: "127.0.0.1",
@@ -140,8 +141,10 @@ describe("discovery frontier", () => {
 						`<main><h1>Guide</h1><p>${"Useful documentation content. ".repeat(20)}</p><a href="/docs/one">One</a><a href="/docs/two">Two</a><a href="/docs/three">Three</a><a href="/docs/four">Four</a></main>`,
 						{ headers: { "content-type": "text/html" } },
 					);
-				if (/^\/docs\/(?:one|two|three|four)$/.test(url.pathname))
+				if (/^\/docs\/(?:one|two|three|four)$/.test(url.pathname)) {
+					rateLimited.add(url.pathname);
 					return new Response("slow down", { status: 429 });
+				}
 				return new Response("not found", { status: 404 });
 			},
 		});
@@ -162,10 +165,11 @@ describe("discovery frontier", () => {
 		expect(result.summary).toMatchObject({
 			ok: false,
 			written: 1,
-			failed: 4,
+			failed: 2,
 			discoveryTruncated: true,
 			stopReason: "rate_limited",
 		});
+		expect(rateLimited.size).toBe(2);
 		expect(runSucceeded(result.summary)).toBe(false);
 		const { stopReason: _stopReason, ...rest } = result.summary;
 		const usable = { ...rest, ok: true };

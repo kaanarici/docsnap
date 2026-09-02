@@ -1,15 +1,14 @@
 import { pruneCache } from "../cache/eviction.ts";
 import { resourceAllowed } from "../discover/corpus.ts";
-import type { DiscoveryFrontier } from "../discover/frontier.ts";
-import { startDiscovery } from "../discover/index.ts";
 import type { PageResources } from "../discover/nav.ts";
+import { type CapturePlan, planCapture } from "../discover/plan.ts";
 import { loadRobots } from "../discover/robots.ts";
 import { seedInputUrl } from "../discover/seed.ts";
 import { normalizeUrl, pathAllowed } from "../discover/url.ts";
 import { createExtractionPool, type ExtractionPool } from "../extract/pool.ts";
 import { isLowQuality } from "../extract/quality.ts";
 import {
-	fetchBatches,
+	fetchMany,
 	fetchText,
 	preferredMarkdownAccept,
 } from "../fetch/fetcher.ts";
@@ -51,14 +50,14 @@ import {
 	skipChrome,
 } from "../render/session.ts";
 import { buildSummary } from "../report/summary.ts";
-import { discoveryAttemptLimit, maxGeneratedCapturePages } from "./config.ts";
+import { maxGeneratedCapturePages } from "./config.ts";
 import { dedupeRecords } from "./dedupe.ts";
 import { hashContent } from "./hash.ts";
-import { candidateKey } from "./identity.ts";
 import { InputError } from "./input-error.ts";
 import { runBounded } from "./parallel.ts";
 import { refreshSummary } from "./refresh.ts";
 import type {
+	DiscoveredUrl,
 	FetchedUrl,
 	PageOutput,
 	PageRecord,
@@ -126,65 +125,23 @@ async function runPipelineLocked(
 	const pageConditional = config.pageOnly
 		? conditionalRequestForPrior(prior, { url: config.seedUrl })
 		: undefined;
-	const discovery = await startDiscovery(
-		config,
-		pageConditional,
-		discoveryAttemptLimit(config),
-	);
+	const plan = await planCapture(config, {
+		...(pageConditional ? { pageConditional } : {}),
+		conditionalFor: (item) => conditionalRequestForPrior(prior, item),
+		priorLinks: (item) => prior.find(item)?.links,
+		chrome: render,
+	});
 	signal?.throwIfAborted();
-	const seen = new Set<string>();
-	const discoveryOrder = new Map<string, number>();
-	let pageRecords: PageRecord[] = [];
-	let captured = 0;
-	let stopReason: PipelineResult["summary"]["stopReason"];
-	let retryAt: string | undefined;
-	while (captured < config.max) {
-		signal?.throwIfAborted();
-		const deficit = config.max - captured;
-		const discovered = await takeBatch(deficit);
-		if (!discovered) break;
-		const batchResults: FetchedUrl[] = [];
-		for await (const fetched of fetchBatches(
-			discovered,
-			config,
-			(item) => conditionalRequestForPrior(prior, item),
-			(url) => resourceAllowed(url, config),
-		)) {
-			signal?.throwIfAborted();
-			batchResults.push(...fetched);
-			const extracted = await extractFetched(
-				fetched,
-				config,
-				prior,
-				discovery.frontier,
-				render,
-				extraction,
-			);
-			pageRecords = dedupeRecords([...pageRecords, ...extracted]);
-			captured = pageRecords.filter(
-				(record) =>
-					record.ok && (config.maxExplicit || record.source !== "llms"),
-			).length;
-		}
-		const allRateLimited =
-			batchResults.length > 0 &&
-			batchResults.every(
-				(page) => !page.result.ok && page.result.status === 429,
-			);
-		if (allRateLimited) {
-			stopReason = "rate_limited";
-			retryAt = latestRetryAt(batchResults);
-			break;
-		}
-	}
-	pageRecords.sort(
-		(a, b) =>
-			(discoveryOrder.get(candidateKey(a.url)) ?? Number.MAX_SAFE_INTEGER) -
-			(discoveryOrder.get(candidateKey(b.url)) ?? Number.MAX_SAFE_INTEGER),
+	const captured = await capturePlanned(
+		plan,
+		config,
+		prior,
+		render,
+		extraction,
+		signal,
 	);
-	const successfulPages = pageRecords
-		.filter((record): record is PageSuccess => record.ok)
-		.slice(0, config.maxExplicit ? config.max : maxGeneratedCapturePages);
+	let pageRecords = captured.records;
+	const successfulPages = selectWithinCap(pageRecords, config);
 	let outputPaths = preservePriorOutputPaths(
 		assignOutputPaths(successfulPages),
 		prior,
@@ -211,36 +168,6 @@ async function runPipelineLocked(
 		outputSources = limited.candidates;
 	}
 	const refreshReport = await refreshSummary(prior, renderedPages, config);
-	const intentionalDownsize =
-		config.maxExplicit &&
-		config.max < prior.records.length &&
-		renderedPages.length === config.max;
-	const confirmedRemovedPaths = new Set(
-		pageRecords.flatMap((record) => {
-			if (record.ok || record.failureKind !== "not_found") return [];
-			const previous = prior.find(record);
-			return previous ? [previous.outputPath] : [];
-		}),
-	);
-	const unconfirmedRemoval = refreshReport.changedPages.some(
-		(change) =>
-			change.change === "removed" &&
-			(!change.previousOutputPath ||
-				!confirmedRemovedPaths.has(change.previousOutputPath)),
-	);
-	const incompleteTraversal =
-		discovery.frontier.truncated ||
-		pageRecords.some(
-			(record) => !record.ok && record.failureKind !== "not_found",
-		);
-	if (
-		prior.enabled &&
-		unconfirmedRemoval &&
-		incompleteTraversal &&
-		!intentionalDownsize
-	) {
-		throw new Error("Refresh was incomplete; existing corpus left unchanged.");
-	}
 	if (prior.enabled && prior.records.length > 0 && renderedPages.length === 0) {
 		throw new Error(
 			"Refresh captured no pages; existing corpus left unchanged.",
@@ -265,15 +192,12 @@ async function runPipelineLocked(
 		const robots = await loadRobots(seedOrigin, config);
 		const renderSummary = chromeRunSummary(render);
 		const summary = buildSummary(pageRecords, staged.outputs, config, {
-			discoveryTruncated:
-				discovery.frontier.truncated || stopReason !== undefined,
-			...(refreshReport ? { refresh: refreshReport } : {}),
-			...(discovery.seedResource
-				? { seedResource: discovery.seedResource }
-				: {}),
+			refresh: refreshReport,
+			discoveryTruncated: plan.truncated || captured.stopReason !== undefined,
+			...(plan.seedResource ? { seedResource: plan.seedResource } : {}),
 			...(renderSummary ? { render: renderSummary } : {}),
-			...(stopReason ? { stopReason } : {}),
-			...(retryAt ? { retryAt } : {}),
+			...(captured.stopReason ? { stopReason: captured.stopReason } : {}),
+			...(captured.retryAt ? { retryAt: captured.retryAt } : {}),
 			...(robots.unavailable
 				? { robots: { origin: seedOrigin, unavailable: robots.unavailable } }
 				: {}),
@@ -284,25 +208,90 @@ async function runPipelineLocked(
 	} finally {
 		await discardStagedOutput(staged);
 	}
+}
 
-	async function takeBatch(limit: number) {
-		for (;;) {
-			const pulled = await discovery.frontier.take(limit);
-			if (pulled.length === 0) return undefined;
-			const discovered = pulled.filter((item) => {
-				const key = candidateKey(item.url);
-				if (seen.has(key)) return false;
-				seen.add(key);
-				return true;
-			});
-			if (discovered.length === 0) continue;
-			for (const item of discovered) {
-				discoveryOrder.set(candidateKey(item.url), discoveryOrder.size);
-			}
-			return discovered;
+type CaptureOutcome = {
+	records: PageRecord[];
+	stopReason?: "rate_limited";
+	retryAt?: string;
+};
+
+// Walks the sorted plan in order and stops once the page cap is met, so the
+// same plan always yields the same corpus.
+async function capturePlanned(
+	plan: CapturePlan,
+	config: PipelineConfig,
+	prior: PriorState,
+	render: ChromeSession,
+	extraction: ExtractionPool,
+	signal?: AbortSignal,
+): Promise<CaptureOutcome> {
+	const allowUrl = (url: string) => resourceAllowed(url, config);
+	const conditionalFor = (item: DiscoveredUrl) =>
+		conditionalRequestForPrior(prior, item);
+	const order = new Map<PageRecord, number>();
+	const outcome: CaptureOutcome = { records: [] };
+	let records: PageRecord[] = [];
+	let cursor = 0;
+	while (cursor < plan.candidates.length && !capReached(records, config)) {
+		signal?.throwIfAborted();
+		const batch = plan.candidates.slice(cursor, cursor + config.concurrency);
+		cursor += batch.length;
+		const fetched = await fetchMany(batch, config, conditionalFor, allowUrl);
+		const extracted = await extractFetched(
+			fetched,
+			config,
+			prior,
+			render,
+			extraction,
+		);
+		for (const [index, record] of extracted.entries()) {
+			order.set(record, batch[index]!.order);
+			delete batch[index]!.fetched;
+		}
+		records = dedupeRecords([...records, ...extracted]);
+		if (
+			fetched.length > 0 &&
+			fetched.every((page) => !page.result.ok && page.result.status === 429)
+		) {
+			outcome.stopReason = "rate_limited";
+			const retryAt = latestRetryAt(fetched);
+			if (retryAt) outcome.retryAt = retryAt;
+			break;
 		}
 	}
+	const rank = (record: PageRecord) =>
+		order.get(record) ?? Number.MAX_SAFE_INTEGER;
+	outcome.records = records.sort((a, b) => rank(a) - rank(b));
+	return outcome;
 }
+
+function countsTowardCap(record: PageRecord, config: PipelineConfig) {
+	return config.maxExplicit || record.source !== "llms";
+}
+
+function capReached(records: PageRecord[], config: PipelineConfig) {
+	let captured = 0;
+	for (const record of records) {
+		if (record.ok && countsTowardCap(record, config)) captured++;
+	}
+	return captured >= config.max;
+}
+
+function selectWithinCap(records: PageRecord[], config: PipelineConfig) {
+	const selected: PageSuccess[] = [];
+	let capped = 0;
+	for (const record of records) {
+		if (!record.ok || selected.length >= maxGeneratedCapturePages) continue;
+		if (countsTowardCap(record, config)) {
+			if (capped >= config.max) continue;
+			capped++;
+		}
+		selected.push(record);
+	}
+	return selected;
+}
+
 function latestRetryAt(pages: FetchedUrl[]) {
 	let latest: { value: string; time: number } | undefined;
 	for (const page of pages) {
@@ -360,43 +349,41 @@ export function partitionPageOutputs(
 	};
 }
 
+// Returns one record per input, in input order.
 async function extractFetched(
 	fetched: FetchedUrl[],
 	config: PipelineConfig,
 	prior: PriorState,
-	frontier: DiscoveryFrontier,
 	render: ChromeSession,
 	extraction: ExtractionPool,
 ): Promise<PageRecord[]> {
 	const allowUrl = (url: string) => resourceAllowed(url, config);
-	const reusedPages: PageRecord[] = [];
-	const toExtract: FetchedUrl[] = [];
-	for (const page of fetched) {
+	const records: PageRecord[] = Array.from({ length: fetched.length });
+	const pending: Array<{ index: number; input: FetchedUrl }> = [];
+	for (const [index, page] of fetched.entries()) {
 		const recovered = await recoverNotModified(page, config, prior, allowUrl);
-		if (recovered) {
-			frontier.observeLinks(recovered.finalUrl, recovered.links);
-			reusedPages.push(recovered);
-		} else {
-			toExtract.push(rejectFilteredFinal(page, config));
-		}
+		if (recovered) records[index] = recovered;
+		else pending.push({ index, input: rejectFilteredFinal(page, config) });
 	}
-	const extracted = await extraction.extractMany(toExtract);
-	const extractedRecords = extracted.map(([record, resources], index) => {
-		frontier.observe(toExtract[index]!.result, resources);
+	const inputs = pending.map((item) => item.input);
+	const extracted = await extraction.extractMany(inputs);
+	const extractedRecords = extracted.map(([record, resources]) => {
 		mergeResources(record, resources);
 		return record;
 	});
 	const shells = extracted.map(([, , shell]) => shell);
 	const renderedRecords = await renderAppShells(
-		toExtract,
+		inputs,
 		extractedRecords,
 		shells,
 		config,
-		frontier,
 		render,
 		extraction,
 	);
-	return [...reusedPages, ...renderedRecords];
+	for (const [position, item] of pending.entries()) {
+		records[item.index] = renderedRecords[position]!;
+	}
+	return records;
 }
 
 async function renderAppShells(
@@ -404,7 +391,6 @@ async function renderAppShells(
 	records: PageRecord[],
 	shells: boolean[],
 	config: PipelineConfig,
-	frontier: DiscoveryFrontier,
 	session: ChromeSession,
 	extraction: ExtractionPool,
 ): Promise<PageRecord[]> {
@@ -466,13 +452,11 @@ async function renderAppShells(
 			continue;
 		}
 		const [record, resources] = extracted;
-		frontier.observe(page.result, resources);
 		if (!record.ok) {
 			session.misses++;
 			if (!page.result.ok) output[index] = record;
 			continue;
 		}
-		frontier.observeLinks(record.finalUrl, record.links);
 		if (
 			original.ok &&
 			isLowQuality(record.qualityReasons) &&
