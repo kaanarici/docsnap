@@ -93,8 +93,10 @@ export function testPage(
 		title: "Guide",
 		markdown,
 		links: [],
+		sourceHash: hashContent(`<html>${markdown}</html>`),
 		contentHash: hashContent(markdown),
 		extractor: "markdown" as const,
+		extractorVersion: "docsnap@test",
 		qualityReasons: [],
 		outputPath: "guide.md",
 	};

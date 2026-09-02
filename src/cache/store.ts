@@ -308,6 +308,7 @@ export function cachedFetchResult(
 		status: entry.status,
 		contentType: entry.contentType,
 		body,
+		sourceHash: entry.bodyHash,
 		redirects: entry.redirects,
 		fetchedAt: entry.fetchedAt,
 		ok: true,

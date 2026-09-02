@@ -21,10 +21,12 @@ import {
 import { cleanMarkdown } from "./markdown.ts";
 import { qualityReasons } from "./quality.ts";
 import { titleFromContent } from "./title.ts";
+import { type ExtractionEngine, extractorVersion } from "./versions.ts";
 
 export type ExtractedBody = {
 	markdown: string;
 	extractor: PageExtractor;
+	engine?: ExtractionEngine;
 	title?: string;
 	canonicalUrl?: string;
 	truncated?: boolean;
@@ -89,8 +91,11 @@ export function recordFromExtracted(
 		markdown,
 		links,
 		status: result.status,
+		sourceHash:
+			result.sourceHash ?? hashContent(result.document ?? result.body),
 		contentHash: hashContent(markdown),
 		extractor: extracted.extractor,
+		extractorVersion: extractorVersion(extracted.engine),
 		qualityReasons: quality,
 		source,
 	};
@@ -164,6 +169,7 @@ export function failedRecord(
 		error,
 		failureKind,
 	};
+	if (result.sourceHash) page.sourceHash = result.sourceHash;
 	if (result.etag) page.etag = result.etag;
 	if (result.lastModified) page.lastModified = result.lastModified;
 	if (wasSeed) page.wasSeed = true;

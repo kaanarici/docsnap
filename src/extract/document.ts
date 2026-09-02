@@ -45,16 +45,16 @@ export async function extractDocument(input: FetchedUrl) {
 		} else {
 			markdown = await anydoc.toMarkdownBytes(bytes, format, { ocr: "reject" });
 		}
-		const record = recordFromExtracted(
+		return recordFromExtracted(
 			input,
 			{
 				markdown,
 				extractor: "markdown",
+				engine: format === anydoc.Format.pdf ? "pdf-inspector" : "anydoc",
 				title: titleFromMarkdown(markdown, path.replace(/\.[^./]+$/, "")),
 			},
 			"binary",
 		);
-		return record;
 	} catch (error) {
 		const failure = error instanceof Error ? error : new Error(String(error));
 		return failedRecord(

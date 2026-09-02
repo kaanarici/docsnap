@@ -149,10 +149,13 @@ async function runPipelineLocked(
 	);
 	let outputSources = successfulPages;
 	let renderedPages: PageOutput[];
+	const priorUrls = new Map(
+		prior.records.map((record) => [record.outputPath, record.finalUrl]),
+	);
 	for (;;) {
 		const localPaths = pathMap(outputPaths);
 		const linkedPages = outputPaths.map((record) =>
-			rewriteLocalLinks(record, localPaths),
+			rewriteLocalLinks(record, localPaths, priorUrls),
 		);
 		const materialized = await materializeOutputs(linkedPages, prior, config);
 		const limited = partitionPageOutputs(

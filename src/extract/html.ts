@@ -314,7 +314,9 @@ async function extractArticleHtml(
 				);
 			}
 		}
-		return extractedBody(markdown, "html", parsedTitle, canonical);
+		const article = extractedBody(markdown, "html", parsedTitle, canonical);
+		article.engine = "defuddle";
+		return article;
 	}
 	return htmlFallback(freshDocument(result.body), result, title, canonical);
 }

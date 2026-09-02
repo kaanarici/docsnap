@@ -108,6 +108,8 @@ type FetchBase = {
 	contentType: string;
 	body: string;
 	document?: Uint8Array;
+	// SHA-256 of the document bytes, or of the decoded text for text pages.
+	sourceHash?: string;
 	redirects?: RedirectHop[];
 	etag?: string;
 	lastModified?: string;
@@ -195,8 +197,11 @@ export type PageSuccess = PageBase & {
 	title?: string;
 	markdown: string;
 	links: string[];
+	sourceHash: string;
+	// Hash of the extracted Markdown before local links are rewritten.
 	contentHash: string;
 	extractor: PageExtractor;
+	extractorVersion: string;
 	kind?: PageKind;
 	byteSource?: ByteSource;
 	qualityReasons: string[];
@@ -210,6 +215,7 @@ export type PageFailure = PageBase & {
 	ok: false;
 	markdown: "";
 	links: [];
+	sourceHash?: string;
 	contentHash: "";
 	extractor: "none";
 	qualityReasons: [];
@@ -224,6 +230,8 @@ export type RunRecord = PageOutput | PageFailure;
 export type RunSummary = {
 	ok: boolean;
 	generator: string;
+	// SHA-256 over every written page's output path and output hash.
+	corpusHash: string;
 	seedUrl: string;
 	seed: SeedSummary;
 	outDir: string;

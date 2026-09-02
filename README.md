@@ -79,9 +79,14 @@ docsnap/react-dev-reference/
   ...
 ```
 
-`summary.json` describes the run. `manifest.jsonl` records every page, output
-path, source URL, content hash, redirect, and failure. The remaining files are
-the captured Markdown.
+`summary.json` describes the run and carries `corpusHash`, a SHA-256 over every
+written page's path and output hash. `manifest.jsonl` records every page:
+output path, source URL, redirects, failures, `extractor` with
+`extractorVersion`, and three hashes. `sourceHash` is the fetched document
+bytes, or the decoded text for HTML and text pages. `contentHash` is the
+extracted Markdown before links to other captured pages are rewritten, so it
+changes only when the source changes. `outputHash` is the file as written. The
+remaining files are the captured Markdown.
 
 Agents can inspect the corpus with ordinary file tools:
 

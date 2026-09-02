@@ -1,4 +1,5 @@
 import { maxGeneratedCapturePages } from "../core/config.ts";
+import { hashContent } from "../core/hash.ts";
 import {
 	isJsonNumber,
 	isJsonObject,
@@ -86,6 +87,7 @@ export function buildSummary(
 	const summary: RunSummary = {
 		ok,
 		generator: corpusGenerator,
+		corpusHash: corpusHash(outputs),
 		seedUrl: config.seedUrl,
 		seed,
 		outDir: config.outDir,
@@ -112,6 +114,15 @@ export function buildSummary(
 	if (render) summary.render = render;
 	if (robots) summary.robots = robots;
 	return summary;
+}
+
+// One hash for the whole corpus: every written page's path and output hash,
+// sorted by path, so identical corpora hash the same regardless of run order.
+export function corpusHash(outputs: readonly PageOutput[]): string {
+	const lines = outputs
+		.map((output) => `${output.outputPath}\t${output.outputHash}\n`)
+		.sort();
+	return hashContent(lines.join(""));
 }
 
 export function summaryOutcome(summary: RunSummary) {

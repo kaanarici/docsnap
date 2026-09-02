@@ -3,9 +3,14 @@ import { readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { buildRefreshConfig } from "../src/core/config.ts";
 import { runFiles } from "../src/output/files.ts";
+import { rewriteLocalLinks } from "../src/output/links.ts";
 import { conditionalRequestForPrior, loadPrior } from "../src/output/prior.ts";
 import { corpusLimits } from "../src/output/read.ts";
-import { buildSummary, readRefreshSummary } from "../src/report/summary.ts";
+import {
+	buildSummary,
+	corpusHash,
+	readRefreshSummary,
+} from "../src/report/summary.ts";
 import {
 	tempDir,
 	testConfig,
@@ -23,6 +28,40 @@ describe("corpus integrity", () => {
 		expect(page.rendered).not.toContain("fetchedAt:");
 		expect(page.rendered).not.toContain("extractor:");
 		expect(page.rendered).not.toContain("redirects:");
+	});
+
+	test("keeps contentHash independent of link rewriting", () => {
+		const page = testPage(
+			"# Guide\n\nSee [next](https://docs.example.com/next) and [gone](./gone.md#top).",
+		);
+		const rewritten = rewriteLocalLinks(
+			page,
+			new Map([["https://docs.example.com/next", "next.md"]]),
+			new Map([["gone.md", "https://docs.example.com/gone"]]),
+		);
+		expect(rewritten.markdown).toContain("[next](./next.md)");
+		expect(rewritten.markdown).toContain(
+			"[gone](https://docs.example.com/gone#top)",
+		);
+		expect(rewritten.contentHash).toBe(page.contentHash);
+		expect(rewritten.sourceHash).toBe(page.sourceHash);
+	});
+
+	test("hashes the corpus over every output hash in path order", () => {
+		const first = testPage("# One");
+		const second = { ...testPage("# Two"), outputPath: "two.md" };
+		const forward = corpusHash([first, second]);
+		expect(forward).toMatch(/^[0-9a-f]{64}$/);
+		expect(corpusHash([second, first])).toBe(forward);
+		expect(
+			corpusHash([first, { ...second, outputHash: "0".repeat(64) }]),
+		).not.toBe(forward);
+		const summary = buildSummary(
+			[first, second],
+			[first, second],
+			testConfig("unused", { max: 2 }),
+		);
+		expect(summary.corpusHash).toBe(forward);
 	});
 
 	test("bounds summary failure examples", () => {

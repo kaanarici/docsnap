@@ -30,11 +30,18 @@ import { corpusLimits, readBoundedCorpusFile } from "./read.ts";
 
 export type PriorPage = Omit<
 	PageSuccess,
-	"fetchedAt" | "links" | "markdown" | "rendered"
+	| "fetchedAt"
+	| "links"
+	| "markdown"
+	| "rendered"
+	| "sourceHash"
+	| "extractorVersion"
 > & {
 	outputPath: string;
 	fetchedAt?: string;
 	outputHash?: string;
+	sourceHash?: string;
+	extractorVersion?: string;
 	links?: string[];
 	linksCount?: number;
 	linksTruncated?: true;
@@ -133,21 +140,26 @@ export async function recoverPriorPage(
 		fetchedAt?: string;
 	},
 ): Promise<PageSuccess | undefined> {
+	// The file holds Markdown after link rewriting, so only outputHash can
+	// verify it; contentHash and sourceHash are carried from the manifest.
+	const { outputHash, sourceHash, extractorVersion } = prior;
+	if (!outputHash || !sourceHash || !extractorVersion) return undefined;
 	const rendered = await readPriorOutput(config, prior.outputPath);
-	if (!rendered) return undefined;
-	if (prior.outputHash && hashContent(rendered) !== prior.outputHash) {
-		return undefined;
-	}
-	const markdown = markdownFromRendered(rendered);
-	if (hashContent(markdown) !== prior.contentHash) return undefined;
-	const { linksCount, linksTruncated, outputHash, ...record } = prior;
-	void linksCount;
-	void linksTruncated;
-	void outputHash;
+	if (!rendered || hashContent(rendered) !== outputHash) return undefined;
+	const {
+		linksCount: _linksCount,
+		linksTruncated: _linksTruncated,
+		outputHash: _outputHash,
+		sourceHash: _sourceHash,
+		extractorVersion: _extractorVersion,
+		...record
+	} = prior;
 	const recovered: PageSuccess = {
 		...record,
+		sourceHash,
+		extractorVersion,
 		links: record.links ?? [],
-		markdown,
+		markdown: markdownFromRendered(rendered),
 		fetchedAt:
 			record.fetchedAt ?? updates.fetchedAt ?? new Date().toISOString(),
 	};
@@ -274,6 +286,8 @@ function parseReusablePrior(
 		record.linksCount = value["linksCount"];
 	for (const key of [
 		"outputHash",
+		"sourceHash",
+		"extractorVersion",
 		"canonicalUrl",
 		"title",
 		"etag",

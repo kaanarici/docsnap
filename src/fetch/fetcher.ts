@@ -1,4 +1,5 @@
 import { fetchWithCache, type UncachedFetch } from "../cache/cached-fetch.ts";
+import { hashContent } from "../core/hash.ts";
 import { artifactUrl } from "../core/identity.ts";
 import { awaitWithSignal, runBounded } from "../core/parallel.ts";
 import { hasMarkdownBody } from "../core/text.ts";
@@ -301,17 +302,23 @@ async function fetchOnce(
 				response.status >= 200 && response.status <= 299
 					? documentPayload(response, response.body)
 					: undefined;
+			const decoded = document
+				? ""
+				: decodeResponseBody(response, response.body);
+			const sourceHash = hashContent(document ?? decoded);
 			const body = document
 				? ""
 				: await withWritersideTopic(
-						decodeResponseBody(response, response.body),
+						decoded,
 						requestUrl,
 						headers,
 						config,
 						allowUrl,
 						signal,
 					);
-			const full = document ? { ...base, body, document } : { ...base, body };
+			const full = document
+				? { ...base, body, sourceHash, document }
+				: { ...base, body, sourceHash };
 			let result: FetchResult;
 			if (response.status >= 200 && response.status <= 299) {
 				result = { ...full, ok: true };

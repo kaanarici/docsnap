@@ -1,3 +1,4 @@
+import { hashContent } from "../core/hash.ts";
 import { artifactUrl } from "../core/identity.ts";
 import {
 	isJsonBoolean,
@@ -241,6 +242,7 @@ export class ChromiumRenderer {
 				...shell,
 				finalUrl,
 				body: page[0],
+				sourceHash: hashContent(page[0]),
 				status: document.status,
 				contentType: document.contentType,
 				redirects,
