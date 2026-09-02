@@ -1,4 +1,4 @@
-import { decodeEntities } from "./inline-state-scan.ts";
+import { decodeEntities } from "../core/text.ts";
 import {
 	actsLikeBlock,
 	collapseInlineWhitespace,

@@ -1,3 +1,4 @@
+import { hashContent } from "../../core/hash.ts";
 import {
 	isJsonObject,
 	isJsonString,
@@ -5,22 +6,20 @@ import {
 	parseJsonValue,
 } from "../../core/json.ts";
 import { awaitWithSignal } from "../../core/parallel.ts";
-import { maxPublicUrlChars } from "../../security/url.ts";
+import { emptyAppMountMarker } from "../../extract/app-shell.ts";
 import { requestPublicHttp } from "../transport.ts";
 import type { SiteAdapter } from "./index.ts";
 
-const maxTopicNodes = 20_000;
-
-// JetBrains Writerside pages load their body from a topic JSON document.
-// Fetching it and appending its links as a nav keeps discovery and
-// extraction working on the static HTML.
+// JetBrains Writerside landing pages are empty app shells whose content
+// lives in a topic JSON document: a title, a subtitle, and groups of links
+// with descriptions. Rendering that JSON into the shell's mount lets the
+// structured extractor read the page and discovery follow its links.
 export const writersideAdapter: SiteAdapter = {
 	name: "writerside",
 	async apply(result, context) {
 		if (!result.ok || result.notModified) return undefined;
 		const html = result.body;
-		const base = result.finalUrl;
-		const topicUrl = writersideTopicUrl(html, base);
+		const topicUrl = writersideTopicUrl(html, result.finalUrl);
 		if (!topicUrl) return undefined;
 		context.signal?.throwIfAborted();
 		if (
@@ -32,7 +31,6 @@ export const writersideAdapter: SiteAdapter = {
 		) {
 			return undefined;
 		}
-		context.signal?.throwIfAborted();
 		try {
 			const remainingBytes = context.config.maxBytes - Buffer.byteLength(html);
 			if (remainingBytes <= 0) return undefined;
@@ -50,12 +48,17 @@ export const writersideAdapter: SiteAdapter = {
 					: { maxBytes: remainingBytes },
 			);
 			if (response.status < 200 || response.status > 299) return undefined;
-			const topic = new TextDecoder().decode(response.body).trim();
-			if (!topic) return undefined;
-			const enriched = `${html}\n${writersideNav(topic, base)}<script type="application/json" id="__DOCSNAP_WRITERSIDE_TOPIC__">${safeScriptJson(topic)}</script>`;
-			if (Buffer.byteLength(enriched) > context.config.maxBytes)
-				return undefined;
-			return { ...result, body: enriched };
+			const topic = new TextDecoder().decode(response.body);
+			const rendered = topicHtml(parseJsonValue(topic), result.finalUrl);
+			if (!rendered) return undefined;
+			const body = fillAppMount(html, rendered);
+			if (Buffer.byteLength(body) > context.config.maxBytes) return undefined;
+			return {
+				...result,
+				body,
+				sourceHash: hashContent(topic),
+				sourceUrl: topicUrl,
+			};
 		} catch {
 			return undefined;
 		}
@@ -82,61 +85,75 @@ function writersideTopicUrl(html: string, base: string): string | undefined {
 	}
 }
 
+function topicHtml(json: JsonValue, base: string): string | undefined {
+	if (!isJsonObject(json) || !isJsonString(json["title"])) return undefined;
+	const sections: string[] = [];
+	const group = (
+		title: JsonValue | undefined,
+		items: JsonValue | undefined,
+	) => {
+		if (!Array.isArray(items)) return;
+		const entries = items.flatMap((item) => {
+			if (!isJsonObject(item) || !isJsonString(item["title"])) return [];
+			const label = escapeHtml(item["title"].trim());
+			const href = isJsonString(item["url"])
+				? absoluteHref(item["url"], base)
+				: undefined;
+			const description = isJsonString(item["description"])
+				? `: ${escapeHtml(item["description"].trim())}`
+				: "";
+			return [
+				`<li>${href ? `<a href="${href}">${label}</a>` : label}${description}</li>`,
+			];
+		});
+		if (entries.length === 0) return;
+		const heading =
+			isJsonString(title) && title.trim()
+				? `<h2>${escapeHtml(title.trim())}</h2>`
+				: "";
+		sections.push(`<section>${heading}<ul>${entries.join("")}</ul></section>`);
+	};
+	group(undefined, json["tips"]);
+	for (const key of ["main", "highlighted"]) {
+		const value = json[key];
+		if (isJsonObject(value)) group(value["title"], value["data"]);
+	}
+	if (Array.isArray(json["groups"])) {
+		for (const value of json["groups"]) {
+			if (isJsonObject(value)) group(value["title"], value["data"]);
+		}
+	}
+	if (sections.length === 0) return undefined;
+	const subtitle = isJsonString(json["subtitle"])
+		? `<p>${escapeHtml(json["subtitle"].trim())}</p>`
+		: "";
+	return `<main data-docsnap-writerside><h1>${escapeHtml(json["title"].trim())}</h1>${subtitle}${sections.join("")}</main>`;
+}
+
+// Puts the rendered content inside the empty app mount so the page no
+// longer reads as a shell; falls back to the end of the body.
+function fillAppMount(html: string, rendered: string): string {
+	const filled = html.replace(emptyAppMountMarker, (mount) =>
+		mount.replace(/<\/[a-z][\w:-]*\s*>$/i, (close) => `${rendered}${close}`),
+	);
+	if (filled !== html) return filled;
+	const closed = html.replace(/<\/body\s*>/i, (close) => `${rendered}${close}`);
+	return closed !== html ? closed : `${html}${rendered}`;
+}
+
+function absoluteHref(value: string, base: string): string | undefined {
+	try {
+		return escapeHtml(new URL(value, base).href);
+	} catch {
+		return undefined;
+	}
+}
+
 function decodeAttribute(value: string): string {
 	return value
 		.replace(/&amp;/g, "&")
 		.replace(/&quot;/g, '"')
 		.replace(/&#39;/g, "'");
-}
-
-function writersideNav(topic: string, base: string): string {
-	const links = writersideLinks(topic, base);
-	if (links.length === 0) return "";
-	return `<nav data-docsnap-writerside>${links
-		.map((href) => `<a href="${escapeHtml(href)}">${escapeHtml(href)}</a>`)
-		.join("")}</nav>`;
-}
-
-function writersideLinks(topic: string, base: string): string[] {
-	let json: JsonValue;
-	try {
-		json = parseJsonValue(topic);
-	} catch {
-		return [];
-	}
-	const origin = new URL(base).origin;
-	const out = new Set<string>();
-	const pending: JsonValue[] = [json];
-	let visited = 0;
-	while (pending.length && visited++ < maxTopicNodes && out.size < 200) {
-		const value = pending.pop()!;
-		if (Array.isArray(value)) {
-			const count = Math.min(
-				value.length,
-				maxTopicNodes - visited - pending.length,
-			);
-			for (let index = count - 1; index >= 0; index--) {
-				pending.push(value[index]!);
-			}
-			continue;
-		}
-		if (!isJsonObject(value)) continue;
-		const record = value;
-		if (isJsonString(record["url"])) {
-			try {
-				const url = new URL(record["url"], base);
-				if (url.origin === origin && url.href.length <= maxPublicUrlChars) {
-					url.hash = "";
-					out.add(url.href);
-				}
-			} catch {}
-		}
-		for (const key in record) {
-			if (pending.length + visited >= maxTopicNodes) break;
-			pending.push(record[key]!);
-		}
-	}
-	return [...out];
 }
 
 function escapeHtml(value: string): string {
@@ -145,8 +162,4 @@ function escapeHtml(value: string): string {
 		.replace(/"/g, "&quot;")
 		.replace(/</g, "&lt;")
 		.replace(/>/g, "&gt;");
-}
-
-function safeScriptJson(value: string): string {
-	return value.replace(/<\/script/gi, "<\\/script");
 }

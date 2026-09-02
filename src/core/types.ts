@@ -31,7 +31,6 @@ export const pageExtractors = [
 	"text",
 	"fallback",
 	"structured",
-	"inline-state",
 ] as const;
 
 export type PageExtractor = (typeof pageExtractors)[number];

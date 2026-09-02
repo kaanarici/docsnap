@@ -69,7 +69,7 @@ function success(
 		links: [],
 		sourceHash: "source",
 		contentHash: "hash",
-		extractor: "inline-state",
+		extractor: "html",
 		extractorVersion: "docsnap@test",
 		qualityReasons: [],
 		...overrides,

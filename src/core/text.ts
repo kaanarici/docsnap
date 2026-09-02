@@ -76,3 +76,27 @@ export function stripCompleteHtmlElement(
 	}
 	return cursor === 0 ? html : out + html.slice(cursor);
 }
+
+const namedEntities = new Map([
+	["&nbsp;", " "],
+	["&amp;", "&"],
+	["&lt;", "<"],
+	["&gt;", ">"],
+	["&quot;", '"'],
+	["&apos;", "'"],
+]);
+
+export function decodeEntities(value: string) {
+	return value.replace(
+		/&(?:#x([0-9a-f]+)|#([0-9]+)|nbsp|amp|lt|gt|quot|apos);/gi,
+		(entity, hex: string | undefined, decimal: string | undefined) => {
+			if (hex || decimal) {
+				const code = Number.parseInt(hex ?? decimal ?? "", hex ? 16 : 10);
+				return Number.isInteger(code) && code >= 0 && code <= 0x10ffff
+					? String.fromCodePoint(code)
+					: "";
+			}
+			return namedEntities.get(entity.toLowerCase()) ?? entity;
+		},
+	);
+}

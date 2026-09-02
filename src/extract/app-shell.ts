@@ -1,14 +1,6 @@
 import { parseHTML } from "linkedom";
 import { whitespaceKey, wordCount } from "../core/text.ts";
 
-const shellFrameworkMarkers = [
-	"catalog-app",
-	"react-target",
-	"app-root",
-	"ohcglobal",
-	"__meteor_runtime_config__",
-];
-const rawGithubMarker = String.raw`raw\.githubusercontent\.com`;
 const appMountIds = [
 	"app",
 	"root",
@@ -26,60 +18,15 @@ export const appShellDom = {
 	meaningful: "h1,h2,h3,article,pre,table,[role=main]",
 	loading: String.raw`\b(?:enable javascript|initializing|just a moment|loading|please wait|prepar(?:ed|ing))\b`,
 } as const;
-const emptyAppMountMarker = new RegExp(
+export const emptyAppMountMarker = new RegExp(
 	String.raw`<([a-z][\w:-]*)\b[^>]*\b${appMountIdMarker}[^>]*>\s*<\/\1\s*>`,
 	"i",
 );
-const shellPlaceholderMarkers = markerPattern([
-	...shellFrameworkMarkers,
-	rawGithubMarker,
-]);
-export function isShellPlaceholder(
-	markdown: string,
-	title: string | undefined,
-	html: string,
-) {
-	const sameAsTitle =
-		title !== undefined &&
-		markdown.replace(/^#+\s*/, "").trim() === title.trim();
-	return (
-		(((Boolean(title) && sameAsTitle) ||
-			(wordCount(markdown) <= 2 &&
-				/raw\.githubusercontent\.com|xhrPromise/i.test(html))) &&
-			shellPlaceholderMarkers.test(html)) ||
-		(/^\s*search\s*$/i.test(markdown) &&
-			/<input[^>]+type=["']search["']|placeholder=["']search["']|class=["'][^"']*search/i.test(
-				html,
-			) &&
-			/__docusaurus/i.test(html)) ||
-		(sameAsTitle && emptyAppMountMarker.test(html))
-	);
-}
+const loadingCopy = new RegExp(appShellDom.loading, "i");
 
+// A shell whose only static text is a loading message.
 export function isLoadingShellPlaceholder(markdown: string, shell: boolean) {
-	if (!shell) return false;
-	const compact = placeholderText(markdown);
-	if (!compact || wordCount(compact) > 16 || compact.length > 180) {
-		return false;
-	}
-	if (
-		/\b(?:you need to enable javascript to run this app|initializing|just a moment|please wait|prepar(?:ed|ing))\b/i.test(
-			compact,
-		)
-	) {
-		return true;
-	}
-	const tokens = compact
-		.split(/\s+/)
-		.filter((token) => !loadingStopWords.has(token));
-	if (tokens.length === 0) return false;
-	const placeholder = tokens.filter((token) =>
-		loadingPlaceholderWords.has(token),
-	).length;
-	return (
-		placeholder / tokens.length >= 0.6 &&
-		/\b(?:loading|please wait|enable javascript)\b/i.test(compact)
-	);
+	return shell && wordCount(markdown) <= 16 && loadingCopy.test(markdown);
 }
 
 export function reportedNotFoundError(
@@ -259,44 +206,3 @@ function actionOnlyGate(markdown: string) {
 		markdown,
 	);
 }
-
-function placeholderText(markdown: string) {
-	return markdown
-		.replace(/\u2026/g, " ")
-		.replace(/[#*_`[\]()]/g, " ")
-		.replace(/[^\p{Letter}\p{Number}]+/gu, " ")
-		.toLowerCase()
-		.trim();
-}
-
-function markerPattern(sources: string[]) {
-	return new RegExp(sources.join("|"), "i");
-}
-
-const loadingPlaceholderWords = new Set([
-	"docs",
-	"documentation",
-	"enable",
-	"javascript",
-	"js",
-	"loads",
-	"loading",
-	"wait",
-	"waiting",
-]);
-const loadingStopWords = new Set([
-	"a",
-	"an",
-	"and",
-	"app",
-	"for",
-	"in",
-	"of",
-	"please",
-	"run",
-	"the",
-	"this",
-	"to",
-	"you",
-	"your",
-]);

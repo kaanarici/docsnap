@@ -79,7 +79,6 @@ function extractorScore(extractor: PageSuccess["extractor"]): number {
 			return 3;
 		case "html":
 		case "structured":
-		case "inline-state":
 			return 2;
 		case "fallback":
 			return 1;

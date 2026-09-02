@@ -17,7 +17,6 @@ import {
 	blockedAccessError,
 	isLanguageSelector,
 	isRecoverableAppShell,
-	isShellPlaceholder,
 } from "./app-shell.ts";
 import {
 	isCodeTextAsset,
@@ -29,8 +28,6 @@ import {
 import { parseWithDefuddle } from "./defuddle.ts";
 import { extractDocument } from "./document.ts";
 import { headingIdMap } from "./headings.ts";
-import { extractInlineState } from "./inline-state.ts";
-import { scriptBlocks } from "./inline-state-scan.ts";
 import {
 	type ExtractedBody,
 	failedRecord,
@@ -150,37 +147,8 @@ export async function extractPage(input: FetchedUrl): Promise<ExtractedPage> {
 			);
 		}
 
-		const scripts = scriptBlocks(document);
 		const extracted = await extractBody(result, document, classified.kind);
-		const staticRecord = recordFromExtracted(input, extracted, classified.kind);
-		if (classified.kind !== "app-shell" || scripts.length === 0) {
-			return page(staticRecord);
-		}
-		try {
-			const inline = extractInlineState(result.body, result.finalUrl, {
-				scripts,
-				title: extracted.title,
-			});
-			if (!inline) return page(staticRecord);
-			const inlineRecord = recordFromExtracted(
-				input,
-				{
-					markdown: inline,
-					extractor: "inline-state",
-					title: titleFromMarkdown(inline, new URL(result.finalUrl).pathname),
-				},
-				classified.kind,
-			);
-			return page(
-				inlineRecord.ok ||
-					inlineRecord.failureKind === "not_found" ||
-					inlineRecord.failureKind === "blocked"
-					? inlineRecord
-					: staticRecord,
-			);
-		} catch {
-			return page(staticRecord);
-		}
+		return page(recordFromExtracted(input, extracted, classified.kind));
 	} catch (error) {
 		return page(
 			failedRecord(
@@ -322,7 +290,7 @@ async function extractArticleHtml(
 	if (parsed?.content.trim()) {
 		const parsedTitle = title || parsed.title;
 		const markdown = parsed.content.trim();
-		if (isShellPlaceholder(markdown, parsedTitle, result.body)) {
+		if (isTitleOnly(markdown, parsedTitle)) {
 			return extractedBody("", "fallback", parsedTitle, canonical);
 		}
 		if (linkOnlyMarkdown(markdown)) {
@@ -355,7 +323,7 @@ function htmlFallback(
 	canonical: string | undefined,
 ) {
 	const fallback = structuredOrFlat(document, result.finalUrl);
-	const shell = isShellPlaceholder(fallback.markdown, title, result.body);
+	const shell = isTitleOnly(fallback.markdown, title);
 	return extractedBody(
 		shell ? "" : fallback.markdown,
 		fallback.extractor,
@@ -501,6 +469,14 @@ function resolveCanonical(href: string | null | undefined, base: string) {
 	} catch {
 		return undefined;
 	}
+}
+
+// A body that only repeats the page title carries no content.
+function isTitleOnly(markdown: string, title: string | undefined) {
+	return (
+		title !== undefined &&
+		markdown.replace(/^#+\s*/, "").trim() === title.trim()
+	);
 }
 
 function documentTitle(document: Document) {

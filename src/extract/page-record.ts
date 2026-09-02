@@ -64,9 +64,6 @@ export function recordFromExtracted(
 		return fail("language selector without article content", "empty");
 	}
 	const quality = qualityReasons(markdown, title);
-	if (extracted.extractor === "inline-state") {
-		quality.push("inline state may omit content");
-	}
 	if (extracted.truncated) {
 		quality.push("truncated extraction");
 	}

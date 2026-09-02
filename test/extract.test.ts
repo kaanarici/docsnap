@@ -171,33 +171,13 @@ test("fails feed, empty, and blocked pages before HTML extract", async () => {
 	expect(blockedShell).toBe(false);
 });
 
-test("skips Defuddle for app shells and recovers inline state only", async () => {
+test("fails an empty app shell as app_shell", async () => {
 	const [empty, , emptyShell] = await extractSeed(
 		"https://docs.example.com/app",
 		`<html><head><title>Docs</title></head><body><div id="__next"></div><script src="/app.js"></script></body></html>`,
 	);
 	expect(empty).toMatchObject({ ok: false, failureKind: "app_shell" });
 	expect(emptyShell).toBe(true);
-
-	const paragraphs = [
-		"Install the command line package and configure the project before capturing your first documentation site.",
-		"The capture command follows public links, records failures, and writes clean Markdown files with source metadata.",
-		"Review the generated summary and manifest to verify page counts, redirects, content hashes, and quality warnings.",
-	];
-	const payload = paragraphs.map((text) => JSON.stringify(text)).join(",");
-	const [inline, , inlineShell] = await extractSeed(
-		"https://docs.example.com/guide",
-		`<html><head><title>Docs</title></head><body><div id="__next"></div><script>self.__next_f.push([1,${JSON.stringify(payload)}])</script></body></html>`,
-	);
-	expect(inline).toMatchObject({
-		ok: true,
-		kind: "app-shell",
-		extractor: "inline-state",
-	});
-	expect(inlineShell).toBe(true);
-	if (!inline.ok) throw new Error("inline-state extract failed");
-	expect(inline.markdown).toContain("Install the command line package");
-	expect(inline.qualityReasons).toContain("inline state may omit content");
 });
 
 test("runs structured-only extract for docs HTML", async () => {
