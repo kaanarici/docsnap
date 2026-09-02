@@ -51,7 +51,6 @@ function siteConfig(origin: string, max = 8) {
 		seedUrl: `${origin}/`,
 		pageOnly: false,
 		max,
-		maxExplicit: true,
 		concurrency: 2,
 		perOrigin: 2,
 	});
@@ -270,7 +269,6 @@ test("rejects a large unfinished Markdown link corpus", async () => {
 			testConfig("unused", {
 				seedUrl: seed,
 				max: 10,
-				maxExplicit: true,
 			}),
 			{ cache },
 		),
@@ -316,7 +314,6 @@ test("uses section indexes instead of an available full corpus", async () => {
 		testConfig("unused", {
 			seedUrl: seed,
 			max: 20,
-			maxExplicit: true,
 		}),
 		{ cache },
 	);
@@ -356,7 +353,6 @@ test("keeps a full corpus when the smaller index only links home", async () => {
 		testConfig("unused", {
 			seedUrl: seed,
 			max: 20,
-			maxExplicit: true,
 		}),
 		{ cache },
 	);

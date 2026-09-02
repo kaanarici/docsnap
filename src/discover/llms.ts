@@ -16,7 +16,6 @@ export type LlmsDiscoveryOptions = {
 	cache?: Map<string, Promise<FetchResult>>;
 	allowResource?: (url: string) => Promise<boolean> | boolean;
 	limit?: number;
-	truncated?: boolean;
 };
 
 export async function discoverLlms(
@@ -27,10 +26,7 @@ export async function discoverLlms(
 	const requestedScope = scopeFromSeed(seed);
 	const urls = new Set<string>();
 	const seen = new Set<string>();
-	const limit = config.maxExplicit
-		? (options.limit ?? config.max)
-		: maxGeneratedCapturePages;
-	const scanLimit = config.maxExplicit ? limit : limit + 1;
+	const limit = options.limit ?? config.max;
 	const queue = llmsCandidateUrls(seed);
 	const fetchAllowed = async (url: string) => {
 		if (
@@ -52,7 +48,7 @@ export async function discoverLlms(
 	while (
 		queue.length > 0 &&
 		seen.size < CORPUS_INDEX_LIMIT &&
-		urls.size < scanLimit
+		urls.size < limit
 	) {
 		const llmsUrl = queue.shift()!;
 		if (seen.has(llmsUrl)) continue;
@@ -64,31 +60,25 @@ export async function discoverLlms(
 		if (!response.ok || !isLlmsCorpus(response.contentType, response.body))
 			continue;
 		const corpusBase = response.finalUrl;
-		for (const link of corpusLinks(
-			response.body,
-			corpusBase,
-			requestedScope,
-			config,
-		)) {
+		for (const link of corpusLinks(response.body, corpusBase, requestedScope)) {
 			const pathname = new URL(link).pathname;
 			if (pathname === "/") continue;
 			if (isLlmsResourcePath(pathname)) {
 				if (!seen.has(link)) queue.push(link);
 				continue;
 			}
-			if (shouldExpandIndex(link, corpusBase, seen, urls, scanLimit)) {
+			if (shouldExpandIndex(link, corpusBase, seen, urls, limit)) {
 				queue.push(link);
 				if (pathAllowed(link, config)) urls.add(link);
-				if (urls.size >= scanLimit) break;
+				if (urls.size >= limit) break;
 				continue;
 			}
 			if (!pathAllowed(link, config)) continue;
 			urls.add(link);
-			if (urls.size >= scanLimit) break;
+			if (urls.size >= limit) break;
 		}
 	}
-	if (!config.maxExplicit && urls.size > limit) options.truncated = true;
-	return [...urls].slice(0, limit);
+	return [...urls];
 }
 
 function llmsCandidateUrls(seed: string): string[] {
@@ -165,12 +155,7 @@ function looksLikeCorpus(body: string) {
 	);
 }
 
-function corpusLinks(
-	body: string,
-	base: string,
-	requestedScope: string,
-	config: PipelineConfig,
-) {
+function corpusLinks(body: string, base: string, requestedScope: string) {
 	const links = corpusEntryLinks(body, base, maxGeneratedCapturePages + 1);
 	const hasSmaller = links.some((link) => {
 		const pathname = new URL(link).pathname;
@@ -179,7 +164,6 @@ function corpusLinks(
 	const selected = hasSmaller
 		? links.filter((link) => !isFullCorpusUrl(link))
 		: links;
-	if (!config.maxExplicit) return selected;
 	return orderByTopic(selected, base, requestedScope);
 }
 

@@ -43,7 +43,7 @@ export async function discoverLlmsCorpus(
 			continue;
 		if (!(await resourceAllowed(url, config))) continue;
 		addDiscovered(out, seen, url, "llms", sourceSeed, scope);
-		if (config.maxExplicit && out.length >= limit) break;
+		if (out.length >= limit) break;
 	}
 	return out;
 }

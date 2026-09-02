@@ -123,7 +123,6 @@ describe("robots fetch policy", () => {
 						seedUrl: `${localOrigin}/guide`,
 						pageOnly,
 						max: 2,
-						maxExplicit: true,
 					}),
 				);
 				const seed = await session.frontier.take(2);
@@ -176,7 +175,6 @@ describe("robots fetch policy", () => {
 						seedUrl: `${localOrigin}${path}`,
 						pageOnly: false,
 						max: 2,
-						maxExplicit: true,
 					}),
 				);
 				expect(await session.frontier.take(2)).toEqual([

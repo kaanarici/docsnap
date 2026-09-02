@@ -27,7 +27,7 @@ const usage = `Usage:
 
 Flags:
   -o, --out <dir>           output dir; parent dir when --stdin has several URLs
-  -m, --max <count>         max pages; default all llms.txt pages, otherwise 50
+  -m, --max <count>         max pages; default 50
   --concurrency <n>         fetch concurrency
   ${timeoutFlagHelp}
   ${renderFlagHelp}

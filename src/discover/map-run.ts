@@ -57,7 +57,7 @@ export async function discoverMap(
 			continue;
 		}
 		urls.push(releaseSuccessfulFetch(item));
-		if (config.maxExplicit || item.source !== "llms") slots++;
+		slots++;
 	}
 	const run: DiscoveryRun = {
 		urls,

@@ -55,7 +55,7 @@ export function buildSummary(
 
 	for (const record of records) {
 		if (record.ok) {
-			if (config.maxExplicit || record.source !== "llms") maxEligible++;
+			maxEligible++;
 			continue;
 		}
 		failed++;
@@ -91,7 +91,6 @@ export function buildSummary(
 		userAgent: config.userAgent,
 		generatedAt: new Date().toISOString(),
 		max: config.max,
-		maxAppliesTo: config.maxExplicit ? "all" : "non-llms",
 		maxReached: reached,
 		discoveryTruncated,
 		written,
@@ -245,7 +244,6 @@ function summaryWarnings(summary: RunSummary): string[] {
 const refreshSummarySchema = z.object({
 	seedUrl: z.string(),
 	max: z.number().int().min(1).max(maxGeneratedCapturePages),
-	maxAppliesTo: z.enum(["all", "non-llms"]),
 	captureMode: z.enum(["page", "site"]),
 	userAgent: z.string(),
 	include: z.array(z.string()).default([]),

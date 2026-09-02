@@ -144,7 +144,6 @@ export async function map(options: MapOptions): Promise<MapResult> {
 	const built = buildPipelineConfig({
 		seedUrl: url,
 		...rest,
-		maxExplicit: true,
 		site: true,
 	});
 	const config = signal ? { ...built, signal } : built;

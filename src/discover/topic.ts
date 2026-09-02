@@ -1,12 +1,7 @@
-import type { PipelineConfig } from "../core/types.ts";
 import { isLlmsResourcePath } from "../core/url.ts";
 import { pathInScope } from "./url.ts";
 
-export function candidateWindow(
-	config: PipelineConfig,
-	limit = config.max,
-): number {
-	if (!config.maxExplicit) return limit;
+export function candidateWindow(limit: number): number {
 	return Math.max(limit * 4, 32);
 }
 

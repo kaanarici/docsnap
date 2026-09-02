@@ -45,7 +45,7 @@ export function seedFirstCorpus(
 	const seen = new Set([seed.url]);
 	for (const item of corpus) {
 		if (seen.has(item.url)) continue;
-		if (config.maxExplicit && out.length >= limit) break;
+		if (out.length >= limit) break;
 		seen.add(item.url);
 		out.push(item);
 	}

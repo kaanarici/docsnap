@@ -29,6 +29,15 @@ describe("robots rules", () => {
 		expect(robots.allowed(`${origin}/guide.pdf.html`)).toBe(true);
 	});
 
+	test("ranks a wildcard rule by its whole pattern", () => {
+		const robots = parseRobots(
+			"User-agent: *\nAllow: /page\nDisallow: /*.htm\n",
+			origin,
+		);
+		expect(robots.allowed(`${origin}/page.htm`)).toBe(false);
+		expect(robots.allowed(`${origin}/page`)).toBe(true);
+	});
+
 	test("lets allow win an equal-specificity tie", () => {
 		const robots = parseRobots(
 			"User-agent: *\nDisallow: /same\nAllow: /same\n",

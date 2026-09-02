@@ -15,6 +15,7 @@ import {
 	renderChromePage,
 	skipChrome,
 } from "../render/session.ts";
+import { resourceAllowed } from "./corpus.ts";
 import { startDiscovery } from "./index.ts";
 import type { PageResources } from "./nav.ts";
 import { seedInputUrl } from "./seed.ts";
@@ -74,7 +75,8 @@ export async function planCapture(
 	);
 	const seed = seedInputUrl(config.seedUrl);
 	const scope = scopeFromSeed(seed);
-	const expand = session.allowResource !== undefined;
+	const expand = session.frontier.expand;
+	const allowResource = (url: string) => resourceAllowed(url, config);
 	const seen = new Set<string>();
 	const candidates: PlannedCandidate[] = [];
 	const shells: PlannedCandidate[] = [];
@@ -151,7 +153,7 @@ export async function planCapture(
 
 	while (candidates.length < attemptLimit) {
 		config.signal?.throwIfAborted();
-		const pulled = await session.frontier.take(
+		const pulled = session.frontier.take(
 			Math.min(batchSize, attemptLimit - candidates.length),
 		);
 		if (pulled.length === 0) {
@@ -174,7 +176,7 @@ export async function planCapture(
 			unfetched,
 			config,
 			options.conditionalFor,
-			session.allowResource,
+			allowResource,
 		);
 		const results = new Map(
 			unfetched.map((item, index) => [item, fetched[index]!.result]),

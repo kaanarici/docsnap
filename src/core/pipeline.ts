@@ -244,28 +244,14 @@ async function capturePlanned(
 	return outcome;
 }
 
-function countsTowardCap(record: PageRecord, config: PipelineConfig) {
-	return config.maxExplicit || record.source !== "llms";
-}
-
 function capReached(records: PageRecord[], config: PipelineConfig) {
-	let captured = 0;
-	for (const record of records) {
-		if (record.ok && countsTowardCap(record, config)) captured++;
-	}
-	return captured >= config.max;
+	return records.filter((record) => record.ok).length >= config.max;
 }
 
 function selectWithinCap(records: PageRecord[], config: PipelineConfig) {
 	const selected: PageSuccess[] = [];
-	let capped = 0;
 	for (const record of records) {
-		if (!record.ok || selected.length >= maxGeneratedCapturePages) continue;
-		if (countsTowardCap(record, config)) {
-			if (capped >= config.max) continue;
-			capped++;
-		}
-		selected.push(record);
+		if (record.ok && selected.length < config.max) selected.push(record);
 	}
 	return selected;
 }

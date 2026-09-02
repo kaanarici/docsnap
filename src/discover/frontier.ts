@@ -4,7 +4,6 @@ import type {
 	FetchResult,
 	PipelineConfig,
 } from "../core/types.ts";
-import type { FetchUrlGate } from "../fetch/fetcher.ts";
 import { filteredNonPageResult } from "../fetch/result.ts";
 import {
 	discoverFetchedResources,
@@ -22,8 +21,6 @@ export type DiscoveryFrontierInput = {
 	seed: string;
 	scope: string;
 	robots: Robots;
-	allowResource: FetchUrlGate;
-	indexTruncated: boolean;
 	seedResponse: FetchResult;
 	seedResources: PageResources;
 	seedIsLanguageSelector: boolean;
@@ -32,26 +29,30 @@ export type DiscoveryFrontierInput = {
 };
 
 export type DiscoveryFrontier = {
+	// Whether the planner fetches candidates as it goes and feeds the links
+	// they carry back in.
+	readonly expand: boolean;
 	readonly truncated: boolean;
 	readonly queued: number;
-	take(limit: number): Promise<DiscoveredUrl[]>;
+	take(limit: number): DiscoveredUrl[];
 	observe(result: FetchResult, resources?: PageResources): PageResources;
 	observeLinks(base: string, links: string[]): void;
 };
 
 type LinkStream = { urls: string[]; source: "crawl" | "nav"; index: number };
 
+// A complete list, such as an llms.txt or sitemap corpus, taken as is.
 export function staticDiscoveryFrontier(
 	urls: DiscoveredUrl[],
 	truncated = false,
 ): DiscoveryFrontier {
-	const ordered = diversityFirst(urls, (item) => item.url);
 	let offset = 0;
 	return {
+		expand: false,
 		truncated,
 		queued: 0,
-		async take(limit) {
-			const batch = limit > 0 ? ordered.slice(offset, offset + limit) : [];
+		take(limit) {
+			const batch = limit > 0 ? urls.slice(offset, offset + limit) : [];
 			offset += batch.length;
 			return batch;
 		},
@@ -62,10 +63,13 @@ export function staticDiscoveryFrontier(
 	};
 }
 
+// Seed first, then index URLs, then the seed page's links and navigation
+// in topic order, then links harvested from fetched pages, each admitted
+// once and only when in scope, allowed by filters, and allowed by robots.
 export function createDiscoveryFrontier(
 	input: DiscoveryFrontierInput,
 ): DiscoveryFrontier {
-	const { config } = input;
+	const { config, attemptLimit } = input;
 	const out: DiscoveredUrl[] = [];
 	const seen = new Set(input.finalSeed ? [] : [input.inputSeed]);
 	const accepted = (url: string) =>
@@ -73,22 +77,19 @@ export function createDiscoveryFrontier(
 		pathAllowed(url, config) &&
 		input.robots.allowed(url);
 	const prioritize = (urls: string[]) =>
-		diversityFirst(
-			config.maxExplicit ? orderByTopic(urls, input.seed, input.scope) : urls,
-		);
-	const seedUrls = prioritize(input.seedResources.links);
-	const nav = prioritize(input.seedResources.nav ?? []);
-	const streams: LinkStream[] = config.maxExplicit
-		? [
-				{ urls: seedUrls, source: "crawl", index: 0 },
-				{ urls: nav, source: "nav", index: 0 },
-			]
-		: [{ urls: nav, source: "nav", index: 0 }];
+		orderByTopic(urls, input.seed, input.scope);
 	const crawl: LinkStream = { urls: [], source: "crawl", index: 0 };
+	const streams: LinkStream[] = [
+		{ urls: prioritize(input.seedResources.links), source: "crawl", index: 0 },
+		{
+			urls: prioritize(input.seedResources.nav ?? []),
+			source: "nav",
+			index: 0,
+		},
+		crawl,
+	];
 	const crawlQueued = new Set<string>();
-	const { attemptLimit } = input;
 	let emitted = 0;
-	let prepared: Promise<void> | undefined;
 	let truncated = Boolean(input.seedResources.truncated);
 
 	const add = (
@@ -103,10 +104,9 @@ export function createDiscoveryFrontier(
 	};
 
 	const pump = (limit: number) => {
-		for (const stream of [...streams, crawl]) {
+		for (const stream of streams) {
 			while (stream.index < stream.urls.length && out.length < limit) {
-				const url = stream.urls[stream.index++]!;
-				add(url, stream.source, limit);
+				add(stream.urls[stream.index++]!, stream.source, limit);
 			}
 		}
 	};
@@ -124,33 +124,15 @@ export function createDiscoveryFrontier(
 		crawl.urls.push(url);
 	};
 
-	const observeResult = (
+	const observe = (
 		result: FetchResult,
 		page: PageResources = discoverFetchedResources(result),
 	) => {
 		truncated ||= Boolean(page.truncated);
 		if (input.seedIsLanguageSelector) return page;
 		for (const url of page.links) queue(url);
-		if (!isHtmlResponse(result)) return page;
-		const resource = page.next;
-		if (resource) queue(resource);
+		if (isHtmlResponse(result) && page.next) queue(page.next);
 		return page;
-	};
-
-	const observeLinks = (base: string, links: string[]) => {
-		if (input.seedIsLanguageSelector) return;
-		for (const link of links) queue(link, base);
-	};
-
-	const prepare = async () => {
-		pump(attemptLimit);
-		if (!config.maxExplicit && out.length < Math.min(attemptLimit, 3)) {
-			streams.push({ urls: seedUrls, source: "crawl", index: 0 });
-			pump(attemptLimit);
-		}
-		if (!config.maxExplicit && streams.length === 1) {
-			streams.push({ urls: seedUrls, source: "crawl", index: 0 });
-		}
 	};
 
 	if (input.finalSeed) {
@@ -164,56 +146,43 @@ export function createDiscoveryFrontier(
 			input.seedResponse,
 		);
 	} else {
-		const response = input.seedResponse;
 		out.push({
 			url: input.inputSeed,
 			source: "seed",
 			wasSeed: true,
-			fetched: filteredNonPageResult(response),
+			fetched: filteredNonPageResult(input.seedResponse),
 		});
 	}
 	for (const item of input.indexUrls) {
 		add(item.url, item.source, attemptLimit, item.fetched);
 	}
+	observe(input.seedResponse, input.seedResources);
 
-	observeResult(input.seedResponse, input.seedResources);
 	return {
+		expand: true,
 		get truncated() {
-			return truncated || input.indexTruncated;
+			return truncated;
 		},
 		get queued() {
 			return crawlQueued.size;
 		},
-		async take(limit) {
+		// Candidates already listed (seed, index URLs, harvested links) go out
+		// before the seed page's own links are pumped, so index pages are
+		// fetched and observed first.
+		take(limit) {
 			if (limit <= 0) return [];
-			const ready = out.slice(emitted, emitted + limit);
-			if (ready.length > 0) {
-				emitted += ready.length;
-				return ready;
+			let batch = out.slice(emitted, emitted + limit);
+			if (batch.length === 0) {
+				pump(Math.min(attemptLimit, emitted + limit));
+				batch = out.slice(emitted, emitted + limit);
 			}
-			prepared ??= prepare();
-			await prepared;
-			const target = Math.min(attemptLimit, emitted + limit);
-			pump(target);
-			const batch = out.slice(emitted, emitted + limit);
 			emitted += batch.length;
 			return batch;
 		},
-		observe: observeResult,
-		observeLinks,
+		observe,
+		observeLinks(base, links) {
+			if (input.seedIsLanguageSelector) return;
+			for (const link of links) queue(link, base);
+		},
 	};
-}
-
-function diversityFirst<T>(items: T[], urlOf: (item: T) => string = String) {
-	const paths = new Set<string>();
-	const first: T[] = [];
-	const variants: T[] = [];
-	for (const item of items) {
-		const url = new URL(urlOf(item));
-		const path = `${url.origin}${url.pathname}`;
-		const target = paths.has(path) ? variants : first;
-		paths.add(path);
-		target.push(item);
-	}
-	return [...first, ...variants];
 }

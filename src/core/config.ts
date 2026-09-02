@@ -17,7 +17,6 @@ export type ConfigInput = {
 	seedUrl: string;
 	outDir?: string;
 	max?: number;
-	maxExplicit?: boolean;
 	concurrency?: number;
 	clean?: boolean;
 	pageOnly?: boolean;
@@ -72,7 +71,6 @@ export function buildPipelineConfig(input: ConfigInput): PipelineConfig {
 		seedUrl,
 		outDir: input.outDir ?? defaultOutDir(seedUrl),
 		max,
-		maxExplicit: input.maxExplicit ?? input.max !== undefined,
 		concurrency,
 		perOrigin: Math.min(concurrency, defaultPerOrigin),
 		clean: input.clean ?? false,
@@ -90,13 +88,7 @@ export function buildPipelineConfig(input: ConfigInput): PipelineConfig {
 export function buildRefreshConfig(
 	prior: Pick<
 		RunSummary,
-		| "seedUrl"
-		| "max"
-		| "maxAppliesTo"
-		| "captureMode"
-		| "userAgent"
-		| "include"
-		| "exclude"
+		"seedUrl" | "max" | "captureMode" | "userAgent" | "include" | "exclude"
 	>,
 	input: {
 		outDir: string;
@@ -110,7 +102,6 @@ export function buildRefreshConfig(
 		seedUrl: prior.seedUrl,
 		outDir: input.outDir,
 		max: input.max ?? prior.max,
-		maxExplicit: input.max !== undefined || prior.maxAppliesTo === "all",
 		pageOnly: prior.captureMode === "page",
 		userAgent: prior.userAgent,
 		include: prior.include ?? [],
@@ -162,12 +153,12 @@ function pathPatterns(values: string[], flag: string) {
 	return [...patterns];
 }
 
+// Discovery may try up to twice the page limit so failures, robots
+// exclusions, and duplicates do not consume the slots that count.
 export function discoveryAttemptLimit(config: PipelineConfig) {
-	return config.maxExplicit &&
-		!config.pageOnly &&
-		config.max < maxGeneratedCapturePages
-		? Math.min(maxGeneratedCapturePages, config.max * 2)
-		: config.max;
+	return config.pageOnly
+		? config.max
+		: Math.min(maxGeneratedCapturePages, config.max * 2);
 }
 
 export function defaultOutDir(seedUrl: string) {
@@ -190,7 +181,6 @@ function autoPageOnly(seedUrl: string, input: ConfigInput) {
 	if (
 		input.site === true ||
 		input.max !== undefined ||
-		input.maxExplicit ||
 		input.include?.length ||
 		input.exclude?.length
 	) {

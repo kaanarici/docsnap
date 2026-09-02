@@ -94,7 +94,6 @@ export type PipelineConfig = {
 	seedUrl: string;
 	outDir: string;
 	max: number;
-	maxExplicit: boolean;
 	concurrency: number;
 	perOrigin: number;
 	clean: boolean;
@@ -258,7 +257,6 @@ export type RunSummary = {
 	exclude?: string[];
 	generatedAt: string;
 	max: number;
-	maxAppliesTo: "all" | "non-llms";
 	maxReached: boolean;
 	discoveryTruncated?: boolean;
 	stopReason?: "rate_limited";

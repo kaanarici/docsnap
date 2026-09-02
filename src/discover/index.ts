@@ -11,11 +11,7 @@ import {
 } from "../core/url.ts";
 import { isLanguageSelector } from "../extract/app-shell.ts";
 import { fetchCandidate } from "../fetch/candidate.ts";
-import {
-	type FetchUrlGate,
-	fetchText,
-	preferredMarkdownAccept,
-} from "../fetch/fetcher.ts";
+import { fetchText, preferredMarkdownAccept } from "../fetch/fetcher.ts";
 import { emptyResourceResult } from "../fetch/result.ts";
 import {
 	discoverLlmsCorpus,
@@ -25,7 +21,6 @@ import {
 import {
 	createDiscoveryFrontier,
 	type DiscoveryFrontier,
-	type DiscoveryFrontierInput,
 	staticDiscoveryFrontier,
 } from "./frontier.ts";
 import {
@@ -46,53 +41,25 @@ import {
 	scopeFromSeed,
 } from "./url.ts";
 
-type DiscoveryRun = {
-	urls: DiscoveredUrl[];
-	seedResource?: DiscoveryResourceSeed;
-	complete?: boolean;
-	truncated?: boolean;
-};
-
 export type DiscoverySession = {
 	frontier: DiscoveryFrontier;
-	allowResource?: FetchUrlGate;
 	seedResource?: DiscoveryResourceSeed;
 };
 
-type RawDiscovery = DiscoveryRun | DiscoverySession;
-
+// The first source that yields a corpus wins: an llms.txt index, then
+// sitemaps, then the seed page's links expanded by crawling.
 export async function startDiscovery(
 	config: PipelineConfig,
 	pageConditional?: ConditionalRequest,
 	attemptLimit = config.max,
 ): Promise<DiscoverySession> {
-	const raw = await discoverRawRun(config, pageConditional, attemptLimit);
-	if ("frontier" in raw) return raw;
-	const session: DiscoverySession = {
-		frontier: staticDiscoveryFrontier(
-			raw.urls,
-			Boolean(raw.truncated) || raw.complete === false,
-		),
-	};
-	if (raw.seedResource) session.seedResource = raw.seedResource;
-	return session;
-}
-
-async function discoverRawRun(
-	config: PipelineConfig,
-	pageConditional?: ConditionalRequest,
-	attemptLimit = config.max,
-): Promise<RawDiscovery> {
 	const inputSeed = seedInputUrl(config.seedUrl);
 	const seedRobots = await loadRobots(new URL(inputSeed).origin, config);
 
 	if (config.pageOnly) {
 		return {
-			urls: await pageOnlyDiscovery(
-				config,
-				inputSeed,
-				seedRobots,
-				pageConditional,
+			frontier: staticDiscoveryFrontier(
+				await pageOnlyDiscovery(config, inputSeed, seedRobots, pageConditional),
 			),
 		};
 	}
@@ -118,21 +85,20 @@ async function discoverRawRun(
 		const response = await llmsOptions.cache?.get(inputSeed);
 		if (done.length === 0) {
 			return {
-				urls: [await explicitLlmsSeedFailure(config, inputSeed, response)],
-				truncated: Boolean(llmsOptions.truncated),
+				frontier: staticDiscoveryFrontier([
+					await explicitLlmsSeedFailure(config, inputSeed, response),
+				]),
 			};
 		}
-		const seedResource: DiscoveryResourceSeed = {
-			url: inputSeed,
-			finalUrl:
-				(response && normalizeDiscoveryResourceUrl(response.finalUrl)) ??
-				inputSeed,
-			source: "llms",
-		};
 		return {
-			urls: done,
-			seedResource,
-			truncated: Boolean(llmsOptions.truncated),
+			frontier: staticDiscoveryFrontier(done),
+			seedResource: {
+				url: inputSeed,
+				finalUrl:
+					(response && normalizeDiscoveryResourceUrl(response.finalUrl)) ??
+					inputSeed,
+				source: "llms",
+			},
 		};
 	}
 
@@ -145,7 +111,9 @@ async function discoverRawRun(
 	);
 	if (!seedResponse.ok) {
 		const failedSeed = seedEntry(inputSeed, "seed", seedResponse);
-		if (deferInitialLlms(config, inputSeed)) return { urls: [failedSeed] };
+		if (looksLikeSpecificContentUrl(inputSeed)) {
+			return { frontier: staticDiscoveryFrontier([failedSeed]) };
+		}
 		const listed = await discoverLlmsCorpus(
 			inputSeed,
 			inputSeed,
@@ -154,29 +122,22 @@ async function discoverRawRun(
 			llmsOptions,
 			attemptLimit,
 		);
-		if (llmsIsCorpus(listed, config)) {
-			return {
-				urls: seedFirstCorpus(failedSeed, listed, config, attemptLimit),
-				truncated: Boolean(llmsOptions.truncated),
-			};
-		}
-		return { urls: [failedSeed] };
+		return {
+			frontier: staticDiscoveryFrontier(
+				isCorpus(listed, config)
+					? seedFirstCorpus(failedSeed, listed, config, attemptLimit)
+					: [failedSeed],
+			),
+		};
 	}
 
-	const resolved = await resolveHtmlSeed(
+	return resolveHtmlSeed(
 		config,
 		inputSeed,
 		seedResponse,
 		llmsOptions,
 		attemptLimit,
 	);
-	if ("done" in resolved) {
-		return {
-			urls: resolved.done,
-			truncated: Boolean(llmsOptions.truncated) || Boolean(resolved.truncated),
-		};
-	}
-	return resolved;
 }
 
 async function explicitLlmsSeedFailure(
@@ -199,15 +160,13 @@ async function explicitLlmsSeedFailure(
 	);
 }
 
-type IndexHit = { done: DiscoveredUrl[]; truncated?: boolean };
-
 async function resolveHtmlSeed(
 	config: PipelineConfig,
 	inputSeed: string,
 	seedResponse: FetchResult,
 	llmsOptions: LlmsCorpusOptions,
 	attemptLimit: number,
-): Promise<IndexHit | DiscoverySession> {
+): Promise<DiscoverySession> {
 	const inputScope = scopeFromSeed(inputSeed);
 	const finalSeed = normalizeUrl(seedResponse.finalUrl);
 	const seed = finalSeed ?? inputSeed;
@@ -222,11 +181,10 @@ async function resolveHtmlSeed(
 		? "/"
 		: chooseScope(inputScope, seed, seedResources.links);
 	const robots = await loadRobots(new URL(seed).origin, config);
-	const allowResource: FetchUrlGate = (url) => resourceAllowed(url, config);
 	const seedPage = seedEntry(seed, "seed", seedResponse);
 
 	let llmsOut: DiscoveredUrl[] = [];
-	if (!deferInitialLlms(config, inputSeed)) {
+	if (!looksLikeSpecificContentUrl(inputSeed)) {
 		llmsOut = await discoverLlmsCorpus(
 			seed,
 			seed,
@@ -235,9 +193,11 @@ async function resolveHtmlSeed(
 			llmsOptions,
 			attemptLimit,
 		);
-		if (llmsIsCorpus(llmsOut, config)) {
+		if (isCorpus(llmsOut, config)) {
 			return {
-				done: seedFirstCorpus(seedPage, llmsOut, config, attemptLimit),
+				frontier: staticDiscoveryFrontier(
+					seedFirstCorpus(seedPage, llmsOut, config, attemptLimit),
+				),
 			};
 		}
 	}
@@ -248,33 +208,30 @@ async function resolveHtmlSeed(
 		robots,
 		config,
 		attemptLimit,
-		allowResource,
 	);
-	if (hasCorpus(sitemap.pages, config)) {
+	if (isCorpus(sitemap.pages, config)) {
 		return {
-			done: seedFirstCorpus(seedPage, sitemap.pages, config, attemptLimit),
-			truncated: sitemap.truncated,
+			frontier: staticDiscoveryFrontier(
+				seedFirstCorpus(seedPage, sitemap.pages, config, attemptLimit),
+				sitemap.truncated,
+			),
 		};
 	}
 
-	const context: DiscoveryFrontierInput = {
-		config,
-		attemptLimit,
-		seed,
-		scope,
-		robots,
-		allowResource,
-		indexTruncated: Boolean(llmsOptions.truncated),
-		seedResponse,
-		seedResources,
-		seedIsLanguageSelector,
-		finalSeed,
-		inputSeed,
-		indexUrls: [...llmsOut, ...sitemap.pages],
-	};
 	return {
-		frontier: createDiscoveryFrontier(context),
-		allowResource,
+		frontier: createDiscoveryFrontier({
+			config,
+			attemptLimit,
+			seed,
+			scope,
+			robots,
+			seedResponse,
+			seedResources,
+			seedIsLanguageSelector,
+			finalSeed,
+			inputSeed,
+			indexUrls: [...llmsOut, ...sitemap.pages],
+		}),
 	};
 }
 
@@ -284,36 +241,24 @@ async function discoverSitemapIndex(
 	robots: Robots,
 	config: PipelineConfig,
 	attemptLimit: number,
-	allowResource: FetchUrlGate,
 ): Promise<{ pages: DiscoveredUrl[]; truncated: boolean }> {
 	const sitemap = await discoverSitemaps(seed, robots.sitemaps, config, {
-		limit: candidateWindow(config, attemptLimit),
+		limit: candidateWindow(attemptLimit),
 		scope,
 		accept: (url) => robots.allowed(url) && pathAllowed(url, config),
-		allowResource,
+		allowResource: (url) => resourceAllowed(url, config),
 	});
-	const ranked = config.maxExplicit
-		? orderByTopic(sitemap.urls, seed, scope)
-		: sitemap.urls;
 	const pages: DiscoveredUrl[] = [];
 	const seen = new Set<string>();
-	for (const url of ranked) {
+	for (const url of orderByTopic(sitemap.urls, seed, scope)) {
 		addDiscovered(pages, seen, url, "sitemap", seed, scope);
-		if (config.maxExplicit && pages.length >= attemptLimit) break;
+		if (pages.length >= attemptLimit) break;
 	}
 	return { pages, truncated: sitemap.truncated };
 }
 
-function llmsIsCorpus(out: DiscoveredUrl[], config: PipelineConfig) {
+function isCorpus(out: DiscoveredUrl[], config: PipelineConfig) {
 	return out.length >= Math.min(config.max, 3);
-}
-
-function hasCorpus(out: DiscoveredUrl[], config: PipelineConfig) {
-	return out.length >= Math.min(config.max, config.maxExplicit ? 3 : 2);
-}
-
-function deferInitialLlms(config: PipelineConfig, seed: string) {
-	return config.maxExplicit && looksLikeSpecificContentUrl(seed);
 }
 
 function seedEntry(

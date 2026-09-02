@@ -46,7 +46,6 @@ export function testConfig(
 		seedUrl: "https://docs.example.com/guide",
 		outDir,
 		max: 1,
-		maxExplicit: true,
 		concurrency: 1,
 		perOrigin: 1,
 		clean: false,

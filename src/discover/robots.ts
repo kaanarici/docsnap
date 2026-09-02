@@ -229,7 +229,7 @@ function toRule(value: string): Rule {
 	const body = canonicalRobotsPath(anchored ? value.slice(0, -1) : value);
 	const segments = body.split("*");
 	return {
-		specificity: robotsOctetLength(body.replaceAll("*", "")),
+		specificity: robotsOctetLength(body),
 		matches: (path) => wildcardMatch(path, segments, anchored),
 	};
 }

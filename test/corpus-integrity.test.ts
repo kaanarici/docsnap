@@ -213,7 +213,6 @@ describe("corpus integrity", () => {
 		expect(prior).toEqual({
 			seedUrl: summary.seedUrl,
 			max: summary.max,
-			maxAppliesTo: summary.maxAppliesTo,
 			captureMode: summary.captureMode,
 			userAgent: summary.userAgent,
 			include: ["/docs/**"],
