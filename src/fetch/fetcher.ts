@@ -18,10 +18,10 @@ import { type Cookie, cookieHeader, storeCookies } from "./cookies.ts";
 import { refreshUrl } from "./refresh.ts";
 import { failed, failureKind } from "./result.ts";
 import {
-	isRetryableFetchError,
 	retryAtFromHeader,
 	retryDelayMs,
 	shouldRetry,
+	shouldRetryThrown,
 	thrownFetchKind,
 } from "./retry.ts";
 import { type HttpResponse, requestPublicHttp } from "./transport.ts";
@@ -75,11 +75,10 @@ export async function fetchText(
 	allowUrl?: FetchUrlGate,
 	options?: FetchTextOptions,
 ): Promise<FetchResult> {
-	const signal = deadlineSignal(
-		[options?.signal, config.signal],
-		config.timeoutMs,
-	);
-	const fetchOptions = { ...options, signal };
+	const signal = combinedSignal([options?.signal, config.signal]);
+	const fetchOptions: FetchTextOptions = signal
+		? { ...options, signal }
+		: { ...options };
 	const uncached: UncachedFetch = (...args) =>
 		fetchTextUncached(...args, fetchOptions);
 	try {
@@ -89,7 +88,7 @@ export async function fetchText(
 		);
 	} catch (error) {
 		if (config.signal?.aborted) throw config.signal.reason;
-		if (signal.aborted) {
+		if (signal?.aborted) {
 			return fail(url, url, 0, "request timed out", "timeout", []);
 		}
 		throw error;
@@ -104,10 +103,7 @@ export async function fetchTextUncached(
 	allowUrl?: FetchUrlGate,
 	options: FetchTextOptions = {},
 ): Promise<FetchResult> {
-	const signal = deadlineSignal(
-		[options.signal, config.signal],
-		config.timeoutMs,
-	);
+	const signal = combinedSignal([options.signal, config.signal]);
 	const maxBytes = Math.min(
 		config.maxBytes,
 		options.maxBytes ?? config.maxBytes,
@@ -164,13 +160,12 @@ export async function fetchTextUncached(
 	);
 }
 
-function deadlineSignal(
-	signals: (AbortSignal | undefined)[],
-	timeoutMs: number,
-) {
-	const timeout = AbortSignal.timeout(timeoutMs);
+// Cancellation only. Timeouts live in the transport, per request, so slow
+// bodies and retries are not cut off by one deadline.
+function combinedSignal(signals: (AbortSignal | undefined)[]) {
 	const active = signals.filter((signal): signal is AbortSignal => !!signal);
-	return active.length ? AbortSignal.any([...active, timeout]) : timeout;
+	if (active.length === 0) return undefined;
+	return active.length === 1 ? active[0] : AbortSignal.any(active);
 }
 
 async function fetchOnce(
@@ -332,10 +327,11 @@ async function fetchOnce(
 			responseHeaders.set(result, response.headers);
 			return result;
 		} catch (error) {
+			if (config.signal?.aborted) throw config.signal.reason;
 			if (signal?.aborted) {
 				return failure(requestUrl, 0, "request timed out", "timeout");
 			}
-			if (attempt < 2 && isRetryableFetchError(error)) {
+			if (shouldRetryThrown(error, attempt)) {
 				await awaitWithSignal(Bun.sleep(retryDelayMs(attempt)), signal);
 				continue;
 			}

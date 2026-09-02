@@ -40,6 +40,13 @@ export function shouldRetry(status: number, attempt: number): boolean {
 	return attempt < 2 && (status === 429 || status >= 500);
 }
 
+// Network errors get two more tries; a timeout gets exactly one, so a hung
+// host costs at most two idle windows.
+export function shouldRetryThrown(cause: unknown, attempt: number): boolean {
+	if (isTimeoutError(cause)) return attempt < 1;
+	return attempt < 2 && isRetryableFetchError(cause);
+}
+
 export function isRetryableFetchError(cause: unknown): boolean {
 	return (
 		cause instanceof Error &&
@@ -62,7 +69,7 @@ export function thrownFetchKind(cause: unknown): FailureKind {
 	return "fetch";
 }
 
-function isTimeoutError(cause: unknown) {
+export function isTimeoutError(cause: unknown) {
 	return (
 		cause instanceof Error &&
 		(cause.name === "TimeoutError" ||

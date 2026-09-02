@@ -7,10 +7,14 @@ const valueFlags = new Set([
 	"-m",
 	"--max",
 	"--concurrency",
+	"--timeout",
 	"--include",
 	"--exclude",
 	"--user-agent",
 ]);
+
+const timeoutFlagHelp =
+	"--timeout <seconds>       idle timeout per request; default 10, large bodies get more";
 
 const usage = `Usage:
   docsnap <url> [flags]
@@ -22,6 +26,7 @@ Flags:
   -o, --out <dir>           output dir; parent dir when --stdin has several URLs
   -m, --max <count>         max pages; default all llms.txt pages, otherwise 50
   --concurrency <n>         fetch concurrency
+  ${timeoutFlagHelp}
   --clean                   remove output dir before writing
   --page                    capture only the supplied page
   --site                    force site discovery for a specific page URL
@@ -43,6 +48,7 @@ Returns bounded site-capture candidates without extracting or writing a corpus.
 Flags:
   -m, --max <count>         max URLs; default 50, max ${maxGeneratedCapturePages}
   --concurrency <n>         fetch concurrency
+  ${timeoutFlagHelp}
   --include <path-glob>     keep matching paths; repeatable
   --exclude <path-glob>     skip matching paths; repeatable
   --no-cache                disable the shared fetch cache
@@ -54,12 +60,14 @@ const refreshUsage = `Usage:
 Flags:
   -m, --max <count>         override prior page limit
   --concurrency <n>         fetch concurrency
+  ${timeoutFlagHelp}
   --no-cache                disable the shared fetch cache for this run`;
 
 export type RefreshInput = {
 	outputDir: string;
 	max?: number;
 	concurrency?: number;
+	timeoutMs?: number;
 	cache: boolean;
 };
 type ParsedArgs =
@@ -95,6 +103,8 @@ export function parseArgs(argv: string[]): ParsedArgs {
 			run.max = readInt(argv, ++i, arg);
 		} else if (arg === "--concurrency") {
 			run.concurrency = readInt(argv, ++i, arg);
+		} else if (arg === "--timeout") {
+			run.timeoutMs = readTimeoutMs(argv, ++i, arg);
 		} else if (arg === "--include") {
 			run.include = [...(run.include ?? []), readValue(argv, ++i, arg)];
 		} else if (arg === "--exclude") {
@@ -135,6 +145,8 @@ function parseMapArgs(argv: string[]): ParsedArgs {
 			config.max = readInt(argv, ++i, arg, maxGeneratedCapturePages);
 		} else if (arg === "--concurrency")
 			config.concurrency = readInt(argv, ++i, arg);
+		else if (arg === "--timeout")
+			config.timeoutMs = readTimeoutMs(argv, ++i, arg);
 		else if (arg === "--include")
 			config.include = [...(config.include ?? []), readValue(argv, ++i, arg)];
 		else if (arg === "--exclude")
@@ -168,6 +180,8 @@ function parseRefreshArgs(argv: string[]): ParsedArgs {
 		if (arg === "-m" || arg === "--max") refresh.max = readInt(argv, ++i, arg);
 		else if (arg === "--concurrency")
 			refresh.concurrency = readInt(argv, ++i, arg);
+		else if (arg === "--timeout")
+			refresh.timeoutMs = readTimeoutMs(argv, ++i, arg);
 		else if (arg === "--no-cache") refresh.cache = false;
 		else if (arg.startsWith("-"))
 			throw new InputError(`Unknown refresh argument: ${arg}`);
@@ -191,6 +205,13 @@ function readValue(argv: string[], index: number, flag: string) {
 	if (!value || value.startsWith("-"))
 		throw new InputError(`${flag} requires a value`);
 	return value;
+}
+
+function readTimeoutMs(argv: string[], index: number, flag: string) {
+	const seconds = Number(readValue(argv, index, flag));
+	if (!Number.isFinite(seconds) || seconds < 1 || seconds > 3600)
+		throw new InputError(`${flag} requires a number of seconds from 1 to 3600`);
+	return Math.round(seconds * 1000);
 }
 
 function readInt(argv: string[], index: number, flag: string, max?: number) {

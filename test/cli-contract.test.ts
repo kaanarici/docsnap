@@ -46,6 +46,22 @@ test("parses repeatable path filters for capture and map", () => {
 	).toMatchObject({ kind: "map", map: { include: ["/api/**"] } });
 });
 
+test("parses --timeout as seconds on every command", () => {
+	expect(
+		parseArgs(["https://docs.example.com", "--timeout", "30"]),
+	).toMatchObject({ kind: "run", run: { timeoutMs: 30_000 } });
+	expect(
+		parseArgs(["map", "https://docs.example.com", "--timeout", "2.5"]),
+	).toMatchObject({ kind: "map", map: { timeoutMs: 2_500 } });
+	expect(parseArgs(["refresh", "corpus", "--timeout", "45"])).toMatchObject({
+		kind: "refresh",
+		refresh: { timeoutMs: 45_000 },
+	});
+	expect(() =>
+		parseArgs(["https://docs.example.com", "--timeout", "0"]),
+	).toThrow("--timeout");
+});
+
 test("describes every command in one JSON help response", async () => {
 	const { exitCode, stdout, stderr } = await runCli(["--help"]);
 	const result = JSON.parse(stdout);

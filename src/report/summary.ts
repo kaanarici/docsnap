@@ -23,17 +23,31 @@ import { corpusLimits, readBoundedCorpusFile } from "../output/read.ts";
 
 const maxSummaryErrors = 3;
 
+export type SummaryExtras = {
+	refresh?: RefreshSummary;
+	seedResource?: DiscoveryResourceSeed;
+	discoveryTruncated?: boolean;
+	render?: RunSummary["render"];
+	stopReason?: RunSummary["stopReason"];
+	retryAt?: string;
+	robots?: RunSummary["robots"];
+};
+
 export function buildSummary(
 	records: PageRecord[],
 	outputs: PageOutput[],
 	config: PipelineConfig,
-	refresh?: RefreshSummary,
-	seedResource?: DiscoveryResourceSeed,
-	discoveryTruncated = false,
-	render?: RunSummary["render"],
-	stopReason?: RunSummary["stopReason"],
-	retryAt?: string,
+	extras: SummaryExtras = {},
 ): RunSummary {
+	const {
+		refresh,
+		seedResource,
+		discoveryTruncated = false,
+		render,
+		stopReason,
+		retryAt,
+		robots,
+	} = extras;
 	const written = outputs.length;
 	let failed = 0;
 	let maxEligible = 0;
@@ -96,6 +110,7 @@ export function buildSummary(
 	if (stopReason) summary.stopReason = stopReason;
 	if (stopReason === "rate_limited" && retryAt) summary.retryAt = retryAt;
 	if (render) summary.render = render;
+	if (robots) summary.robots = robots;
 	return summary;
 }
 
@@ -171,6 +186,8 @@ function summaryNext(summary: RunSummary): string {
 			return "Retry once. If the same failure repeats, use another source.";
 		return "Use a more specific public page or another source; an unchanged retry is unlikely to help.";
 	}
+	if (summary.robots && summary.captureMode === "site")
+		return "Retry, and raise --timeout if the site is slow. Its robots.txt was unreachable, so linked pages were not followed.";
 	if (summary.lowQuality || summary.failed || !summary.seed.included)
 		return "Use the corpus. Check manifest.jsonl only if a missing or low-quality page matters.";
 	if (
@@ -202,6 +219,10 @@ function summaryWarnings(summary: RunSummary): string[] {
 	if (summary.render?.unavailable)
 		issues.push(
 			`Browser rendering was unavailable: ${summary.render.unavailable}.`,
+		);
+	if (summary.robots)
+		issues.push(
+			`robots.txt for ${summary.robots.origin} could not be fetched: ${summary.robots.unavailable}. Linked pages on that origin were not followed.`,
 		);
 	return issues;
 }

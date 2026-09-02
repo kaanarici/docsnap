@@ -14,6 +14,9 @@ export type { HttpResponse };
 
 const httpAgent = new HttpAgent({ keepAlive: true, maxSockets: 64 });
 const httpsAgent = new HttpsAgent({ keepAlive: true, maxSockets: 64 });
+// A body may take the idle timeout plus this throughput floor; slower
+// trickles time out, anything faster completes regardless of total size.
+const minBodyBytesPerSecond = 32 * 1024;
 
 export async function requestPublicHttp(
 	raw: string,
@@ -24,17 +27,13 @@ export async function requestPublicHttp(
 	options.signal?.throwIfAborted();
 	const resolved = await resolvePublicHttpUrl(raw, options.signal);
 	options.signal?.throwIfAborted();
-	const deadlineAt = Date.now() + config.timeoutMs;
 	const maxBytes = Math.min(
 		config.maxBytes,
 		options.maxBytes ?? config.maxBytes,
 	);
 	let lastError: unknown;
 	for (const address of resolved.addresses) {
-		const remainingMs = deadlineAt - Date.now();
-		if (remainingMs <= 0) {
-			throw timeoutError("request timed out: whole-request deadline exceeded");
-		}
+		options.signal?.throwIfAborted();
 		try {
 			return await requestAddress(
 				raw,
@@ -42,7 +41,6 @@ export async function requestPublicHttp(
 				config,
 				resolved,
 				address,
-				remainingMs,
 				maxBytes,
 				options.signal,
 			);
@@ -53,13 +51,16 @@ export async function requestPublicHttp(
 	throw lastError instanceof Error ? lastError : new Error(String(lastError));
 }
 
+export function bodyDeadlineMs(idleMs: number, bytes: number): number {
+	return idleMs + (bytes / minBodyBytesPerSecond) * 1000;
+}
+
 function requestAddress(
 	raw: string,
 	headers: Record<string, string>,
 	config: PipelineConfig,
 	resolved: PublicHttpAddress,
 	address: PublicAddress,
-	deadlineMs: number,
 	maxBytes: number,
 	signal?: AbortSignal,
 ): Promise<HttpResponse> {
@@ -69,24 +70,21 @@ function requestAddress(
 		resolved.url.port || (resolved.url.protocol === "https:" ? 443 : 80),
 	);
 	const lookup = pinnedLookup(address);
+	const idleMs = config.timeoutMs;
 	return new Promise((resolve, reject) => {
 		let settled = false;
-		let deadline: ReturnType<typeof setTimeout> | undefined;
+		let headersReceived = false;
 		let removeAbort = () => {};
-		const cleanup = () => {
-			if (deadline) clearTimeout(deadline);
-			removeAbort();
-		};
 		const resolveOnce = (response: HttpResponse) => {
 			if (settled) return;
 			settled = true;
-			cleanup();
+			removeAbort();
 			resolve(response);
 		};
 		const rejectOnce = (cause: unknown) => {
 			if (settled) return;
 			settled = true;
-			cleanup();
+			removeAbort();
 			reject(cause);
 		};
 		const req = request(
@@ -102,9 +100,10 @@ function requestAddress(
 				signal,
 				servername:
 					resolved.hostname === address.address ? undefined : resolved.hostname,
-				timeout: config.timeoutMs,
+				timeout: idleMs,
 			},
 			(res) => {
+				headersReceived = true;
 				const status = res.statusCode ?? 0;
 				const headers = responseHeaders(res);
 				if (status >= 300 && status <= 399) {
@@ -113,7 +112,7 @@ function requestAddress(
 					resolveOnce({ url: raw, status, headers, body: new Uint8Array() });
 					return;
 				}
-				void readIncoming(res, maxBytes)
+				void readIncoming(res, maxBytes, idleMs)
 					.then((body) =>
 						resolveOnce({
 							url: raw,
@@ -149,14 +148,15 @@ function requestAddress(
 				return;
 			}
 		}
-		deadline = setTimeout(
-			() =>
-				abort(
-					timeoutError("request timed out: whole-request deadline exceeded"),
+		req.on("timeout", () =>
+			abort(
+				timeoutError(
+					headersReceived
+						? `request timed out: no data for ${seconds(idleMs)}`
+						: `request timed out: no response within ${seconds(idleMs)}`,
 				),
-			deadlineMs,
+			),
 		);
-		req.on("timeout", () => abort(timeoutError("request timed out")));
 		req.end();
 	});
 }
@@ -176,6 +176,10 @@ function timeoutError(message: string) {
 	const error = new Error(message);
 	error.name = "TimeoutError";
 	return error;
+}
+
+function seconds(ms: number) {
+	return `${Math.round(ms / 100) / 10}s`;
 }
 
 export function decodeContent(
@@ -218,7 +222,9 @@ function responseHeaders(response: IncomingMessage): HeaderMap {
 async function readIncoming(
 	response: IncomingMessage,
 	maxBytes: number,
+	idleMs: number,
 ): Promise<Uint8Array> {
+	const started = Date.now();
 	const chunks: Buffer[] = [];
 	let bytes = 0;
 	for await (const chunk of response) {
@@ -229,6 +235,12 @@ async function readIncoming(
 			throw new Error(`response exceeds ${maxBytes} bytes`);
 		}
 		chunks.push(buffer);
+		if (Date.now() - started > bodyDeadlineMs(idleMs, bytes)) {
+			response.destroy();
+			throw timeoutError(
+				`request timed out: body arrived slower than ${minBodyBytesPerSecond / 1024} KB/s`,
+			);
+		}
 	}
 	return Buffer.concat(chunks, bytes);
 }

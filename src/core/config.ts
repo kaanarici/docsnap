@@ -49,7 +49,7 @@ export function buildPipelineConfig(input: ConfigInput): PipelineConfig {
 		input.concurrency ?? defaultConcurrency,
 		"--concurrency",
 	);
-	const timeoutMs = positiveInteger(input.timeoutMs ?? 10_000, "timeoutMs");
+	const timeoutMs = positiveInteger(input.timeoutMs ?? 10_000, "--timeout");
 	const maxBytes = positiveInteger(
 		input.maxBytes ?? 12 * 1024 * 1024,
 		"maxBytes",
@@ -102,6 +102,7 @@ export function buildRefreshConfig(
 		outDir: string;
 		max: number | undefined;
 		concurrency?: number | undefined;
+		timeoutMs?: number | undefined;
 		cache: boolean;
 	},
 ): PipelineConfig {
@@ -117,6 +118,7 @@ export function buildRefreshConfig(
 		cache: input.cache,
 	};
 	if (input.concurrency !== undefined) config.concurrency = input.concurrency;
+	if (input.timeoutMs !== undefined) config.timeoutMs = input.timeoutMs;
 	return buildPipelineConfig(config);
 }
 

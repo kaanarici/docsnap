@@ -45,6 +45,11 @@ docsnap https://example.com --site \
 The supplied URL is always attempted. Filters apply to discovered pages, and
 exclude wins.
 
+`--timeout <seconds>` is an idle timeout per request, default 10. A response
+must start, and keep delivering data, within that window; large bodies get
+proportionally more time, so a slow link can still download a big PDF. A
+timed-out request is retried once.
+
 Capture several URLs from stdin:
 
 ```bash

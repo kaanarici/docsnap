@@ -18,6 +18,8 @@ export type Robots = {
 	allows: Rule[];
 	disallows: Rule[];
 	allowed: (url: string) => boolean;
+	// Set when robots.txt could not be fetched and the origin was closed.
+	unavailable?: string;
 };
 
 type Rule = {
@@ -66,13 +68,13 @@ async function fetchRobots(
 }
 
 export function robotsFromFetch(
-	response: { ok: boolean; status: number; body: string },
+	response: { ok: boolean; status: number; body: string; error?: string },
 	origin: string,
 	userAgent = "docsnap",
 ): Robots {
 	if (!response.ok) {
 		if (response.status >= 400 && response.status < 500) return openRobots();
-		return closedRobots();
+		return closedRobots(response.error ?? `HTTP ${response.status}`);
 	}
 	return parseRobots(response.body, origin, userAgent);
 }
@@ -168,13 +170,15 @@ function openRobots(): Robots {
 	return { sitemaps: [], allows: [], disallows: [], allowed: () => true };
 }
 
-function closedRobots(): Robots {
-	return {
+function closedRobots(unavailable?: string): Robots {
+	const robots: Robots = {
 		sitemaps: [],
 		allows: [],
 		disallows: [{ specificity: 1, matches: () => true }],
 		allowed: () => false,
 	};
+	if (unavailable) robots.unavailable = unavailable;
+	return robots;
 }
 
 type RobotsGroup = { agents: string[]; allows: Rule[]; disallows: Rule[] };

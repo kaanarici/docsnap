@@ -93,6 +93,60 @@ describe("FailureKind assignment", () => {
 		await expectKind(origin, "timeout", { timeoutMs: 50 });
 	});
 
+	test("keeps reading a slow body that never goes idle", async () => {
+		const origin = await serveHttp((_request, response) => {
+			response.writeHead(200, { "content-type": "text/plain" });
+			let sent = 0;
+			const timer = setInterval(() => {
+				response.write("x".repeat(8 * 1024));
+				if (++sent === 40) {
+					clearInterval(timer);
+					response.end();
+				}
+			}, 15);
+		});
+		const result = await fetchTextUncached(
+			origin,
+			testConfig("unused", { seedUrl: origin, timeoutMs: 200 }),
+			"text/plain",
+		);
+		expect(result.ok).toBe(true);
+		expect(result.body.length).toBe(40 * 8 * 1024);
+	});
+
+	test("times out a body that stalls after its headers", async () => {
+		const origin = await serveHttp((_request, response) => {
+			response.writeHead(200, { "content-type": "text/plain" });
+			response.write("partial");
+		});
+		const result = await fetchTextUncached(
+			origin,
+			testConfig("unused", { seedUrl: origin, timeoutMs: 80 }),
+			"text/plain",
+		);
+		expect(result).toMatchObject({ ok: false, failureKind: "timeout" });
+		if (result.ok) return;
+		expect(result.error).toContain("no data for");
+	});
+
+	test("retries a timed-out request once", async () => {
+		let requests = 0;
+		const origin = await serveHttp((_request, response) => {
+			requests++;
+			if (requests === 1) return;
+			response.writeHead(200, { "content-type": "text/plain" });
+			response.end("second try");
+		});
+		const result = await fetchTextUncached(
+			origin,
+			testConfig("unused", { seedUrl: origin, timeoutMs: 80 }),
+			"text/plain",
+		);
+		expect(result.ok).toBe(true);
+		expect(result.body).toBe("second try");
+		expect(requests).toBe(2);
+	});
+
 	test("labels a refused connection fetch", async () => {
 		await expectKind(closedOrigin(), "fetch");
 	});

@@ -3,6 +3,8 @@ import { resourceAllowed } from "../discover/corpus.ts";
 import type { DiscoveryFrontier } from "../discover/frontier.ts";
 import { startDiscovery } from "../discover/index.ts";
 import type { PageResources } from "../discover/nav.ts";
+import { loadRobots } from "../discover/robots.ts";
+import { seedInputUrl } from "../discover/seed.ts";
 import { normalizeUrl, pathAllowed } from "../discover/url.ts";
 import { createExtractionPool, type ExtractionPool } from "../extract/pool.ts";
 import { isLowQuality } from "../extract/quality.ts";
@@ -259,17 +261,23 @@ async function runPipelineLocked(
 			const output = record.ok ? rendered.get(record) : record;
 			return output ? [output] : [];
 		});
-		const summary = buildSummary(
-			pageRecords,
-			staged.outputs,
-			config,
-			refreshReport,
-			discovery.seedResource,
-			discovery.frontier.truncated || stopReason !== undefined,
-			chromeRunSummary(render),
-			stopReason,
-			retryAt,
-		);
+		const seedOrigin = new URL(seedInputUrl(config.seedUrl)).origin;
+		const robots = await loadRobots(seedOrigin, config);
+		const renderSummary = chromeRunSummary(render);
+		const summary = buildSummary(pageRecords, staged.outputs, config, {
+			discoveryTruncated:
+				discovery.frontier.truncated || stopReason !== undefined,
+			...(refreshReport ? { refresh: refreshReport } : {}),
+			...(discovery.seedResource
+				? { seedResource: discovery.seedResource }
+				: {}),
+			...(renderSummary ? { render: renderSummary } : {}),
+			...(stopReason ? { stopReason } : {}),
+			...(retryAt ? { retryAt } : {}),
+			...(robots.unavailable
+				? { robots: { origin: seedOrigin, unavailable: robots.unavailable } }
+				: {}),
+		});
 		signal?.throwIfAborted();
 		await commitStagedOutput(staged, runRecords, summary, config);
 		return { records: runRecords, summary };

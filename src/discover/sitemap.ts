@@ -30,7 +30,7 @@ export async function discoverSitemaps(
 	const status: SitemapStatus = {
 		truncated: false,
 		resources: 0,
-		deadline: performance.now() + Math.min(config.timeoutMs, 3_000),
+		deadline: performance.now() + config.timeoutMs,
 	};
 	const candidates = new Set<string>();
 	const addCandidate = (raw: string) => {

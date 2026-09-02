@@ -253,6 +253,7 @@ export type RunSummary = {
 		stopReason?: "budget" | "no_recovery";
 		unavailable?: string;
 	};
+	robots?: { origin: string; unavailable: string };
 	refresh?: RefreshSummary;
 };
 
