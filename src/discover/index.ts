@@ -10,6 +10,7 @@ import {
 	looksLikeSpecificContentUrl,
 } from "../core/url.ts";
 import { isLanguageSelector } from "../extract/app-shell.ts";
+import { fetchCandidate } from "../fetch/candidate.ts";
 import {
 	type FetchUrlGate,
 	fetchText,
@@ -27,7 +28,11 @@ import {
 	type DiscoveryFrontierInput,
 	staticDiscoveryFrontier,
 } from "./frontier.ts";
-import { discoverPageResources } from "./nav.ts";
+import {
+	discoverFetchedResources,
+	discoverPageResources,
+	isHtmlResponse,
+} from "./nav.ts";
 import { loadRobots, type Robots } from "./robots.ts";
 import { pageOnlyDiscovery, seedFirstCorpus, seedInputUrl } from "./seed.ts";
 import { discoverSitemaps } from "./sitemap.ts";
@@ -131,7 +136,13 @@ async function discoverRawRun(
 		};
 	}
 
-	const seedResponse = await fetchText(inputSeed, config);
+	const seedResponse = await fetchCandidate(
+		{ url: inputSeed, source: "seed", wasSeed: true },
+		config,
+		undefined,
+		undefined,
+		(url) => seedRobots.allowed(url),
+	);
 	if (!seedResponse.ok) {
 		const failedSeed = seedEntry(inputSeed, "seed", seedResponse);
 		if (deferInitialLlms(config, inputSeed)) return { urls: [failedSeed] };
@@ -200,11 +211,9 @@ async function resolveHtmlSeed(
 	const inputScope = scopeFromSeed(inputSeed);
 	const finalSeed = normalizeUrl(seedResponse.finalUrl);
 	const seed = finalSeed ?? inputSeed;
-	const seedResources = discoverPageResources(
-		seedResponse.body,
-		seedResponse.finalUrl,
-		true,
-	);
+	const seedResources = isHtmlResponse(seedResponse)
+		? discoverPageResources(seedResponse.body, seedResponse.finalUrl, true)
+		: discoverFetchedResources(seedResponse);
 	const seedIsLanguageSelector = isLanguageSelector(
 		seedResponse.finalUrl,
 		seedResponse.body,

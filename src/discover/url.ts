@@ -101,7 +101,12 @@ export function pathAllowed(
 	);
 }
 
-export function pathInScope(pathname: string, scope: string): boolean {
+// Scope checks ignore path case: sites such as Apple Developer
+// Documentation link to /documentation/SwiftUI/View while serving
+// /documentation/swiftui/view.
+export function pathInScope(rawPathname: string, rawScope: string): boolean {
+	const pathname = rawPathname.toLowerCase();
+	const scope = rawScope.toLowerCase();
 	if (scope === "/") return true;
 	if (scope.endsWith("/")) {
 		const sectionRoot = scope.slice(0, -1);

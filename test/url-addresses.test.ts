@@ -4,7 +4,7 @@ import {
 	candidateKey,
 	identityKeys,
 } from "../src/core/identity.ts";
-import { normalizeUrl, pathAllowed } from "../src/discover/url.ts";
+import { normalizeUrl, pathAllowed, pathInScope } from "../src/discover/url.ts";
 import {
 	validatePublicHttpUrl,
 	validateResolvedAddresses,
@@ -138,6 +138,14 @@ describe("URL identity", () => {
 		expect(artifactUrl("file:///etc/passwd")).toBeUndefined();
 		expect(artifactUrl("not a url")).toBeUndefined();
 	});
+});
+
+test("matches scope regardless of path case", () => {
+	expect(
+		pathInScope("/documentation/SwiftUI/View", "/documentation/swiftui"),
+	).toBe(true);
+	expect(pathInScope("/Docs/Guide/", "/docs/")).toBe(true);
+	expect(pathInScope("/blog/post", "/docs/")).toBe(false);
 });
 
 test("filters URL paths with exclude taking precedence", () => {

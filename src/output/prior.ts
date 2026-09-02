@@ -24,6 +24,7 @@ import {
 	discoverySources,
 	pageExtractors,
 	pageKinds,
+	siteAdapterNames,
 } from "../core/types.ts";
 import { corpusGenerator, runFiles } from "./files.ts";
 import { corpusLimits, readBoundedCorpusFile } from "./read.ts";
@@ -124,7 +125,10 @@ export function conditionalRequestForPrior(
 		return undefined;
 	}
 	const request: ConditionalRequest = {
-		urls: identityUrls(record),
+		urls: [
+			...identityUrls(record),
+			...(record.sourceUrl ? [record.sourceUrl] : []),
+		],
 	};
 	if (record.etag) request.etag = record.etag;
 	if (record.lastModified) request.lastModified = record.lastModified;
@@ -287,6 +291,7 @@ function parseReusablePrior(
 	for (const key of [
 		"outputHash",
 		"sourceHash",
+		"sourceUrl",
 		"extractorVersion",
 		"canonicalUrl",
 		"title",
@@ -296,6 +301,8 @@ function parseReusablePrior(
 		const item = value[key];
 		if (isJsonString(item)) record[key] = item;
 	}
+	const adapter = jsonEnum(value["adapter"], siteAdapterNames);
+	if (adapter) record.adapter = adapter;
 	for (const key of ["aliases", "links"] as const) {
 		const items = stringArray(value[key]);
 		if (items) record[key] = items;

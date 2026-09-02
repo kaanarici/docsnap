@@ -98,6 +98,7 @@ export async function runRefresh(input: RefreshInput, signal?: AbortSignal) {
 			max: input.max,
 			concurrency: input.concurrency,
 			timeoutMs: input.timeoutMs,
+			render: input.render,
 			cache: input.cache,
 		}),
 		signal,

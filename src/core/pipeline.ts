@@ -7,11 +7,8 @@ import { seedInputUrl } from "../discover/seed.ts";
 import { normalizeUrl, pathAllowed } from "../discover/url.ts";
 import { createExtractionPool, type ExtractionPool } from "../extract/pool.ts";
 import { isLowQuality } from "../extract/quality.ts";
-import {
-	fetchMany,
-	fetchText,
-	preferredMarkdownAccept,
-} from "../fetch/fetcher.ts";
+import { fetchMany } from "../fetch/candidate.ts";
+import { fetchText, preferredMarkdownAccept } from "../fetch/fetcher.ts";
 import { failed, filteredNonPageResult } from "../fetch/result.ts";
 import { runFiles } from "../output/files.ts";
 import { rewriteLocalLinks } from "../output/links.ts";
@@ -406,7 +403,8 @@ async function renderAppShells(
 			? [index]
 			: [];
 	});
-	if (indexes.length === 0) return records;
+	// Chrome is the last resort and only runs when the user asked for it.
+	if (indexes.length === 0 || !config.render) return records;
 	if (chromeStopped(session)) {
 		skipChrome(session, indexes.length);
 		return records;

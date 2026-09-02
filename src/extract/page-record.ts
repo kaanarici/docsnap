@@ -44,9 +44,9 @@ export function recordFromExtracted(
 	const emptyError = shell ? shellError : "empty content";
 	const fail = (error: string, failureKind: FailureKind) =>
 		failedRecord(result, source, error, failureKind, wasSeed);
-	if (!markdown) return fail(emptyError, "empty");
+	if (!markdown) return fail(emptyError, shell ? "app_shell" : "empty");
 	if (isLoadingShellPlaceholder(markdown, shell)) {
-		return fail(shellError, "empty");
+		return fail(shellError, "app_shell");
 	}
 	const reportedNotFound = reportedNotFoundError(markdown, title);
 	if (reportedNotFound) {
@@ -101,6 +101,8 @@ export function recordFromExtracted(
 	};
 	if (result.etag) page.etag = result.etag;
 	if (result.lastModified) page.lastModified = result.lastModified;
+	if (result.sourceUrl) page.sourceUrl = result.sourceUrl;
+	if (result.adapter) page.adapter = result.adapter;
 	if (extracted.canonicalUrl) page.canonicalUrl = extracted.canonicalUrl;
 	if (title) page.title = title;
 	if (wasSeed) page.wasSeed = true;

@@ -6,7 +6,7 @@ import type {
 	DiscoveryResourceSeed,
 	PipelineConfig,
 } from "../core/types.ts";
-import { fetchMany } from "../fetch/fetcher.ts";
+import { fetchMany } from "../fetch/candidate.ts";
 import {
 	type ChromeSession,
 	chromeBudgetMs,
@@ -95,7 +95,13 @@ export async function planCapture(
 
 	const expandWithChrome = async () => {
 		const chrome = options.chrome;
-		if (!chrome || !expand || shells.length === 0 || chromeStopped(chrome)) {
+		if (
+			!config.render ||
+			!chrome ||
+			!expand ||
+			shells.length === 0 ||
+			chromeStopped(chrome)
+		) {
 			return false;
 		}
 		renderDeadline ??= performance.now() + chromeBudgetMs(config, attemptLimit);

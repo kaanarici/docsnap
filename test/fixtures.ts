@@ -56,6 +56,7 @@ export function testConfig(
 		userAgent: "docsnap-test/0.2",
 		timeoutMs: 1_000,
 		maxBytes: 1024 * 1024,
+		render: false,
 		...overrides,
 	};
 }

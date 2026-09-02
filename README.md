@@ -7,8 +7,10 @@ bunx docsnap https://react.dev/reference
 ```
 
 It can capture one page or follow a site, read `llms.txt` and sitemaps,
-convert PDFs with PDF Inspector and other documents with AnyDoc, and render
-JavaScript pages with local Chrome.
+prefer the Markdown a site already publishes, read Writerside and DocC sites
+through their data routes, convert PDFs with PDF Inspector and other
+documents with AnyDoc, and, with `--render`, load JavaScript app shells in
+local Chrome.
 
 ## Install
 
@@ -17,8 +19,8 @@ bun add -g docsnap
 ```
 
 DocSnap runs on Bun 1.4.0 or newer; installed through npm without Bun, the CLI
-explains what to install. Chrome is optional unless a page needs browser
-rendering. PDF conversion is unavailable on Intel Macs.
+explains what to install. Chrome is used only with `--render`. PDF conversion
+is unavailable on Intel Macs.
 
 ## Capture
 
@@ -44,6 +46,14 @@ docsnap https://example.com --site \
 
 The supplied URL is always attempted. Filters apply to discovered pages, and
 exclude wins.
+
+For every page, DocSnap first tries the Markdown alternate a site may publish
+(`<path>.md`, or `index.md` for a directory) and asks for `text/markdown`
+before HTML. An origin that misses once is not probed again. JetBrains
+Writerside and DocC sites, including Apple Developer Documentation, are read
+through their data routes. A page that is still an empty JavaScript app shell
+fails with `app_shell`; pass `--render` to let local Chrome load such pages as
+a last resort.
 
 `--timeout <seconds>` is an idle timeout per request, default 10. A response
 must start, and keep delivering data, within that window; large bodies get

@@ -17,7 +17,7 @@ test("rejects repeated marketing variants as page content", async () => {
 		wasSeed: true,
 		result: okFetch("https://docs.example.com/pricing", rscHtml(repeated)),
 	});
-	expect(record).toMatchObject({ ok: false, failureKind: "empty" });
+	expect(record).toMatchObject({ ok: false, failureKind: "app_shell" });
 	expect(shell).toBe(true);
 });
 

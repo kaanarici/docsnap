@@ -28,6 +28,7 @@ export type ConfigInput = {
 	userAgent?: string;
 	timeoutMs?: number;
 	maxBytes?: number;
+	render?: boolean;
 };
 
 export function buildPipelineConfig(input: ConfigInput): PipelineConfig {
@@ -83,6 +84,7 @@ export function buildPipelineConfig(input: ConfigInput): PipelineConfig {
 		userAgent,
 		timeoutMs,
 		maxBytes,
+		render: input.render ?? false,
 	};
 	return config;
 }
@@ -103,6 +105,7 @@ export function buildRefreshConfig(
 		max: number | undefined;
 		concurrency?: number | undefined;
 		timeoutMs?: number | undefined;
+		render?: boolean | undefined;
 		cache: boolean;
 	},
 ): PipelineConfig {
@@ -119,6 +122,7 @@ export function buildRefreshConfig(
 	};
 	if (input.concurrency !== undefined) config.concurrency = input.concurrency;
 	if (input.timeoutMs !== undefined) config.timeoutMs = input.timeoutMs;
+	if (input.render) config.render = true;
 	return buildPipelineConfig(config);
 }
 

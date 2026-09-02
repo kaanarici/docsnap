@@ -50,7 +50,12 @@ export const byteSources = ["http", "chrome"] as const;
 
 type ByteSource = (typeof byteSources)[number];
 
+export const siteAdapterNames = ["writerside", "docc"] as const;
+
+export type SiteAdapterName = (typeof siteAdapterNames)[number];
+
 const failureKinds = [
+	"app_shell",
 	"blocked",
 	"empty",
 	"extract",
@@ -98,6 +103,8 @@ export type PipelineConfig = {
 	userAgent: string;
 	timeoutMs: number;
 	maxBytes: number;
+	// Allow local Chrome for app shells that no other path could read.
+	render: boolean;
 	signal?: AbortSignal;
 };
 
@@ -110,6 +117,10 @@ type FetchBase = {
 	document?: Uint8Array;
 	// SHA-256 of the document bytes, or of the decoded text for text pages.
 	sourceHash?: string;
+	// The resource sourceHash covers when it is not finalUrl: a Markdown
+	// alternate or an adapter's data route.
+	sourceUrl?: string;
+	adapter?: SiteAdapterName;
 	redirects?: RedirectHop[];
 	etag?: string;
 	lastModified?: string;
@@ -202,6 +213,8 @@ export type PageSuccess = PageBase & {
 	contentHash: string;
 	extractor: PageExtractor;
 	extractorVersion: string;
+	sourceUrl?: string;
+	adapter?: SiteAdapterName;
 	kind?: PageKind;
 	byteSource?: ByteSource;
 	qualityReasons: string[];

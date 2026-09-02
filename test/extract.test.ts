@@ -176,7 +176,7 @@ test("skips Defuddle for app shells and recovers inline state only", async () =>
 		"https://docs.example.com/app",
 		`<html><head><title>Docs</title></head><body><div id="__next"></div><script src="/app.js"></script></body></html>`,
 	);
-	expect(empty).toMatchObject({ ok: false, failureKind: "empty" });
+	expect(empty).toMatchObject({ ok: false, failureKind: "app_shell" });
 	expect(emptyShell).toBe(true);
 
 	const paragraphs = [

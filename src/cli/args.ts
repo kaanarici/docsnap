@@ -15,6 +15,8 @@ const valueFlags = new Set([
 
 const timeoutFlagHelp =
 	"--timeout <seconds>       idle timeout per request; default 10, large bodies get more";
+const renderFlagHelp =
+	"--render                  let local Chrome load app shells no other path could read";
 
 const usage = `Usage:
   docsnap <url> [flags]
@@ -27,6 +29,7 @@ Flags:
   -m, --max <count>         max pages; default all llms.txt pages, otherwise 50
   --concurrency <n>         fetch concurrency
   ${timeoutFlagHelp}
+  ${renderFlagHelp}
   --clean                   remove output dir before writing
   --page                    capture only the supplied page
   --site                    force site discovery for a specific page URL
@@ -49,6 +52,7 @@ Flags:
   -m, --max <count>         max URLs; default 50, max ${maxGeneratedCapturePages}
   --concurrency <n>         fetch concurrency
   ${timeoutFlagHelp}
+  ${renderFlagHelp}
   --include <path-glob>     keep matching paths; repeatable
   --exclude <path-glob>     skip matching paths; repeatable
   --no-cache                disable the shared fetch cache
@@ -61,6 +65,7 @@ Flags:
   -m, --max <count>         override prior page limit
   --concurrency <n>         fetch concurrency
   ${timeoutFlagHelp}
+  ${renderFlagHelp}
   --no-cache                disable the shared fetch cache for this run`;
 
 export type RefreshInput = {
@@ -68,6 +73,7 @@ export type RefreshInput = {
 	max?: number;
 	concurrency?: number;
 	timeoutMs?: number;
+	render?: boolean;
 	cache: boolean;
 };
 type ParsedArgs =
@@ -110,6 +116,7 @@ export function parseArgs(argv: string[]): ParsedArgs {
 		} else if (arg === "--exclude") {
 			run.exclude = [...(run.exclude ?? []), readValue(argv, ++i, arg)];
 		} else if (arg === "--clean") run.clean = true;
+		else if (arg === "--render") run.render = true;
 		else if (arg === "--page") run.pageOnly = true;
 		else if (arg === "--site") run.site = true;
 		else if (arg === "--no-cache") run.cache = false;
@@ -152,6 +159,7 @@ function parseMapArgs(argv: string[]): ParsedArgs {
 		else if (arg === "--exclude")
 			config.exclude = [...(config.exclude ?? []), readValue(argv, ++i, arg)];
 		else if (arg === "--no-cache") config.cache = false;
+		else if (arg === "--render") config.render = true;
 		else if (arg === "--user-agent")
 			config.userAgent = readValue(argv, ++i, arg);
 		else if (arg.startsWith("-"))
@@ -183,6 +191,7 @@ function parseRefreshArgs(argv: string[]): ParsedArgs {
 		else if (arg === "--timeout")
 			refresh.timeoutMs = readTimeoutMs(argv, ++i, arg);
 		else if (arg === "--no-cache") refresh.cache = false;
+		else if (arg === "--render") refresh.render = true;
 		else if (arg.startsWith("-"))
 			throw new InputError(`Unknown refresh argument: ${arg}`);
 		else positional.push(arg);

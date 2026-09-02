@@ -1,17 +1,12 @@
-import { hasMarkdownBody } from "../core/text.ts";
 import type {
 	ConditionalRequest,
 	DiscoveredUrl,
 	PipelineConfig,
 } from "../core/types.ts";
-import { classifyDiscoveryResource, isDocumentPath } from "../core/url.ts";
-import { isRecoverableAppShell } from "../extract/app-shell.ts";
-import { isMarkdownLike } from "../extract/content.ts";
-import { fetchText, preferredMarkdownAccept } from "../fetch/fetcher.ts";
+import { classifyDiscoveryResource } from "../core/url.ts";
+import { fetchCandidate } from "../fetch/candidate.ts";
 import type { Robots } from "./robots.ts";
 import { normalizeDiscoveryResourceUrl, normalizeUrl } from "./url.ts";
-
-const markdownProbeHedgeMs = 40;
 
 export function seedInputUrl(raw: string) {
 	const resource = classifyDiscoveryResource(raw);
@@ -20,6 +15,8 @@ export function seedInputUrl(raw: string) {
 	return normalized ? withRequestedSearch(raw, normalized) : raw;
 }
 
+// The supplied page is always attempted; robots.txt only gates the Markdown
+// alternate docsnap chooses on its own.
 export async function pageOnlyDiscovery(
 	config: PipelineConfig,
 	inputSeed: string,
@@ -27,149 +24,15 @@ export async function pageOnlyDiscovery(
 	pageConditional?: ConditionalRequest,
 ): Promise<DiscoveredUrl[]> {
 	const pageSeed = withRequestedSearch(config.seedUrl, inputSeed);
-	if (config.perOrigin < 2) {
-		const alternate = await markdownAlternateSeed(
-			config,
-			pageSeed,
-			seedRobots,
-			pageConditional,
-		);
-		return [
-			alternate ?? (await fetchPageSeed(config, pageSeed, pageConditional)),
-		];
-	}
-	const controller = new AbortController();
-	const started: Promise<unknown>[] = [];
-	try {
-		const alternatePromise = markdownAlternateSeed(
-			config,
-			pageSeed,
-			seedRobots,
-			pageConditional,
-			controller.signal,
-		);
-		started.push(alternatePromise);
-		const earlyAlternate = await Promise.race([
-			alternatePromise,
-			Bun.sleep(markdownProbeHedgeMs),
-		]);
-		if (earlyAlternate) return [earlyAlternate];
-
-		const pagePromise = fetchPageSeed(
-			config,
-			pageSeed,
-			pageConditional,
-			controller.signal,
-		);
-		started.push(pagePromise);
-		const winner = await Promise.race([
-			pagePromise.then((page) => ({ page })),
-			alternatePromise.then((alternate) => ({ alternate })),
-		]);
-		if ("alternate" in winner) {
-			return [winner.alternate ?? (await pagePromise)];
-		}
-		if (usablePageSeed(winner.page)) return [winner.page];
-		return [(await alternatePromise) ?? winner.page];
-	} finally {
-		controller.abort();
-		await Promise.allSettled(started);
-	}
-}
-
-function usablePageSeed(page: DiscoveredUrl) {
-	const response = page.fetched;
-	return Boolean(
-		response?.ok &&
-			(response.notModified ||
-				response.document ||
-				(hasMarkdownBody(response.body) &&
-					!isRecoverableAppShell(response.body))),
-	);
-}
-
-async function fetchPageSeed(
-	config: PipelineConfig,
-	pageSeed: string,
-	conditional?: ConditionalRequest,
-	signal?: AbortSignal,
-	preferMarkdown = true,
-): Promise<DiscoveredUrl> {
-	const options = signal ? { signal } : undefined;
-	let fetched = await fetchText(
-		pageSeed,
+	const item: DiscoveredUrl = { url: pageSeed, source: "seed", wasSeed: true };
+	const fetched = await fetchCandidate(
+		item,
 		config,
-		preferMarkdown ? preferredMarkdownAccept : undefined,
-		conditional,
+		pageConditional,
 		undefined,
-		options,
+		(url) => seedRobots.allowed(url),
 	);
-	if (
-		preferMarkdown &&
-		fetched.ok &&
-		!fetched.notModified &&
-		!fetched.document &&
-		isMarkdownLike(fetched) &&
-		!hasMarkdownBody(fetched.body)
-	) {
-		fetched = await fetchText(
-			pageSeed,
-			config,
-			undefined,
-			conditional,
-			undefined,
-			options,
-		);
-	}
-	return {
-		url: pageSeed,
-		source: "seed",
-		wasSeed: true,
-		fetched,
-	};
-}
-
-async function markdownAlternateSeed(
-	config: PipelineConfig,
-	pageSeed: string,
-	seedRobots: Robots,
-	conditional?: ConditionalRequest,
-	signal?: AbortSignal,
-): Promise<DiscoveredUrl | undefined> {
-	const alternate = markdownAlternateUrl(pageSeed);
-	if (!alternate || !seedRobots.allowed(alternate)) return;
-	const origin = new URL(pageSeed).origin;
-	const response = await fetchText(
-		alternate,
-		config,
-		preferredMarkdownAccept,
-		conditional,
-		(url) => new URL(url).origin === origin && seedRobots.allowed(url),
-		signal
-			? { followRouteFallbacks: false, signal }
-			: { followRouteFallbacks: false },
-	);
-	if (!response.ok) return;
-	if (
-		!response.notModified &&
-		(!isMarkdownLike(response) || !hasMarkdownBody(response.body))
-	)
-		return;
-	return { url: alternate, source: "seed", wasSeed: true, fetched: response };
-}
-
-function markdownAlternateUrl(raw: string): string | undefined {
-	const url = new URL(raw);
-	if (
-		url.search ||
-		/\.(?:md|mdx|txt)$/i.test(url.pathname) ||
-		isDocumentPath(url.pathname)
-	)
-		return;
-	url.pathname = url.pathname.endsWith("/")
-		? `${url.pathname}index.md`
-		: `${url.pathname}.md`;
-	return normalizeUrl(url.href);
+	return [{ ...item, fetched }];
 }
 
 export function seedFirstCorpus(
@@ -193,7 +56,7 @@ export function seedFirstCorpus(
 	return out;
 }
 
-function withRequestedSearch(raw: string, normalized: string) {
+export function withRequestedSearch(raw: string, normalized: string) {
 	try {
 		const requested = new URL(raw);
 		if (!requested.search) return normalized;

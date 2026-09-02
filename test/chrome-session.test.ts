@@ -15,8 +15,9 @@ test("selects Chrome from app-shell kind and empty shell failures", () => {
 	expect(needsChrome(shell, false)).toBe(true);
 	expect(needsChrome(success({ kind: "docs-html" }), true)).toBe(false);
 	expect(needsChrome(success(), true)).toBe(true);
-	expect(needsChrome(failure("empty"), true)).toBe(true);
-	expect(needsChrome(failure("empty"), false)).toBe(false);
+	expect(needsChrome(failure("app_shell"), true)).toBe(true);
+	expect(needsChrome(failure("app_shell"), false)).toBe(false);
+	expect(needsChrome(failure("empty"), true)).toBe(false);
 	expect(needsChrome(failure("blocked"), true)).toBe(false);
 });
 

@@ -1,19 +1,18 @@
 import { fetchWithCache, type UncachedFetch } from "../cache/cached-fetch.ts";
 import { hashContent } from "../core/hash.ts";
 import { artifactUrl } from "../core/identity.ts";
-import { awaitWithSignal, runBounded } from "../core/parallel.ts";
+import { awaitWithSignal } from "../core/parallel.ts";
 import { hasMarkdownBody } from "../core/text.ts";
 import type {
 	ConditionalRequest,
-	DiscoveredUrl,
 	FailureKind,
-	FetchedUrl,
 	FetchResult,
 	HeaderMap,
 	PipelineConfig,
 	RedirectHop,
 } from "../core/types.ts";
 import { validatePublicHttpUrl } from "../security/url.ts";
+import { applyAdapters } from "./adapters/index.ts";
 import { decodeResponseBody, documentPayload } from "./body.ts";
 import { type Cookie, cookieHeader, storeCookies } from "./cookies.ts";
 import { refreshUrl } from "./refresh.ts";
@@ -26,7 +25,6 @@ import {
 	thrownFetchKind,
 } from "./retry.ts";
 import { type HttpResponse, requestPublicHttp } from "./transport.ts";
-import { withWritersideTopic } from "./writerside.ts";
 export type FetchUrlGate = (url: string) => boolean | Promise<boolean>;
 export const preferredMarkdownAccept = "text/markdown, text/plain, */*;q=0.8";
 const responseHeaders = new WeakMap<FetchResult, HeaderMap>();
@@ -56,8 +54,6 @@ type ResponseMetadata = Pick<FetchResult, "fetchedAt"> &
 			| "setCookie"
 		>
 	>;
-
-type FetchDiscovery = Pick<FetchedUrl, "source" | "wasSeed" | "metadata">;
 
 export function responseHeadersFor(result: FetchResult) {
 	return responseHeaders.get(result);
@@ -306,22 +302,21 @@ async function fetchOnce(
 				? ""
 				: decodeResponseBody(response, response.body);
 			const sourceHash = hashContent(document ?? decoded);
-			const body = document
-				? ""
-				: await withWritersideTopic(
-						decoded,
-						requestUrl,
-						headers,
-						config,
-						allowUrl,
-						signal,
-					);
 			const full = document
-				? { ...base, body, sourceHash, document }
-				: { ...base, body, sourceHash };
+				? { ...base, body: "", sourceHash, document }
+				: { ...base, body: decoded, sourceHash };
 			let result: FetchResult;
 			if (response.status >= 200 && response.status <= 299) {
-				result = { ...full, ok: true };
+				result = await applyAdapters(
+					{ ...full, ok: true },
+					{
+						config,
+						userAgent: config.userAgent,
+						...(headers.cookie ? { cookie: headers.cookie } : {}),
+						...(allowUrl ? { allowUrl } : {}),
+						...(signal ? { signal } : {}),
+					},
+				);
 			} else {
 				result = {
 					...full,
@@ -535,50 +530,4 @@ function docsMarkdownFallback(url: URL): string | undefined {
 	next.pathname = `/docs/${parts[0]}`;
 	next.hash = "";
 	return next.href;
-}
-
-export function fetchMany(
-	urls: DiscoveredUrl[],
-	config: PipelineConfig,
-	conditionalFor?: (item: DiscoveredUrl) => ConditionalRequest | undefined,
-	allowUrl?: FetchUrlGate,
-): Promise<FetchedUrl[]> {
-	return runBounded(
-		urls,
-		{
-			concurrency: config.concurrency,
-			perOrigin: config.perOrigin,
-			key: (item) => new URL(item.url).origin,
-		},
-		(item) => fetchDiscovered(item, config, conditionalFor, allowUrl),
-	);
-}
-
-async function fetchDiscovered(
-	item: DiscoveredUrl,
-	config: PipelineConfig,
-	conditionalFor?: (item: DiscoveredUrl) => ConditionalRequest | undefined,
-	allowUrl?: FetchUrlGate,
-): Promise<FetchedUrl> {
-	const discovery: FetchDiscovery = { source: item.source };
-	if (item.wasSeed) discovery.wasSeed = true;
-	if (item.metadata) discovery.metadata = item.metadata;
-	if (
-		item.fetched &&
-		!item.fetched.ok &&
-		item.fetched.error === "blocked by robots.txt"
-	) {
-		return { ...discovery, result: item.fetched };
-	}
-	const conditional = conditionalFor?.(item);
-	const result =
-		item.fetched ??
-		(await fetchText(
-			item.url,
-			config,
-			preferredMarkdownAccept,
-			conditional,
-			allowUrl,
-		));
-	return { ...discovery, result };
 }

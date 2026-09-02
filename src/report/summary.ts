@@ -189,6 +189,8 @@ function summaryNext(summary: RunSummary): string {
 				? `Use the saved pages if incomplete coverage is enough. Otherwise retry at or after ${summary.retryAt}.`
 				: "Use the saved pages if incomplete coverage is enough. Otherwise retry later.";
 		}
+		if (summary.seed.failureKind === "app_shell" && !summary.render)
+			return "Rerun with --render so local Chrome can load this app shell, or capture a more specific public page.";
 		if (summary.seed.failureKind === "not_found")
 			return "Stop. Use a different URL; retrying this URL unchanged will not help.";
 		if (summary.seed.failureKind === "blocked")
@@ -234,6 +236,11 @@ function summaryWarnings(summary: RunSummary): string[] {
 	if (summary.robots)
 		issues.push(
 			`robots.txt for ${summary.robots.origin} could not be fetched: ${summary.robots.unavailable}. Linked pages on that origin were not followed.`,
+		);
+	const shells = summary.byFailureKind.app_shell ?? 0;
+	if (shells && !summary.render)
+		issues.push(
+			`${shells} page${shells === 1 ? " is an app shell" : "s are app shells"} with no readable content; rerun with --render to load ${shells === 1 ? "it" : "them"} in Chrome.`,
 		);
 	return issues;
 }

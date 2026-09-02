@@ -3,58 +3,64 @@ import {
 	isJsonString,
 	type JsonValue,
 	parseJsonValue,
-} from "../core/json.ts";
-import { awaitWithSignal } from "../core/parallel.ts";
-import type { PipelineConfig } from "../core/types.ts";
-import { maxPublicUrlChars } from "../security/url.ts";
-import { requestPublicHttp } from "./transport.ts";
+} from "../../core/json.ts";
+import { awaitWithSignal } from "../../core/parallel.ts";
+import { maxPublicUrlChars } from "../../security/url.ts";
+import { requestPublicHttp } from "../transport.ts";
+import type { SiteAdapter } from "./index.ts";
 
-type RequestHeaders = { accept: string; "user-agent": string; cookie?: string };
 const maxTopicNodes = 20_000;
 
-export async function withWritersideTopic(
-	html: string,
-	base: string,
-	headers: RequestHeaders,
-	config: PipelineConfig,
-	allowUrl?: (url: string) => boolean | Promise<boolean>,
-	signal?: AbortSignal,
-): Promise<string> {
-	const topicUrl = writersideTopicUrl(html, base);
-	if (!topicUrl) return html;
-	signal?.throwIfAborted();
-	if (
-		allowUrl &&
-		!(await awaitWithSignal(Promise.resolve(allowUrl(topicUrl)), signal))
-	)
-		return html;
-	signal?.throwIfAborted();
-	try {
-		const remainingBytes = config.maxBytes - Buffer.byteLength(html);
-		if (remainingBytes <= 0) return html;
-		const cookie = headers.cookie;
-		const requestHeaders: RequestHeaders = {
-			accept: "application/json,text/plain;q=0.9,*/*;q=0.8",
-			"user-agent": headers["user-agent"],
-		};
-		if (cookie) requestHeaders.cookie = cookie;
-		const response = await requestPublicHttp(
-			topicUrl,
-			requestHeaders,
-			config,
-			signal
-				? { signal, maxBytes: remainingBytes }
-				: { maxBytes: remainingBytes },
-		);
-		if (response.status < 200 || response.status > 299) return html;
-		const topic = new TextDecoder().decode(response.body).trim();
-		if (!topic) return html;
-		const enriched = `${html}\n${writersideNav(topic, base)}<script type="application/json" id="__DOCSNAP_WRITERSIDE_TOPIC__">${safeScriptJson(topic)}</script>`;
-		return Buffer.byteLength(enriched) <= config.maxBytes ? enriched : html;
-	} catch {
-		return html;
-	}
-}
+// JetBrains Writerside pages load their body from a topic JSON document.
+// Fetching it and appending its links as a nav keeps discovery and
+// extraction working on the static HTML.
+export const writersideAdapter: SiteAdapter = {
+	name: "writerside",
+	async apply(result, context) {
+		if (!result.ok || result.notModified) return undefined;
+		const html = result.body;
+		const base = result.finalUrl;
+		const topicUrl = writersideTopicUrl(html, base);
+		if (!topicUrl) return undefined;
+		context.signal?.throwIfAborted();
+		if (
+			context.allowUrl &&
+			!(await awaitWithSignal(
+				Promise.resolve(context.allowUrl(topicUrl)),
+				context.signal,
+			))
+		) {
+			return undefined;
+		}
+		context.signal?.throwIfAborted();
+		try {
+			const remainingBytes = context.config.maxBytes - Buffer.byteLength(html);
+			if (remainingBytes <= 0) return undefined;
+			const headers: Record<string, string> = {
+				accept: "application/json,text/plain;q=0.9,*/*;q=0.8",
+				"user-agent": context.userAgent,
+			};
+			if (context.cookie) headers["cookie"] = context.cookie;
+			const response = await requestPublicHttp(
+				topicUrl,
+				headers,
+				context.config,
+				context.signal
+					? { signal: context.signal, maxBytes: remainingBytes }
+					: { maxBytes: remainingBytes },
+			);
+			if (response.status < 200 || response.status > 299) return undefined;
+			const topic = new TextDecoder().decode(response.body).trim();
+			if (!topic) return undefined;
+			const enriched = `${html}\n${writersideNav(topic, base)}<script type="application/json" id="__DOCSNAP_WRITERSIDE_TOPIC__">${safeScriptJson(topic)}</script>`;
+			if (Buffer.byteLength(enriched) > context.config.maxBytes)
+				return undefined;
+			return { ...result, body: enriched };
+		} catch {
+			return undefined;
+		}
+	},
+};
 
 function writersideTopicUrl(html: string, base: string): string | undefined {
 	if (

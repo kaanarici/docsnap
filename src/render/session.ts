@@ -70,7 +70,7 @@ export function skipChrome(
 
 export function needsChrome(record: PageRecord, shell: boolean) {
 	if (record.ok) return record.kind ? record.kind === "app-shell" : shell;
-	return shell && record.failureKind === "empty";
+	return shell && record.failureKind === "app_shell";
 }
 
 export function needsChromeFetch(result: FetchResult) {
