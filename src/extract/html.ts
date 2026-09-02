@@ -48,6 +48,30 @@ import { titleFromMarkdown } from "./title.ts";
 
 export type ExtractedPage = [PageRecord, PageResources, boolean];
 
+// One result per input, in input order. An extractor crash becomes a failed
+// record for that page instead of failing the whole batch.
+export function extractPages(inputs: FetchedUrl[]): Promise<ExtractedPage[]> {
+	return Promise.all(
+		inputs.map(async (input): Promise<ExtractedPage> => {
+			try {
+				return await extractPage(input);
+			} catch (error) {
+				return [
+					failedRecord(
+						input.result,
+						input.source,
+						error instanceof Error ? error.message : String(error),
+						"extract",
+						input.wasSeed,
+					),
+					{ links: [] },
+					false,
+				];
+			}
+		}),
+	);
+}
+
 type HtmlExtractKind = Extract<
 	PageKind,
 	"docs-html" | "article-html" | "app-shell"

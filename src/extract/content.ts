@@ -32,16 +32,6 @@ export function isStructuredTextAsset(result: FetchResult): boolean {
 	);
 }
 
-export function shouldExtractInWorker(result: FetchResult): boolean {
-	return (
-		result.ok &&
-		(Boolean(result.document) ||
-			(/<html[\s>]/i.test(result.body) &&
-				!markdownContent.test(result.contentType) &&
-				!structuredTextPath.test(new URL(result.finalUrl).pathname)))
-	);
-}
-
 export function languageFromUrl(url: string): string {
 	const extension = new URL(url).pathname
 		.match(

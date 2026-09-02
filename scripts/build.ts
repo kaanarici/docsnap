@@ -6,11 +6,7 @@ const outdir = join(root, "dist");
 
 await rm(outdir, { force: true, recursive: true });
 const result = await Bun.build({
-	entrypoints: [
-		join(root, "src/entry.ts"),
-		join(root, "src/index.ts"),
-		join(root, "src/extract/worker.ts"),
-	],
+	entrypoints: [join(root, "src/entry.ts"), join(root, "src/index.ts")],
 	minify: true,
 	naming: { chunk: "chunk-[hash].js", entry: "[name].ts" },
 	outdir,

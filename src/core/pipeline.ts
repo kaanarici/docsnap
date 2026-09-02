@@ -5,7 +5,7 @@ import { loadRobots } from "../discover/robots.ts";
 import { seedInputUrl } from "../discover/seed.ts";
 import { normalizeUrl, pathAllowed } from "../discover/url.ts";
 import { sectionsOf } from "../extract/headings.ts";
-import { createExtractionPool, type ExtractionPool } from "../extract/pool.ts";
+import { extractPages } from "../extract/html.ts";
 import { isLowQuality } from "../extract/quality.ts";
 import { fetchMany } from "../fetch/candidate.ts";
 import { fetchText, preferredMarkdownAccept } from "../fetch/fetcher.ts";
@@ -74,26 +74,20 @@ export async function runPipeline(
 	signal?.throwIfAborted();
 	const lock = await acquireOutputLock(config);
 	const render = createChromeSession();
-	const extraction = createExtractionPool();
 	const runConfig = signal ? { ...config, signal } : config;
 	try {
-		return await runPipelineLocked(runConfig, render, extraction, signal);
+		return await runPipelineLocked(runConfig, render, signal);
 	} finally {
 		try {
-			await extraction.close();
+			await closeChromeSession(render);
 		} finally {
-			try {
-				await closeChromeSession(render);
-			} finally {
-				await releaseOutputLock(lock);
-			}
+			await releaseOutputLock(lock);
 		}
 	}
 }
 async function runPipelineLocked(
 	config: PipelineConfig,
 	render: ChromeSession,
-	extraction: ExtractionPool,
 	signal?: AbortSignal,
 ): Promise<PipelineResult> {
 	signal?.throwIfAborted();
@@ -128,14 +122,7 @@ async function runPipelineLocked(
 		chrome: render,
 	});
 	signal?.throwIfAborted();
-	const captured = await capturePlanned(
-		plan,
-		config,
-		prior,
-		render,
-		extraction,
-		signal,
-	);
+	const captured = await capturePlanned(plan, config, prior, render, signal);
 	let pageRecords = captured.records;
 	const successfulPages = selectWithinCap(pageRecords, config);
 	let outputPaths = preservePriorOutputPaths(
@@ -221,7 +208,6 @@ async function capturePlanned(
 	config: PipelineConfig,
 	prior: PriorState,
 	render: ChromeSession,
-	extraction: ExtractionPool,
 	signal?: AbortSignal,
 ): Promise<CaptureOutcome> {
 	const allowUrl = (url: string) => resourceAllowed(url, config);
@@ -236,13 +222,7 @@ async function capturePlanned(
 		const batch = plan.candidates.slice(cursor, cursor + config.concurrency);
 		cursor += batch.length;
 		const fetched = await fetchMany(batch, config, conditionalFor, allowUrl);
-		const extracted = await extractFetched(
-			fetched,
-			config,
-			prior,
-			render,
-			extraction,
-		);
+		const extracted = await extractFetched(fetched, config, prior, render);
 		for (const [index, record] of extracted.entries()) {
 			order.set(record, batch[index]!.order);
 			delete batch[index]!.fetched;
@@ -353,7 +333,6 @@ async function extractFetched(
 	config: PipelineConfig,
 	prior: PriorState,
 	render: ChromeSession,
-	extraction: ExtractionPool,
 ): Promise<PageRecord[]> {
 	const allowUrl = (url: string) => resourceAllowed(url, config);
 	const records: PageRecord[] = Array.from({ length: fetched.length });
@@ -364,7 +343,7 @@ async function extractFetched(
 		else pending.push({ index, input: rejectFilteredFinal(page, config) });
 	}
 	const inputs = pending.map((item) => item.input);
-	const extracted = await extraction.extractMany(inputs);
+	const extracted = await extractPages(inputs);
 	const extractedRecords = extracted.map(([record, resources]) => {
 		mergeResources(record, resources);
 		return record;
@@ -376,7 +355,6 @@ async function extractFetched(
 		shells,
 		config,
 		render,
-		extraction,
 	);
 	for (const [position, item] of pending.entries()) {
 		records[item.index] = renderedRecords[position]!;
@@ -390,7 +368,6 @@ async function renderAppShells(
 	shells: boolean[],
 	config: PipelineConfig,
 	session: ChromeSession,
-	extraction: ExtractionPool,
 ): Promise<PageRecord[]> {
 	const indexes = inputs.flatMap((input, index) => {
 		const record = records[index];
@@ -445,7 +422,7 @@ async function renderAppShells(
 			{ ...input, result: rendered.result },
 			config,
 		);
-		const [extracted] = await extraction.extractMany([page]);
+		const [extracted] = await extractPages([page]);
 		if (!extracted) {
 			session.misses++;
 			continue;

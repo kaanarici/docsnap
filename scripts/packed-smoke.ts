@@ -11,7 +11,7 @@ const server = Bun.serve({
 	port: 0,
 	fetch() {
 		return new Response(
-			`<!doctype html><html><head><title>Packed smoke</title><style>${padding}</style></head><body><main><h1>Packed smoke</h1><p>The installed command can fetch, extract, and write a large HTML page through its packaged worker without relying on source files from the repository.</p></main></body></html>`,
+			`<!doctype html><html><head><title>Packed smoke</title><style>${padding}</style></head><body><main><h1>Packed smoke</h1><p>The installed command can fetch, extract, and write a large HTML page from the packed build without relying on source files from the repository.</p></main></body></html>`,
 			{ headers: { "content-type": "text/html; charset=utf-8" } },
 		);
 	},
