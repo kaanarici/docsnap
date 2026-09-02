@@ -2,8 +2,6 @@ import {
 	buildPipelineConfig,
 	buildRefreshConfig,
 	type ConfigInput,
-	defaultOutDir,
-	parseUrl,
 } from "./core/config.ts";
 import { InputError } from "./core/input-error.ts";
 import { runPipeline } from "./core/pipeline.ts";
@@ -24,7 +22,6 @@ import {
 	summaryOutcome,
 } from "./report/summary.ts";
 
-export { defaultConcurrency } from "./core/config.ts";
 export type {
 	DiscoverySource,
 	FailureKind,
@@ -208,15 +205,6 @@ export async function map(options: MapOptions): Promise<MapResult> {
 		};
 	}
 	return result;
-}
-
-// The directory a capture of url writes to when outDir is not given.
-export function defaultOutputDir(url: string): string {
-	try {
-		return defaultOutDir(parseUrl(url).href);
-	} catch {
-		throw new InputError(`Invalid URL: ${url}`);
-	}
 }
 
 async function runCapture(

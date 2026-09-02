@@ -52,7 +52,7 @@ export const byteSources = ["http", "chrome"] as const;
 
 type ByteSource = (typeof byteSources)[number];
 
-export const siteAdapterNames = ["writerside", "docc"] as const;
+export const siteAdapterNames = ["writerside"] as const;
 
 export type SiteAdapterName = (typeof siteAdapterNames)[number];
 

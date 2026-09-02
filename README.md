@@ -7,8 +7,8 @@ bunx docsnap https://react.dev/reference
 ```
 
 It can capture one page or follow a site, read `llms.txt` and sitemaps,
-prefer the Markdown a site already publishes, read Writerside and DocC sites
-through their data routes, convert PDFs with PDF Inspector and other
+prefer the Markdown a site already publishes, read JetBrains Writerside sites
+through their topic data, convert PDFs with PDF Inspector and other
 documents with AnyDoc, and, with `--render`, load JavaScript app shells in
 local Chrome.
 
@@ -50,8 +50,7 @@ exclude wins.
 For every page, DocSnap first tries the Markdown alternate a site may publish
 (`<path>.md`, or `index.md` for a directory) and asks for `text/markdown`
 before HTML. An origin that misses once is not probed again. JetBrains
-Writerside and DocC sites, including Apple Developer Documentation, are read
-through their data routes. A page that is still an empty JavaScript app shell
+Writerside landing pages are read through their topic data. A page that is still an empty JavaScript app shell
 fails with `app_shell`; pass `--render` to let local Chrome load such pages as
 a last resort.
 
@@ -59,14 +58,6 @@ a last resort.
 must start, and keep delivering data, within that window; large bodies get
 proportionally more time, so a slow link can still download a big PDF. A
 timed-out request is retried once.
-
-Capture several URLs from stdin:
-
-```bash
-printf 'https://react.dev\nhttps://bun.com/docs\n' | docsnap --stdin --out docsnap
-```
-
-Each URL gets a separate corpus. The command returns one ordered JSON result.
 
 ## Map and refresh
 

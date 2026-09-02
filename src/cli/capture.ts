@@ -1,13 +1,9 @@
-import { basename, join, resolve } from "node:path";
-import { InputError } from "../core/input-error.ts";
-import { runBounded } from "../core/parallel.ts";
+import { join } from "node:path";
 import type { RunSummary } from "../core/types.ts";
 import {
 	type CaptureOptions,
 	type CaptureResult,
 	capture,
-	defaultConcurrency,
-	defaultOutputDir,
 	type RefreshOptions,
 	refresh,
 } from "../index.ts";
@@ -32,86 +28,6 @@ export async function runRefresh(
 	signal?.throwIfAborted();
 	writeResult(toResponse(result));
 	if (!result.ok) process.exitCode = 1;
-}
-
-// Each stdin URL gets its own corpus under --out, and the fetch concurrency
-// is split across the corpora that run at once.
-export async function runBatchCapture(
-	options: CaptureOptions[],
-	signal?: AbortSignal,
-) {
-	const targets = batchTargets(options);
-	const totalConcurrency = options[0]?.concurrency ?? defaultConcurrency;
-	const workers = Math.min(4, targets.length, totalConcurrency);
-	const perCorpus = Math.max(1, Math.floor(totalConcurrency / workers));
-	const responses = await runBounded(
-		targets,
-		{ concurrency: workers, perOrigin: workers, key: () => "batch" },
-		async (target) => {
-			try {
-				const result = await capture(
-					withSignal({ ...target, concurrency: perCorpus }, signal),
-				);
-				return toResponse(result);
-			} catch (error) {
-				if (signal?.aborted) throw error;
-				return failureResult({
-					code: "DOCSNAP_ERROR",
-					message: error instanceof Error ? error.message : String(error),
-					next: "Fix the reported cause before retrying this URL.",
-					retryable: false,
-				});
-			}
-		},
-	);
-	signal?.throwIfAborted();
-	const results = responses.map((response, index) => ({
-		seedUrl: targets[index]!.url,
-		...response,
-	}));
-	const succeeded = responses.filter((response) => response.ok).length;
-	const failed = responses.length - succeeded;
-	const data = { total: responses.length, succeeded, failed, results };
-	if (failed === 0) {
-		writeResult(
-			successResult(
-				data,
-				`Captured ${succeeded} corpora.`,
-				"Use each outputDir as a separate Markdown corpus.",
-			),
-		);
-		return;
-	}
-	writeResult(
-		failureResult({
-			code: "BATCH_FAILED",
-			message: `Captured ${succeeded} of ${responses.length} corpora. ${failed} failed.`,
-			next: "Use completed corpora. Retry only failed URLs after fixing their reported cause.",
-			retryable: false,
-			details: data,
-		}),
-	);
-	process.exitCode = 1;
-}
-
-function batchTargets(options: CaptureOptions[]) {
-	const outputs = new Map<string, string>();
-	return options.map((item) => {
-		const { outDir: parent, ...rest } = item;
-		const outDir = parent
-			? join(parent, basename(defaultOutputDir(item.url)))
-			: defaultOutputDir(item.url);
-		const key = resolve(outDir);
-		const prior = outputs.get(key);
-		if (prior) {
-			throw new InputError(
-				`Batch URLs resolve to the same output directory: ${prior} and ${item.url}`,
-				"Capture duplicate URLs separately with distinct --out directories.",
-			);
-		}
-		outputs.set(key, item.url);
-		return { ...rest, outDir };
-	});
 }
 
 function withSignal<T extends object>(options: T, signal?: AbortSignal) {

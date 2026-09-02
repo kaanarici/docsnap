@@ -4,8 +4,7 @@ export function helpData(details: string) {
 		commands: [
 			{
 				name: "capture",
-				description:
-					"Capture one page, a site, or a batch of separate corpora.",
+				description: "Capture one page or a site.",
 				writes: ["local corpus"],
 			},
 			{

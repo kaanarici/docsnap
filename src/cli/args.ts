@@ -2,18 +2,6 @@ import { maxGeneratedCapturePages } from "../core/config.ts";
 import { InputError } from "../core/input-error.ts";
 import type { CaptureOptions, MapOptions, RefreshOptions } from "../index.ts";
 
-const valueFlags = new Set([
-	"-o",
-	"--out",
-	"-m",
-	"--max",
-	"--concurrency",
-	"--timeout",
-	"--include",
-	"--exclude",
-	"--user-agent",
-]);
-
 const timeoutFlagHelp =
 	"--timeout <seconds>       idle timeout per request; default 10, large bodies get more";
 const renderFlagHelp =
@@ -26,7 +14,7 @@ const usage = `Usage:
   docsnap refresh <corpus-dir> [flags]
 
 Flags:
-  -o, --out <dir>           output dir; parent dir when --stdin has several URLs
+  -o, --out <dir>           output dir
   -m, --max <count>         max pages; default 50
   --concurrency <n>         fetch concurrency
   ${timeoutFlagHelp}
@@ -36,7 +24,6 @@ Flags:
   --site                    force site discovery for a specific page URL
   --include <path-glob>     keep matching paths; repeatable
   --exclude <path-glob>     skip matching paths; repeatable
-  --stdin                   read one URL per line from stdin; max 32
   --user-agent <value>      custom User-Agent
   -v, --version             show version
   -h, --help                show help
@@ -72,10 +59,6 @@ type ParsedArgs =
 	| { kind: "refresh"; refresh: RefreshOptions }
 	| { kind: "help"; help: string }
 	| { kind: "version"; version: true };
-
-export function isValueFlag(flag: string): boolean {
-	return valueFlags.has(flag);
-}
 
 export function parseArgs(argv: string[]): ParsedArgs {
 	if (argv[0] === "map") return parseMapArgs(argv.slice(1));

@@ -1,23 +1,52 @@
-import { hashContent } from "../../core/hash.ts";
+import { hashContent } from "../core/hash.ts";
 import {
 	isJsonObject,
 	isJsonString,
 	type JsonValue,
 	parseJsonValue,
-} from "../../core/json.ts";
-import { awaitWithSignal } from "../../core/parallel.ts";
-import { emptyAppMountMarker } from "../../extract/app-shell.ts";
-import { requestPublicHttp } from "../transport.ts";
-import type { SiteAdapter } from "./index.ts";
+} from "../core/json.ts";
+import { awaitWithSignal } from "../core/parallel.ts";
+import type { FetchResult, PipelineConfig } from "../core/types.ts";
+import { emptyAppMountMarker } from "../extract/app-shell.ts";
+import { requestPublicHttp } from "./transport.ts";
+
+export type WritersideContext = {
+	config: PipelineConfig;
+	userAgent: string;
+	cookie?: string;
+	allowUrl?: (url: string) => boolean | Promise<boolean>;
+	signal?: AbortSignal;
+};
+
+type HtmlPage = Extract<FetchResult, { ok: true; notModified?: false }>;
 
 // JetBrains Writerside landing pages are empty app shells whose content
 // lives in a topic JSON document: a title, a subtitle, and groups of links
 // with descriptions. Rendering that JSON into the shell's mount lets the
-// structured extractor read the page and discovery follow its links.
-export const writersideAdapter: SiteAdapter = {
-	name: "writerside",
-	async apply(result, context) {
-		if (!result.ok || result.notModified) return undefined;
+// structured extractor read the page and discovery follow its links. Any
+// other page comes back unchanged.
+export async function applyWriterside(
+	result: FetchResult,
+	context: WritersideContext,
+): Promise<FetchResult> {
+	if (
+		!result.ok ||
+		result.notModified ||
+		result.document ||
+		!/html/i.test(result.contentType)
+	) {
+		return result;
+	}
+	context.signal?.throwIfAborted();
+	const rendered = await renderTopic(result, context);
+	return rendered ? { ...rendered, adapter: "writerside" } : result;
+}
+
+async function renderTopic(
+	result: HtmlPage,
+	context: WritersideContext,
+): Promise<FetchResult | undefined> {
+	{
 		const html = result.body;
 		const topicUrl = writersideTopicUrl(html, result.finalUrl);
 		if (!topicUrl) return undefined;
@@ -62,8 +91,8 @@ export const writersideAdapter: SiteAdapter = {
 		} catch {
 			return undefined;
 		}
-	},
-};
+	}
+}
 
 function writersideTopicUrl(html: string, base: string): string | undefined {
 	if (

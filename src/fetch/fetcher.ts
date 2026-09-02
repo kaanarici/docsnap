@@ -11,7 +11,6 @@ import type {
 	RedirectHop,
 } from "../core/types.ts";
 import { validatePublicHttpUrl } from "../security/url.ts";
-import { applyAdapters } from "./adapters/index.ts";
 import { decodeResponseBody, documentPayload } from "./body.ts";
 import { type Cookie, cookieHeader, storeCookies } from "./cookies.ts";
 import { refreshUrl } from "./refresh.ts";
@@ -24,6 +23,7 @@ import {
 	thrownFetchKind,
 } from "./retry.ts";
 import { type HttpResponse, requestPublicHttp } from "./transport.ts";
+import { applyWriterside } from "./writerside.ts";
 export type FetchUrlGate = (url: string) => boolean | Promise<boolean>;
 export const preferredMarkdownAccept = "text/markdown, text/plain, */*;q=0.8";
 const responseHeaders = new WeakMap<FetchResult, HeaderMap>();
@@ -262,7 +262,7 @@ async function fetchOnce(
 				: { ...base, body: decoded, sourceHash };
 			let result: FetchResult;
 			if (response.status >= 200 && response.status <= 299) {
-				result = await applyAdapters(
+				result = await applyWriterside(
 					{ ...full, ok: true },
 					{
 						config,
