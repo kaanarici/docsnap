@@ -1,11 +1,7 @@
+import { z } from "zod";
 import { maxGeneratedCapturePages } from "../core/config.ts";
 import { hashContent } from "../core/hash.ts";
-import {
-	isJsonNumber,
-	isJsonObject,
-	isJsonString,
-	parseJsonValue,
-} from "../core/json.ts";
+import { type JsonValue, parseJsonValue, parseWith } from "../core/json.ts";
 import type {
 	DiscoveryResourceSeed,
 	FailureKind,
@@ -245,8 +241,19 @@ function summaryWarnings(summary: RunSummary): string[] {
 	return issues;
 }
 
+// The part of summary.json a refresh needs to rebuild its capture config.
+const refreshSummarySchema = z.object({
+	seedUrl: z.string(),
+	max: z.number().int().min(1).max(maxGeneratedCapturePages),
+	maxAppliesTo: z.enum(["all", "non-llms"]),
+	captureMode: z.enum(["page", "site"]),
+	userAgent: z.string(),
+	include: z.array(z.string()).default([]),
+	exclude: z.array(z.string()).default([]),
+});
+
 export async function readRefreshSummary(outputDir: string) {
-	let value: ReturnType<typeof parseJsonValue>;
+	let value: JsonValue;
 	try {
 		value = parseJsonValue(
 			await readBoundedCorpusFile(
@@ -261,50 +268,11 @@ export async function readRefreshSummary(outputDir: string) {
 		}
 		throw error;
 	}
-	if (
-		!isJsonObject(value) ||
-		!isJsonString(value["seedUrl"]) ||
-		!isJsonNumber(value["max"]) ||
-		!Number.isSafeInteger(value["max"]) ||
-		value["max"] < 1 ||
-		value["max"] > maxGeneratedCapturePages ||
-		(value["maxAppliesTo"] !== "all" && value["maxAppliesTo"] !== "non-llms") ||
-		(value["captureMode"] !== "page" && value["captureMode"] !== "site") ||
-		!isJsonString(value["userAgent"]) ||
-		!isOptionalStringArray(value["include"]) ||
-		!isOptionalStringArray(value["exclude"])
-	) {
-		throw new Error(`Invalid ${runFiles.summary} in corpus`);
-	}
-	return {
-		seedUrl: value["seedUrl"],
-		max: value["max"],
-		maxAppliesTo: value["maxAppliesTo"],
-		captureMode: value["captureMode"],
-		userAgent: value["userAgent"],
-		include: stringArray(value["include"]),
-		exclude: stringArray(value["exclude"]),
-	} satisfies Pick<
-		RunSummary,
-		| "seedUrl"
-		| "max"
-		| "maxAppliesTo"
-		| "captureMode"
-		| "userAgent"
-		| "include"
-		| "exclude"
-	>;
+	const summary = parseWith(refreshSummarySchema, value);
+	if (!summary) throw new Error(`Invalid ${runFiles.summary} in corpus`);
+	return summary;
 }
 
-function stringArray(value: unknown) {
-	return Array.isArray(value) && value.every(isJsonString) ? value : [];
-}
-
-function isOptionalStringArray(value: unknown) {
-	return (
-		value === undefined || (Array.isArray(value) && value.every(isJsonString))
-	);
-}
 function seedSummary(
 	records: PageRecord[],
 	outputs: PageOutput[],

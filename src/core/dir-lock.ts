@@ -11,29 +11,26 @@ import {
 	writeFile,
 } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import {
-	isJsonNumber,
-	isJsonObject,
-	isJsonString,
-	parseJsonValue,
-} from "./json.ts";
+import { z } from "zod";
+import { type Parsed, parseJsonValue, parseWith } from "./json.ts";
 
 export const dirLockOwnerFile = "owner.json";
 export const dirLockOwnerKind = "docsnap-dir-lock-v1";
 const defaultStaleMs = 60_000;
 const maxOwnerBytes = 4096;
+const dirLockOwnerSchema = z.object({
+	kind: z.literal(dirLockOwnerKind),
+	pid: z.number().int().positive(),
+	token: z.string().regex(/^[0-9a-f]{8}-[0-9a-f-]{27}$/i),
+	createdAt: z.string().refine((value) => Number.isFinite(Date.parse(value))),
+});
 
 export type DirLock = {
 	path: string;
 	token: string;
 };
 
-type DirLockOwner = {
-	kind: typeof dirLockOwnerKind;
-	pid: number;
-	token: string;
-	createdAt: string;
-};
+type DirLockOwner = Parsed<z.output<typeof dirLockOwnerSchema>>;
 
 type DirLockBaseOptions = {
 	path: string;
@@ -199,26 +196,10 @@ async function readLockOwner(
 		const body = Buffer.allocUnsafe(maxOwnerBytes + 1);
 		const { bytesRead } = await handle.read(body, 0, body.length, 0);
 		if (bytesRead > maxOwnerBytes) return undefined;
-		const value = parseJsonValue(body.subarray(0, bytesRead).toString("utf8"));
-		if (
-			isJsonObject(value) &&
-			value["kind"] === dirLockOwnerKind &&
-			isJsonNumber(value["pid"]) &&
-			Number.isInteger(value["pid"]) &&
-			value["pid"] > 0 &&
-			isJsonString(value["token"]) &&
-			/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(value["token"]) &&
-			isJsonString(value["createdAt"]) &&
-			Number.isFinite(Date.parse(value["createdAt"]))
-		) {
-			return {
-				kind: dirLockOwnerKind,
-				pid: value["pid"],
-				token: value["token"],
-				createdAt: value["createdAt"],
-			};
-		}
-		return undefined;
+		return parseWith(
+			dirLockOwnerSchema,
+			parseJsonValue(body.subarray(0, bytesRead).toString("utf8")),
+		);
 	} catch {
 		return undefined;
 	} finally {

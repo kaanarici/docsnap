@@ -7,6 +7,10 @@ import {
 } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { FailureKind } from "../src/core/types.ts";
+import {
+	FetchTimeoutError,
+	ResponseTooLargeError,
+} from "../src/fetch/errors.ts";
 import { fetchTextUncached } from "../src/fetch/fetcher.ts";
 import { failed, failureKind } from "../src/fetch/result.ts";
 import { retryAtFromHeader, thrownFetchKind } from "../src/fetch/retry.ts";
@@ -173,28 +177,24 @@ describe("chromium status helper", () => {
 });
 
 describe("thrown fetch kind", () => {
-	test("maps timeout, size, unsafe, and generic causes", () => {
-		expect(thrownFetchKind(new Error("request timed out"))).toBe("timeout");
-		const timeout = new Error("deadline reached");
-		timeout.name = "TimeoutError";
-		expect(thrownFetchKind(timeout)).toBe("timeout");
-		expect(thrownFetchKind(new Error("response exceeds 12 bytes"))).toBe(
-			"too_large",
+	test("classifies by error type, never by message", () => {
+		expect(thrownFetchKind(new FetchTimeoutError("request timed out"))).toBe(
+			"timeout",
 		);
-		expect(thrownFetchKind(new Error("buffer larger than 12 bytes"))).toBe(
-			"too_large",
-		);
+		expect(thrownFetchKind(new ResponseTooLargeError(12))).toBe("too_large");
 		expect(
 			thrownFetchKind(
 				new UnsafeUrlError("private or internal IP addresses are not allowed"),
 			),
 		).toBe("unsafe_url");
-		expect(
-			thrownFetchKind(
-				new Error("private or internal IP addresses are not allowed"),
-			),
-		).toBe("fetch");
-		expect(thrownFetchKind(new Error("ECONNREFUSED"))).toBe("fetch");
+		for (const message of [
+			"request timed out",
+			"response exceeds 12 bytes",
+			"private or internal IP addresses are not allowed",
+			"ECONNREFUSED",
+		]) {
+			expect(thrownFetchKind(new Error(message))).toBe("fetch");
+		}
 	});
 });
 

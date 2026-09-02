@@ -1,5 +1,4 @@
 import type { FailureKind, FetchResult, RedirectHop } from "../core/types.ts";
-import { isTooLargeError } from "./retry.ts";
 
 export function failed(
 	url: string,
@@ -18,7 +17,7 @@ export function failed(
 		ok: false,
 		redirects,
 		fetchedAt: new Date().toISOString(),
-		error: normalizeFailureError(error),
+		error,
 		failureKind: kind,
 	};
 }
@@ -28,15 +27,6 @@ export function failureKind(status: number): FailureKind {
 	if (status === 401 || status === 403) return "blocked";
 	if (status > 0) return "http";
 	return "fetch";
-}
-
-function normalizeFailureError(error: string): string {
-	if (/response exceeds \d+ bytes/i.test(error)) return error;
-	const maxBytes = error.match(/buffer larger than (\d+) bytes/i)?.[1];
-	if (maxBytes) return `response exceeds ${maxBytes} bytes`;
-	return isTooLargeError(error)
-		? "response exceeds configured byte limit"
-		: error;
 }
 
 export function emptyResourceResult(

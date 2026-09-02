@@ -12,23 +12,18 @@ import {
 } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { z } from "zod";
 import { acquireDirLock, type DirLock } from "../core/dir-lock.ts";
 import {
 	assertSafeRoot,
 	assertTrustedMutationPath,
 } from "../core/fs-safety.ts";
+import { type Parsed, parseJsonValue, parseWith } from "../core/json.ts";
 import {
-	isJsonNumber,
-	isJsonObject,
-	isJsonString,
-	type JsonValue,
-	parseJsonValue,
-} from "../core/json.ts";
-import type {
-	ConditionalRequest,
-	FetchResult,
-	PipelineConfig,
-	RedirectHop,
+	type ConditionalRequest,
+	type FetchResult,
+	type PipelineConfig,
+	redirectHopSchema,
 } from "../core/types.ts";
 import { validatePublicHttpUrl } from "../security/url.ts";
 import {
@@ -70,23 +65,26 @@ export type CacheWriteLock = DirLock & {
 	readonly request: CacheRequest;
 };
 
-export type CacheEntry = {
-	schemaVersion: string;
-	key: string;
-	requestUrl: string;
-	finalUrl: string;
-	status: number;
-	contentType: string;
-	redirects: RedirectHop[];
-	etag?: string;
-	lastModified?: string;
-	cacheControl?: string;
-	fetchedAt: string;
-	cachedAt: string;
-	freshUntil: string;
-	bodyHash: string;
-	bytes: number;
-};
+const cacheHex = z.string().refine(isCacheHex);
+const cacheEntrySchema = z.object({
+	schemaVersion: z.literal(schemaVersion),
+	key: cacheHex,
+	requestUrl: z.string(),
+	finalUrl: z.string(),
+	status: z.number(),
+	contentType: z.string(),
+	redirects: z.array(redirectHopSchema),
+	etag: z.string().optional(),
+	lastModified: z.string().optional(),
+	cacheControl: z.string().optional(),
+	fetchedAt: z.string(),
+	cachedAt: z.string(),
+	freshUntil: z.string(),
+	bodyHash: cacheHex,
+	bytes: z.number().int().nonnegative(),
+});
+
+export type CacheEntry = Parsed<z.output<typeof cacheEntrySchema>>;
 
 export type CacheLookup =
 	| { state: "disabled"; key: string }
@@ -388,79 +386,11 @@ function normalizeCacheUrl(raw: string): string {
 
 function parseEntry(text: string, key: string): CacheEntry | undefined {
 	try {
-		const value = parseJsonValue(text);
-		if (!isJsonObject(value) || !Array.isArray(value["redirects"])) {
-			return undefined;
-		}
-		const redirects = value["redirects"].map(parseRedirectHop);
-		if (
-			!isCacheHex(key) ||
-			value["schemaVersion"] !== schemaVersion ||
-			value["key"] !== key ||
-			!isCacheHex(value["key"]) ||
-			!isJsonString(value["requestUrl"]) ||
-			!isJsonString(value["finalUrl"]) ||
-			!isJsonNumber(value["status"]) ||
-			!isJsonString(value["contentType"]) ||
-			redirects.some((redirect) => redirect === undefined) ||
-			!isJsonString(value["fetchedAt"]) ||
-			!isJsonString(value["cachedAt"]) ||
-			!isJsonString(value["freshUntil"]) ||
-			!isCacheHex(value["bodyHash"]) ||
-			!isJsonNumber(value["bytes"]) ||
-			!Number.isSafeInteger(value["bytes"]) ||
-			value["bytes"] < 0
-		) {
-			return undefined;
-		}
-		const entry: CacheEntry = {
-			schemaVersion,
-			key,
-			requestUrl: value["requestUrl"],
-			finalUrl: value["finalUrl"],
-			status: value["status"],
-			contentType: value["contentType"],
-			redirects: redirects.filter(
-				(redirect): redirect is RedirectHop => redirect !== undefined,
-			),
-			fetchedAt: value["fetchedAt"],
-			cachedAt: value["cachedAt"],
-			freshUntil: value["freshUntil"],
-			bodyHash: value["bodyHash"],
-			bytes: value["bytes"],
-		};
-		if (isJsonString(value["etag"])) entry.etag = value["etag"];
-		if (isJsonString(value["lastModified"])) {
-			entry.lastModified = value["lastModified"];
-		}
-		if (isJsonString(value["cacheControl"])) {
-			entry.cacheControl = value["cacheControl"];
-		}
-		return entry;
+		const entry = parseWith(cacheEntrySchema, parseJsonValue(text));
+		return entry?.key === key ? entry : undefined;
 	} catch {
 		return undefined;
 	}
-}
-
-function parseRedirectHop(value: JsonValue): RedirectHop | undefined {
-	if (
-		!isJsonObject(value) ||
-		!isJsonString(value["from"]) ||
-		!isJsonString(value["to"]) ||
-		(value["type"] !== "http" &&
-			value["type"] !== "refresh" &&
-			value["type"] !== "client") ||
-		(value["status"] !== undefined && !isJsonNumber(value["status"]))
-	) {
-		return undefined;
-	}
-	const redirect: RedirectHop = {
-		from: value["from"],
-		to: value["to"],
-		type: value["type"],
-	};
-	if (isJsonNumber(value["status"])) redirect.status = value["status"];
-	return redirect;
 }
 
 export async function readCacheEntry(path: string, key: string) {

@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { resolveSafeRelativePath } from "../core/fs-safety.ts";
 import { hashContent } from "../core/hash.ts";
 import {
@@ -10,41 +11,57 @@ import {
 	isJsonObject,
 	isJsonString,
 	type JsonValue,
-	jsonEnum,
+	type Parsed,
 	parseJsonValue,
+	parseWith,
 } from "../core/json.ts";
 import type {
 	ConditionalRequest,
 	PageSuccess,
 	PipelineConfig,
-	RedirectHop,
 } from "../core/types.ts";
 import {
 	byteSources,
 	discoverySources,
 	pageExtractors,
 	pageKinds,
+	redirectHopSchema,
 	siteAdapterNames,
 } from "../core/types.ts";
 import { corpusGenerator, runFiles } from "./files.ts";
 import { corpusLimits, readBoundedCorpusFile } from "./read.ts";
 
-export type PriorPage = Omit<
-	PageSuccess,
-	| "fetchedAt"
-	| "links"
-	| "markdown"
-	| "rendered"
-	| "sourceHash"
-	| "extractorVersion"
-> & {
-	outputPath: string;
-	fetchedAt?: string;
-	outputHash?: string;
-	sourceHash?: string;
-	extractorVersion?: string;
-	links?: string[];
-};
+// A successful manifest record with everything the next run needs to reuse
+// or revalidate the page instead of extracting it again.
+const priorPageSchema = z.object({
+	ok: z.literal(true),
+	url: z.string(),
+	finalUrl: z.string(),
+	outputPath: z.string(),
+	contentHash: z.string(),
+	status: z.number(),
+	source: z.enum(discoverySources),
+	extractor: z.enum(pageExtractors),
+	redirects: z.array(redirectHopSchema).default([]),
+	qualityReasons: z.array(z.string()).default([]),
+	fetchedAt: z.string().optional(),
+	wasSeed: z.literal(true).optional(),
+	outputHash: z.string().optional(),
+	sourceHash: z.string().optional(),
+	sourceUrl: z.string().optional(),
+	extractorVersion: z.string().optional(),
+	canonicalUrl: z.string().optional(),
+	title: z.string().optional(),
+	etag: z.string().optional(),
+	lastModified: z.string().optional(),
+	adapter: z.enum(siteAdapterNames).optional(),
+	aliases: z.array(z.string()).optional(),
+	links: z.array(z.string()).optional(),
+	kind: z.enum(pageKinds).optional(),
+	byteSource: z.enum(byteSources).optional(),
+});
+
+export type PriorPage = Parsed<z.output<typeof priorPageSchema>>;
 
 export type PriorState = {
 	enabled: boolean;
@@ -249,98 +266,14 @@ function parseReusablePrior(
 	value: JsonValue,
 	config: OutputRoot,
 ): PriorPage | undefined {
-	if (!isJsonObject(value) || value["ok"] !== true) return undefined;
-	const source = jsonEnum(value["source"], discoverySources);
-	const extractor = jsonEnum(value["extractor"], pageExtractors);
-	const redirects =
-		value["redirects"] === undefined ? [] : parseRedirects(value["redirects"]);
+	const record = parseWith(priorPageSchema, value);
 	if (
-		!isJsonString(value["url"]) ||
-		!isJsonString(value["finalUrl"]) ||
-		!isJsonString(value["outputPath"]) ||
-		resolveSafeRelativePath(config.outDir, value["outputPath"]) === undefined ||
-		!isJsonString(value["contentHash"]) ||
-		!isJsonNumber(value["status"]) ||
-		!source ||
-		!extractor ||
-		!redirects
+		!record ||
+		resolveSafeRelativePath(config.outDir, record.outputPath) === undefined
 	) {
 		return undefined;
 	}
-	const record: PriorPage = {
-		ok: true,
-		url: value["url"],
-		finalUrl: value["finalUrl"],
-		outputPath: value["outputPath"],
-		contentHash: value["contentHash"],
-		status: value["status"],
-		source,
-		extractor,
-		redirects,
-		qualityReasons: stringArray(value["qualityReasons"]) ?? [],
-	};
-	if (isJsonString(value["fetchedAt"])) record.fetchedAt = value["fetchedAt"];
-	if (value["wasSeed"] === true) record.wasSeed = true;
-	for (const key of [
-		"outputHash",
-		"sourceHash",
-		"sourceUrl",
-		"extractorVersion",
-		"canonicalUrl",
-		"title",
-		"etag",
-		"lastModified",
-	] as const) {
-		const item = value[key];
-		if (isJsonString(item)) record[key] = item;
-	}
-	const adapter = jsonEnum(value["adapter"], siteAdapterNames);
-	if (adapter) record.adapter = adapter;
-	for (const key of ["aliases", "links"] as const) {
-		const items = stringArray(value[key]);
-		if (items) record[key] = items;
-	}
-	const kind = jsonEnum(value["kind"], pageKinds);
-	if (kind) record.kind = kind;
-	const byteSource = jsonEnum(value["byteSource"], byteSources);
-	if (byteSource) record.byteSource = byteSource;
 	return record;
-}
-
-function parseRedirects(
-	value: JsonValue | undefined,
-): RedirectHop[] | undefined {
-	if (!Array.isArray(value)) return undefined;
-	const redirects = value.map(parseRedirect);
-	if (redirects.some((redirect) => redirect === undefined)) return undefined;
-	return redirects.filter(
-		(redirect): redirect is RedirectHop => redirect !== undefined,
-	);
-}
-
-function parseRedirect(value: JsonValue): RedirectHop | undefined {
-	if (
-		!isJsonObject(value) ||
-		!isJsonString(value["from"]) ||
-		!isJsonString(value["to"]) ||
-		(value["type"] !== "http" &&
-			value["type"] !== "refresh" &&
-			value["type"] !== "client") ||
-		(value["status"] !== undefined && !isJsonNumber(value["status"]))
-	) {
-		return undefined;
-	}
-	const redirect: RedirectHop = {
-		from: value["from"],
-		to: value["to"],
-		type: value["type"],
-	};
-	if (isJsonNumber(value["status"])) redirect.status = value["status"];
-	return redirect;
-}
-
-function stringArray(value: JsonValue | undefined): string[] | undefined {
-	return Array.isArray(value) && value.every(isJsonString) ? value : undefined;
 }
 
 function buildIndex(records: PriorPage[]) {

@@ -9,6 +9,7 @@ import {
 	type PublicHttpAddress,
 	resolvePublicHttpUrl,
 } from "../security/url.ts";
+import { FetchTimeoutError, ResponseTooLargeError } from "./errors.ts";
 
 export type { HttpResponse };
 
@@ -150,7 +151,7 @@ function requestAddress(
 		}
 		req.on("timeout", () =>
 			abort(
-				timeoutError(
+				new FetchTimeoutError(
 					headersReceived
 						? `request timed out: no data for ${seconds(idleMs)}`
 						: `request timed out: no response within ${seconds(idleMs)}`,
@@ -172,12 +173,6 @@ export function pinnedLookup(address: PublicAddress): LookupFunction {
 	return lookup;
 }
 
-function timeoutError(message: string) {
-	const error = new Error(message);
-	error.name = "TimeoutError";
-	return error;
-}
-
 function seconds(ms: number) {
 	return `${Math.round(ms / 100) / 10}s`;
 }
@@ -194,17 +189,30 @@ export function decodeContent(
 	if (encodings.length === 0) return body;
 	const options = { maxOutputLength: maxBytes };
 	let decoded = body;
-	for (const encoding of encodings.reverse()) {
-		if (encoding === "br") decoded = brotliDecompressSync(decoded, options);
-		else if (encoding === "gzip" || encoding === "x-gzip") {
-			decoded = gunzipSync(decoded, options);
-		} else if (encoding === "deflate") {
-			decoded = inflateSync(decoded, options);
-		} else {
-			throw new Error(`unsupported content encoding: ${encoding}`);
+	try {
+		for (const encoding of encodings.reverse()) {
+			if (encoding === "br") decoded = brotliDecompressSync(decoded, options);
+			else if (encoding === "gzip" || encoding === "x-gzip") {
+				decoded = gunzipSync(decoded, options);
+			} else if (encoding === "deflate") {
+				decoded = inflateSync(decoded, options);
+			} else {
+				throw new Error(`unsupported content encoding: ${encoding}`);
+			}
 		}
+	} catch (error) {
+		if (isOutputLimit(error)) throw new ResponseTooLargeError(maxBytes);
+		throw error;
 	}
 	return decoded;
+}
+
+function isOutputLimit(error: unknown) {
+	return (
+		error instanceof Error &&
+		"code" in error &&
+		error.code === "ERR_BUFFER_TOO_LARGE"
+	);
 }
 
 function responseHeaders(response: IncomingMessage): HeaderMap {
@@ -232,12 +240,12 @@ async function readIncoming(
 		bytes += buffer.byteLength;
 		if (bytes > maxBytes) {
 			response.destroy();
-			throw new Error(`response exceeds ${maxBytes} bytes`);
+			throw new ResponseTooLargeError(maxBytes);
 		}
 		chunks.push(buffer);
 		if (Date.now() - started > bodyDeadlineMs(idleMs, bytes)) {
 			response.destroy();
-			throw timeoutError(
+			throw new FetchTimeoutError(
 				`request timed out: body arrived slower than ${minBodyBytesPerSecond / 1024} KB/s`,
 			);
 		}

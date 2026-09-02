@@ -1,7 +1,6 @@
 import type { FailureKind } from "../core/types.ts";
 import { UnsafeUrlError } from "../security/url.ts";
-
-const refusedErrorPattern = /ECONNREFUSED/i;
+import { FetchTimeoutError, ResponseTooLargeError } from "./errors.ts";
 
 export function retryDelayMs(
 	attempt: number,
@@ -41,38 +40,22 @@ export function shouldRetry(status: number, attempt: number): boolean {
 }
 
 // Network errors get two more tries; a timeout gets exactly one, so a hung
-// host costs at most two idle windows.
+// host costs at most two idle windows. Refused connections, oversized
+// responses, and unsafe URLs never retry.
 export function shouldRetryThrown(cause: unknown, attempt: number): boolean {
-	if (isTimeoutError(cause)) return attempt < 1;
-	return attempt < 2 && isRetryableFetchError(cause);
-}
-
-export function isRetryableFetchError(cause: unknown): boolean {
+	if (cause instanceof FetchTimeoutError) return attempt < 1;
 	return (
+		attempt < 2 &&
 		cause instanceof Error &&
-		!isTimeoutError(cause) &&
-		!refusedErrorPattern.test(cause.message) &&
-		!isTooLargeError(cause.message) &&
-		!(cause instanceof UnsafeUrlError)
+		!(cause instanceof ResponseTooLargeError) &&
+		!(cause instanceof UnsafeUrlError) &&
+		!("code" in cause && cause.code === "ECONNREFUSED")
 	);
-}
-
-export function isTooLargeError(error: string): boolean {
-	return /response exceeds|buffer larger than|maxOutputLength/i.test(error);
 }
 
 export function thrownFetchKind(cause: unknown): FailureKind {
-	if (isTimeoutError(cause)) return "timeout";
+	if (cause instanceof FetchTimeoutError) return "timeout";
 	if (cause instanceof UnsafeUrlError) return "unsafe_url";
-	const error = cause instanceof Error ? cause.message : String(cause);
-	if (isTooLargeError(error)) return "too_large";
+	if (cause instanceof ResponseTooLargeError) return "too_large";
 	return "fetch";
-}
-
-export function isTimeoutError(cause: unknown) {
-	return (
-		cause instanceof Error &&
-		(cause.name === "TimeoutError" ||
-			/timed out|timeout/i.test(`${cause.name} ${cause.message}`))
-	);
 }

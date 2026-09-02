@@ -1,17 +1,17 @@
+import { z } from "zod";
 import { hashContent } from "../core/hash.ts";
 import { artifactUrl } from "../core/identity.ts";
 import {
-	isJsonBoolean,
-	isJsonNumber,
 	isJsonObject,
-	isJsonString,
 	type JsonObject,
 	type JsonValue,
+	parseWith,
 } from "../core/json.ts";
 import { awaitWithSignal } from "../core/parallel.ts";
 import type { FetchResult, HeaderMap, PipelineConfig } from "../core/types.ts";
 import { loadRobots, maxRobotsBytes, type Robots } from "../discover/robots.ts";
 import { declaredCharset } from "../fetch/body.ts";
+import { ResponseTooLargeError } from "../fetch/errors.ts";
 import { responseHeadersFor } from "../fetch/fetcher.ts";
 import { failureKind } from "../fetch/result.ts";
 import { requestPublicHttp } from "../fetch/transport.ts";
@@ -210,7 +210,8 @@ export class ChromiumRenderer {
 			await this.prepare(run.signal);
 			await awaitWithSignal(this.view.navigate(startUrl), run.signal);
 			await this.settle(run, true);
-			const page = renderedPageValue(
+			const page = parseWith(
+				renderedPageSchema,
 				await this.evaluate(
 					renderedPageExpression(this.config.maxBytes),
 					run.signal,
@@ -301,7 +302,7 @@ export class ChromiumRenderer {
 			await this.block(requestId).catch(() => undefined);
 			return;
 		}
-		const request = pausedRequest(params["request"]);
+		const request = parseWith(pausedRequestSchema, params["request"]);
 		if (!request) {
 			await this.block(requestId, run.signal).catch(() => undefined);
 			return;
@@ -375,7 +376,7 @@ export class ChromiumRenderer {
 					return response;
 				} catch (error) {
 					run.relayedBytes += reserved;
-					if (message(error).includes("response exceeds")) run.truncated = true;
+					if (error instanceof ResponseTooLargeError) run.truncated = true;
 					if (
 						run.relayedBytes >=
 						Math.min(this.config.maxBytes * 2, maxAggregateBytes)
@@ -588,7 +589,8 @@ export class ChromiumRenderer {
 		let fingerprint = -1;
 		let readySince = 0;
 		while (!run.signal.aborted) {
-			const state = shellStateValue(
+			const state = parseWith(
+				shellStateSchema,
 				await this.evaluate(shellStateExpression, run.signal),
 			);
 			const [
@@ -684,65 +686,25 @@ export class ChromiumRenderer {
 	}
 }
 
-type PausedRequest = {
-	url: string;
-	method: string;
-	headers: Record<string, string>;
-};
-
-type RenderedPageValue = [string, string, number, string];
-type ShellStateValue = [boolean, number, number, boolean, number, number];
-
-function pausedRequest(
-	value: JsonValue | undefined,
-): PausedRequest | undefined {
-	if (
-		!isJsonObject(value) ||
-		!isJsonString(value["url"]) ||
-		!isJsonString(value["method"]) ||
-		!isJsonObject(value["headers"])
-	) {
-		return undefined;
-	}
-	const headers: Record<string, string> = {};
-	for (const [name, item] of Object.entries(value["headers"])) {
-		if (!isJsonString(item)) return undefined;
-		headers[name] = item;
-	}
-	return { url: value["url"], method: value["method"], headers };
-}
-
-function renderedPageValue(
-	value: JsonValue | undefined,
-): RenderedPageValue | undefined {
-	if (
-		!Array.isArray(value) ||
-		!isJsonString(value[0]) ||
-		!isJsonString(value[1]) ||
-		!isJsonNumber(value[2]) ||
-		!isJsonString(value[3])
-	) {
-		return undefined;
-	}
-	return [value[0], value[1], value[2], value[3]];
-}
-
-function shellStateValue(
-	value: JsonValue | undefined,
-): ShellStateValue | undefined {
-	if (
-		!Array.isArray(value) ||
-		!isJsonBoolean(value[0]) ||
-		!isJsonNumber(value[1]) ||
-		!isJsonNumber(value[2]) ||
-		!isJsonBoolean(value[3]) ||
-		!isJsonNumber(value[4]) ||
-		!isJsonNumber(value[5])
-	) {
-		return undefined;
-	}
-	return [value[0], value[1], value[2], value[3], value[4], value[5]];
-}
+const pausedRequestSchema = z.object({
+	url: z.string(),
+	method: z.string(),
+	headers: z.record(z.string(), z.string()),
+});
+const renderedPageSchema = z.tuple([
+	z.string(),
+	z.string(),
+	z.number(),
+	z.string(),
+]);
+const shellStateSchema = z.tuple([
+	z.boolean(),
+	z.number(),
+	z.number(),
+	z.boolean(),
+	z.number(),
+	z.number(),
+]);
 
 function requestHeaders(headers: Record<string, string>, userAgent: string) {
 	const output: Record<string, string> = {};
