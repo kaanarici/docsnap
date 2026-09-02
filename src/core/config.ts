@@ -3,7 +3,7 @@ import { InputError } from "./input-error.ts";
 import type { PipelineConfig, RunSummary } from "./types.ts";
 import { canonicalUrlSearch, looksLikeSpecificContentUrl } from "./url.ts";
 
-const defaultConcurrency = 16;
+export const defaultConcurrency = 16;
 const defaultPerOrigin = 8;
 const maxUserAgentChars = 1024;
 const maxPathPatterns = 32;
@@ -174,7 +174,7 @@ export function discoveryAttemptLimit(config: PipelineConfig) {
 		: config.max;
 }
 
-function defaultOutDir(seedUrl: string) {
+export function defaultOutDir(seedUrl: string) {
 	const url = new URL(seedUrl);
 	const host = slug(url.hostname.replace(/^www\./, ""));
 	const path = pathSlug(url.pathname);
@@ -221,7 +221,7 @@ function slug(value: string) {
 		.replace(/^-+|-+$/g, "");
 }
 
-function parseUrl(value: string) {
+export function parseUrl(value: string) {
 	if (/^[a-z][a-z0-9+.-]*:/i.test(value)) return new URL(value);
 	return new URL(`https://${value}`);
 }

@@ -1,5 +1,6 @@
-import { type ConfigInput, maxGeneratedCapturePages } from "../core/config.ts";
+import { maxGeneratedCapturePages } from "../core/config.ts";
 import { InputError } from "../core/input-error.ts";
+import type { CaptureOptions, MapOptions, RefreshOptions } from "../index.ts";
 
 const valueFlags = new Set([
 	"-o",
@@ -68,18 +69,10 @@ Flags:
   ${renderFlagHelp}
   --no-cache                disable the shared fetch cache for this run`;
 
-export type RefreshInput = {
-	outputDir: string;
-	max?: number;
-	concurrency?: number;
-	timeoutMs?: number;
-	render?: boolean;
-	cache: boolean;
-};
 type ParsedArgs =
-	| { kind: "run"; run: ConfigInput }
-	| { kind: "map"; map: ConfigInput }
-	| { kind: "refresh"; refresh: RefreshInput }
+	| { kind: "run"; run: CaptureOptions }
+	| { kind: "map"; map: MapOptions }
+	| { kind: "refresh"; refresh: RefreshOptions }
 	| { kind: "help"; help: string }
 	| { kind: "version"; version: true };
 
@@ -95,12 +88,12 @@ export function parseArgs(argv: string[]): ParsedArgs {
 	if (argv.includes("-v") || argv.includes("--version"))
 		return { kind: "version", version: true };
 
-	const run: ConfigInput = { seedUrl: "" };
+	const run: CaptureOptions = { url: "" };
 
 	for (let i = 0; i < argv.length; i++) {
 		const arg = argv[i]!;
-		if (!arg.startsWith("-") && !run.seedUrl) {
-			run.seedUrl = arg;
+		if (!arg.startsWith("-") && !run.url) {
+			run.url = arg;
 			continue;
 		}
 		if (arg === "-o" || arg === "--out") {
@@ -117,21 +110,20 @@ export function parseArgs(argv: string[]): ParsedArgs {
 			run.exclude = [...(run.exclude ?? []), readValue(argv, ++i, arg)];
 		} else if (arg === "--clean") run.clean = true;
 		else if (arg === "--render") run.render = true;
-		else if (arg === "--page") run.pageOnly = true;
+		else if (arg === "--page") run.page = true;
 		else if (arg === "--site") run.site = true;
 		else if (arg === "--no-cache") run.cache = false;
 		else if (arg === "--user-agent") run.userAgent = readValue(argv, ++i, arg);
 		else throw new InputError(`Unknown argument: ${arg}`);
 	}
 
-	if (!run.seedUrl)
+	if (!run.url)
 		throw new InputError(
 			"Missing URL",
 			"Pass a public URL, for example: docsnap https://react.dev/reference",
 		);
-	if (run.pageOnly && run.site)
-		throw new InputError("--page and --site conflict");
-	if (run.pageOnly && (run.include?.length || run.exclude?.length))
+	if (run.page && run.site) throw new InputError("--page and --site conflict");
+	if (run.page && (run.include?.length || run.exclude?.length))
 		throw new InputError("--page cannot be combined with path filters");
 	return { kind: "run", run };
 }
@@ -140,11 +132,7 @@ function parseMapArgs(argv: string[]): ParsedArgs {
 	if (argv.includes("-h") || argv.includes("--help")) {
 		return { kind: "help", help: mapUsage };
 	}
-	const config: ConfigInput = {
-		seedUrl: "",
-		maxExplicit: true,
-		site: true,
-	};
+	const config: MapOptions = { url: "" };
 	const positional: string[] = [];
 	for (let i = 0; i < argv.length; i++) {
 		const arg = argv[i]!;
@@ -166,8 +154,8 @@ function parseMapArgs(argv: string[]): ParsedArgs {
 			throw new InputError(`Unknown map argument: ${arg}`);
 		else positional.push(arg);
 	}
-	config.seedUrl = positional[0] ?? "";
-	if (!config.seedUrl)
+	config.url = positional[0] ?? "";
+	if (!config.url)
 		throw new InputError(
 			"Missing URL",
 			"Pass a public URL, for example: docsnap map https://react.dev",
@@ -181,7 +169,7 @@ function parseRefreshArgs(argv: string[]): ParsedArgs {
 	if (argv.includes("-h") || argv.includes("--help")) {
 		return { kind: "help", help: refreshUsage };
 	}
-	const refresh: RefreshInput = { outputDir: "", cache: true };
+	const refresh: RefreshOptions = { outDir: "", cache: true };
 	const positional: string[] = [];
 	for (let i = 0; i < argv.length; i++) {
 		const arg = argv[i]!;
@@ -196,8 +184,8 @@ function parseRefreshArgs(argv: string[]): ParsedArgs {
 			throw new InputError(`Unknown refresh argument: ${arg}`);
 		else positional.push(arg);
 	}
-	refresh.outputDir = positional[0] ?? "";
-	if (!refresh.outputDir) {
+	refresh.outDir = positional[0] ?? "";
+	if (!refresh.outDir) {
 		throw new InputError(
 			"Missing corpus directory",
 			"Pass a corpus directory, for example: docsnap refresh docsnap/react-dev-reference",

@@ -56,7 +56,7 @@ export async function runCli(argv: string[]): Promise<void> {
 		const { runBatchCapture, runCapture } = await import("./capture.ts");
 		if (normalized.seeds) {
 			await runBatchCapture(
-				normalized.seeds.map((seedUrl) => ({ ...parsed.run, seedUrl })),
+				normalized.seeds.map((url) => ({ ...parsed.run, url })),
 				cancellation.signal,
 			);
 			return;

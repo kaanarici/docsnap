@@ -118,6 +118,20 @@ says what to do. Failures exit nonzero.
 
 Run `docsnap --help` for all flags.
 
+## Library
+
+```ts
+import { capture } from "docsnap";
+
+const result = await capture({ url: "https://react.dev/reference/react/useState", outDir: "docsnap/react" });
+console.log(result.ok, result.summary.written, result.pages[0]);
+```
+
+`capture`, `refresh`, and `map` run in-process, take the same options as the
+CLI flags, and return typed results: the run summary, every page record, and
+the same `message`, `next`, and `warnings` the CLI prints. Invalid options
+throw `InputError`. The CLI is a thin JSON envelope over these calls.
+
 ## Safety
 
 DocSnap accepts public HTTP and HTTPS URLs. It rejects credentials, local

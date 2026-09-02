@@ -32,6 +32,15 @@
 	"bin": {
 		"docsnap": "dist/docsnap.cjs"
 	},
+	"main": "dist/index.ts",
+	"types": "dist/types/src/index.d.ts",
+	"exports": {
+		".": {
+			"types": "./dist/types/src/index.d.ts",
+			"default": "./dist/index.ts"
+		},
+		"./package.json": "./package.json"
+	},
 	"files": [
 		"dist",
 		"README.md",

@@ -1,58 +1,63 @@
 import { basename, join, resolve } from "node:path";
-import {
-	buildPipelineConfig,
-	buildRefreshConfig,
-	type ConfigInput,
-} from "../core/config.ts";
 import { InputError } from "../core/input-error.ts";
 import { runBounded } from "../core/parallel.ts";
-import { runPipeline } from "../core/pipeline.ts";
+import type { RunSummary } from "../core/types.ts";
 import {
-	type PipelineConfig,
-	type RunSummary,
-	runSucceeded,
-} from "../core/types.ts";
+	type CaptureOptions,
+	type CaptureResult,
+	capture,
+	defaultConcurrency,
+	defaultOutputDir,
+	type RefreshOptions,
+	refresh,
+} from "../index.ts";
 import { runFiles } from "../output/files.ts";
-import {
-	readRefreshSummary,
-	summaryFailure,
-	summaryOutcome,
-} from "../report/summary.ts";
-import type { RefreshInput } from "./args.ts";
 import { failureResult, successResult, writeResult } from "./result.ts";
 
-export async function runCapture(input: ConfigInput, signal?: AbortSignal) {
-	await runConfiguredCapture(buildPipelineConfig(input), signal);
-}
-
-export async function runBatchCapture(
-	inputs: ConfigInput[],
+export async function runCapture(
+	options: CaptureOptions,
 	signal?: AbortSignal,
 ) {
-	const configs = batchConfigs(inputs);
-	const totalConcurrency = configs[0]!.concurrency;
-	const workers = Math.min(4, configs.length, totalConcurrency);
+	const result = await capture(withSignal(options, signal));
+	signal?.throwIfAborted();
+	writeResult(toResponse(result));
+	if (!result.ok) process.exitCode = 1;
+}
+
+export async function runRefresh(
+	options: RefreshOptions,
+	signal?: AbortSignal,
+) {
+	const result = await refresh(withSignal(options, signal));
+	signal?.throwIfAborted();
+	writeResult(toResponse(result));
+	if (!result.ok) process.exitCode = 1;
+}
+
+// Each stdin URL gets its own corpus under --out, and the fetch concurrency
+// is split across the corpora that run at once.
+export async function runBatchCapture(
+	options: CaptureOptions[],
+	signal?: AbortSignal,
+) {
+	const targets = batchTargets(options);
+	const totalConcurrency = options[0]?.concurrency ?? defaultConcurrency;
+	const workers = Math.min(4, targets.length, totalConcurrency);
 	const perCorpus = Math.max(1, Math.floor(totalConcurrency / workers));
-	for (const config of configs) {
-		config.concurrency = perCorpus;
-		config.perOrigin = Math.min(config.perOrigin, perCorpus);
-	}
 	const responses = await runBounded(
-		configs.map((config, index) => ({ config, index })),
-		{
-			concurrency: workers,
-			perOrigin: workers,
-			key: () => "batch",
-		},
-		async ({ config }) => {
+		targets,
+		{ concurrency: workers, perOrigin: workers, key: () => "batch" },
+		async (target) => {
 			try {
-				return await captureResponse(config, signal);
+				const result = await capture(
+					withSignal({ ...target, concurrency: perCorpus }, signal),
+				);
+				return toResponse(result);
 			} catch (error) {
 				if (signal?.aborted) throw error;
-				const message = error instanceof Error ? error.message : String(error);
 				return failureResult({
 					code: "DOCSNAP_ERROR",
-					message,
+					message: error instanceof Error ? error.message : String(error),
 					next: "Fix the reported cause before retrying this URL.",
 					retryable: false,
 				});
@@ -61,7 +66,7 @@ export async function runBatchCapture(
 	);
 	signal?.throwIfAborted();
 	const results = responses.map((response, index) => ({
-		seedUrl: configs[index]!.seedUrl,
+		seedUrl: targets[index]!.url,
 		...response,
 	}));
 	const succeeded = responses.filter((response) => response.ok).length;
@@ -89,75 +94,45 @@ export async function runBatchCapture(
 	process.exitCode = 1;
 }
 
-export async function runRefresh(input: RefreshInput, signal?: AbortSignal) {
-	signal?.throwIfAborted();
-	const prior = await refreshSource(input.outputDir);
-	await runConfiguredCapture(
-		buildRefreshConfig(prior, {
-			outDir: input.outputDir,
-			max: input.max,
-			concurrency: input.concurrency,
-			timeoutMs: input.timeoutMs,
-			render: input.render,
-			cache: input.cache,
-		}),
-		signal,
-	);
-}
-
-async function refreshSource(outputDir: string) {
-	try {
-		return await readRefreshSummary(outputDir);
-	} catch (error) {
-		throw new InputError(
-			error instanceof Error ? error.message : String(error),
-			"Pass a readable DocSnap corpus directory containing summary.json, or capture it first.",
-		);
-	}
-}
-
-async function runConfiguredCapture(
-	config: PipelineConfig,
-	signal?: AbortSignal,
-) {
-	const response = await captureResponse(config, signal);
-	signal?.throwIfAborted();
-	writeResult(response);
-	if (!response.ok) process.exitCode = 1;
-}
-
-async function captureResponse(config: PipelineConfig, signal?: AbortSignal) {
-	const { summary } = await runPipeline(config, signal);
-	const ok = runSucceeded(summary);
-	const data = captureData(summary);
-	const outcome = summaryOutcome(summary);
-	const failure = ok ? null : captureError(summary, outcome);
-	return failure
-		? failureResult(failure, outcome.warnings)
-		: successResult(data, outcome.message, outcome.next, outcome.warnings);
-}
-
-function batchConfigs(inputs: ConfigInput[]) {
-	const configs = inputs.map((input) => {
-		const { outDir, ...withoutOutDir } = input;
-		const config = buildPipelineConfig(withoutOutDir);
-		if (outDir !== undefined)
-			config.outDir = join(outDir, basename(config.outDir));
-		return config;
-	});
+function batchTargets(options: CaptureOptions[]) {
 	const outputs = new Map<string, string>();
-	for (const config of configs) {
-		const output = resolve(config.outDir);
-		const prior = outputs.get(output);
+	return options.map((item) => {
+		const { outDir: parent, ...rest } = item;
+		const outDir = parent
+			? join(parent, basename(defaultOutputDir(item.url)))
+			: defaultOutputDir(item.url);
+		const key = resolve(outDir);
+		const prior = outputs.get(key);
 		if (prior) {
 			throw new InputError(
-				`Batch URLs resolve to the same output directory: ${prior} and ${config.seedUrl}`,
+				`Batch URLs resolve to the same output directory: ${prior} and ${item.url}`,
 				"Capture duplicate URLs separately with distinct --out directories.",
 			);
 		}
-		outputs.set(output, config.seedUrl);
+		outputs.set(key, item.url);
+		return { ...rest, outDir };
+	});
+}
+
+function withSignal<T extends object>(options: T, signal?: AbortSignal) {
+	return signal ? { ...options, signal } : options;
+}
+
+function toResponse(result: CaptureResult) {
+	const data = captureData(result.summary);
+	if (result.ok) {
+		return successResult(data, result.message, result.next, result.warnings);
 	}
-	return configs;
+	return failureResult(
+		{
+			code: result.error?.code ?? "CAPTURE_FAILED",
+			retryable: result.error?.retryable ?? false,
+			message: result.message,
+			next: result.next,
+			details: data,
+		},
+		result.warnings,
+	);
 }
 
 function captureData(summary: RunSummary) {
@@ -197,17 +172,5 @@ function refreshChanges(refresh: RunSummary["refresh"]) {
 			change: page.change,
 			path: page.outputPath ?? page.previousOutputPath,
 		})),
-	};
-}
-
-function captureError(
-	summary: RunSummary,
-	outcome: ReturnType<typeof summaryOutcome>,
-) {
-	return {
-		...summaryFailure(summary),
-		message: outcome.message,
-		next: outcome.next,
-		details: captureData(summary),
 	};
 }

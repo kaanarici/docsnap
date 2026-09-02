@@ -8,6 +8,7 @@ await rm(outdir, { force: true, recursive: true });
 const result = await Bun.build({
 	entrypoints: [
 		join(root, "src/entry.ts"),
+		join(root, "src/index.ts"),
 		join(root, "src/extract/worker.ts"),
 	],
 	minify: true,
@@ -20,6 +21,14 @@ const result = await Bun.build({
 if (!result.success)
 	throw new Error(result.logs.map((message) => message.message).join("\n"));
 await chmod(join(outdir, "entry.ts"), 0o755);
+
+// Type declarations for the library entry, rewritten to .js specifiers so
+// consumers resolve them without Bun-specific compiler flags.
+const declarations = Bun.spawnSync(
+	["bun", "x", "tsc", "-p", join(root, "tsconfig.build.json")],
+	{ cwd: root, stdout: "inherit", stderr: "inherit" },
+);
+if (declarations.exitCode !== 0) throw new Error("declaration build failed");
 
 // The bin is a sh/JS polyglot. Shebang execution (bun or npm installs on
 // POSIX) execs Bun in place, so signals reach the CLI directly and Node is
