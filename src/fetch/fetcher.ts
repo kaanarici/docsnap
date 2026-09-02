@@ -1,4 +1,3 @@
-import { fetchWithCache, type UncachedFetch } from "../cache/cached-fetch.ts";
 import { hashContent } from "../core/hash.ts";
 import { artifactUrl } from "../core/identity.ts";
 import { awaitWithSignal } from "../core/parallel.ts";
@@ -43,17 +42,7 @@ type ConditionalHeaders = {
 };
 
 type ResponseMetadata = Pick<FetchResult, "fetchedAt"> &
-	Partial<
-		Pick<
-			FetchResult,
-			| "etag"
-			| "lastModified"
-			| "cacheControl"
-			| "ageSeconds"
-			| "vary"
-			| "setCookie"
-		>
-	>;
+	Partial<Pick<FetchResult, "etag" | "lastModified">>;
 
 export function responseHeadersFor(result: FetchResult) {
 	return responseHeaders.get(result);
@@ -68,34 +57,6 @@ export async function fetchText(
 	url: string,
 	config: PipelineConfig,
 	accept = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-	conditional?: ConditionalRequest,
-	allowUrl?: FetchUrlGate,
-	options?: FetchTextOptions,
-): Promise<FetchResult> {
-	const signal = combinedSignal([options?.signal, config.signal]);
-	const fetchOptions: FetchTextOptions = signal
-		? { ...options, signal }
-		: { ...options };
-	const uncached: UncachedFetch = (...args) =>
-		fetchTextUncached(...args, fetchOptions);
-	try {
-		return await awaitWithSignal(
-			fetchWithCache(url, config, accept, conditional, uncached, allowUrl),
-			signal,
-		);
-	} catch (error) {
-		if (config.signal?.aborted) throw config.signal.reason;
-		if (signal?.aborted) {
-			return fail(url, url, 0, "request timed out", "timeout", []);
-		}
-		throw error;
-	}
-}
-
-export async function fetchTextUncached(
-	url: string,
-	config: PipelineConfig,
-	accept: string,
 	conditional?: ConditionalRequest,
 	allowUrl?: FetchUrlGate,
 	options: FetchTextOptions = {},
@@ -186,7 +147,6 @@ async function fetchOnce(
 	) => fail(url, finalUrl, status, error, kind, redirects);
 	const seenRedirects = new Set<string>();
 	const cookies: Cookie[] = [];
-	let cookieTainted = false;
 	let retryAt: string | undefined;
 	for (let attempt = 0; attempt < 3; attempt++) {
 		try {
@@ -198,11 +158,7 @@ async function fetchOnce(
 			const sentConditional = conditionalHeaders(conditional, requestUrl);
 			Object.assign(headers, sentConditional);
 			const cookie = cookieHeader(cookies, requestUrl);
-			if (cookie) {
-				headers.cookie = cookie;
-				cookieTainted = true;
-			}
-			const requestStarted = performance.now();
+			if (cookie) headers.cookie = cookie;
 			const requestOptions = signal ? { signal, maxBytes } : { maxBytes };
 			const response = await requestPublicHttp(
 				requestUrl,
@@ -210,7 +166,6 @@ async function fetchOnce(
 				config,
 				requestOptions,
 			);
-			cookieTainted ||= responseSetsCookie(response);
 			storeCookies(cookies, requestUrl, response);
 			const redirect = redirectUrl(response, requestUrl);
 			if (redirect) {
@@ -283,7 +238,7 @@ async function fetchOnce(
 				contentType: response.headers.get("content-type") ?? "",
 				body: "",
 				redirects,
-				...responseMetadata(response, requestStarted, fetchedAt, cookieTainted),
+				...responseMetadata(response, fetchedAt),
 			};
 			if (response.status === 304 && Object.keys(sentConditional).length > 0) {
 				return {
@@ -413,47 +368,13 @@ function conditionalHeaders(
 	return headers;
 }
 
-function responseMetadata(
-	response: HttpResponse,
-	started: number,
-	fetchedAt: string,
-	cookieTainted: boolean,
-) {
+function responseMetadata(response: HttpResponse, fetchedAt: string) {
 	const etag = cleanHeader(response.headers.get("etag"));
 	const lastModified = cleanHeader(response.headers.get("last-modified"));
-	const cacheControl = cleanHeader(response.headers.get("cache-control"));
-	const ageSeconds = responseAgeSeconds(response, started);
-	const vary = cleanHeader(response.headers.get("vary"));
-	const setCookie = cookieTainted || responseSetsCookie(response);
 	const metadata: ResponseMetadata = { fetchedAt };
 	if (etag) metadata.etag = etag;
 	if (lastModified) metadata.lastModified = lastModified;
-	if (cacheControl) metadata.cacheControl = cacheControl;
-	if (ageSeconds) metadata.ageSeconds = ageSeconds;
-	if (vary) metadata.vary = vary;
-	if (setCookie) metadata.setCookie = true;
 	return metadata;
-}
-
-function responseSetsCookie(response: HttpResponse) {
-	return (
-		(response.headers.getSetCookie?.().length ?? 0) > 0 ||
-		response.headers.get("set-cookie") !== null
-	);
-}
-
-function responseAgeSeconds(response: HttpResponse, started: number) {
-	const age = cleanHeader(response.headers.get("age"));
-	const ageValue = age && /^\d+$/.test(age) ? Number(age) : 0;
-	const dateValue = Date.parse(response.headers.get("date") ?? "");
-	const apparentAge = Number.isNaN(dateValue)
-		? 0
-		: Math.max(0, (Date.now() - dateValue) / 1000);
-	const responseDelay = (performance.now() - started) / 1000;
-	return Math.min(
-		Math.ceil(Math.max(apparentAge, ageValue + responseDelay)),
-		86_400,
-	);
 }
 
 const cleanHeader = (value: string | null) => value?.trim() || undefined;

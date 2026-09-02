@@ -151,7 +151,6 @@ test("captures a DocC site from its render JSON without a browser", async () => 
 			seedUrl: `${origin}/documentation/kit`,
 			outDir,
 			max: 3,
-			cache: false,
 		}),
 	);
 	expect(result.summary).toMatchObject({ ok: true, written: 2, failed: 0 });
@@ -223,7 +222,6 @@ test("reports app shells without launching Chrome unless --render is passed", as
 			seedUrl: `${origin}/app`,
 			outDir,
 			pageOnly: true,
-			cache: false,
 			render,
 		});
 

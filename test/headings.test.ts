@@ -178,7 +178,6 @@ test("fragment links between captured pages resolve to written ids", async () =>
 			seedUrl: `${origin}/docs/`,
 			outDir,
 			max: 2,
-			cache: false,
 		}),
 	);
 	expect(result.summary).toMatchObject({ ok: true, written: 2 });

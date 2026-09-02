@@ -1,4 +1,3 @@
-import { pruneCache } from "./cache/eviction.ts";
 import {
 	buildPipelineConfig,
 	buildRefreshConfig,
@@ -54,7 +53,6 @@ export type CaptureOptions = {
 	// section and site roots; specific page URLs are captured alone.
 	page?: boolean;
 	site?: boolean;
-	cache?: boolean;
 	include?: string[];
 	exclude?: string[];
 	userAgent?: string;
@@ -70,7 +68,6 @@ export type RefreshOptions = {
 	concurrency?: number;
 	timeoutMs?: number;
 	render?: boolean;
-	cache?: boolean;
 	signal?: AbortSignal;
 };
 
@@ -137,7 +134,6 @@ export async function refresh(options: RefreshOptions): Promise<CaptureResult> {
 		concurrency: options.concurrency,
 		timeoutMs: options.timeoutMs,
 		render: options.render,
-		cache: options.cache ?? true,
 	});
 	return runCapture(config, options.signal);
 }
@@ -152,12 +148,7 @@ export async function map(options: MapOptions): Promise<MapResult> {
 		site: true,
 	});
 	const config = signal ? { ...built, signal } : built;
-	let discovery: Awaited<ReturnType<typeof discoverMap>>;
-	try {
-		discovery = await discoverMap(config);
-	} finally {
-		await pruneCache(config);
-	}
+	const discovery = await discoverMap(config);
 	const failures = discovery.urls.flatMap((entry) =>
 		entry.fetched && !entry.fetched.ok
 			? [

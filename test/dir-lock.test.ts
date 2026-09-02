@@ -12,7 +12,6 @@ import { tempDir } from "./fixtures.ts";
 function acquire(path: string, waitTimeoutMs: number, staleMs?: number) {
 	const options: Parameters<typeof acquireDirLock>[0] = {
 		path,
-		mode: "hard",
 		waitTimeoutMs,
 	};
 	if (staleMs !== undefined) options.staleMs = staleMs;

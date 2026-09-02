@@ -6,17 +6,17 @@ export function helpData(details: string) {
 				name: "capture",
 				description:
 					"Capture one page, a site, or a batch of separate corpora.",
-				writes: ["local corpus", "shared HTTP cache"],
+				writes: ["local corpus"],
 			},
 			{
 				name: "map",
 				description: "Discover capture candidates without writing a corpus.",
-				writes: ["shared HTTP cache"],
+				writes: [],
 			},
 			{
 				name: "refresh",
 				description: "Recapture an existing corpus from its stored URL.",
-				writes: ["local corpus", "shared HTTP cache"],
+				writes: ["local corpus"],
 			},
 		],
 		details,

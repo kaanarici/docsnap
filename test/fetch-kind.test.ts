@@ -11,7 +11,7 @@ import {
 	FetchTimeoutError,
 	ResponseTooLargeError,
 } from "../src/fetch/errors.ts";
-import { fetchTextUncached } from "../src/fetch/fetcher.ts";
+import { fetchText } from "../src/fetch/fetcher.ts";
 import { failed, failureKind } from "../src/fetch/result.ts";
 import { retryAtFromHeader, thrownFetchKind } from "../src/fetch/retry.ts";
 import { UnsafeUrlError } from "../src/security/url.ts";
@@ -34,7 +34,7 @@ describe("FailureKind assignment", () => {
 
 	test("keeps a robots-denied markdown fallback blocked over the original 404", async () => {
 		const origin = serve(() => new Response("missing", { status: 404 }));
-		const result = await fetchTextUncached(
+		const result = await fetchText(
 			`${origin}/page.md`,
 			testConfig("unused", { seedUrl: `${origin}/page.md` }),
 			"text/markdown",
@@ -109,7 +109,7 @@ describe("FailureKind assignment", () => {
 				}
 			}, 15);
 		});
-		const result = await fetchTextUncached(
+		const result = await fetchText(
 			origin,
 			testConfig("unused", { seedUrl: origin, timeoutMs: 200 }),
 			"text/plain",
@@ -123,7 +123,7 @@ describe("FailureKind assignment", () => {
 			response.writeHead(200, { "content-type": "text/plain" });
 			response.write("partial");
 		});
-		const result = await fetchTextUncached(
+		const result = await fetchText(
 			origin,
 			testConfig("unused", { seedUrl: origin, timeoutMs: 80 }),
 			"text/plain",
@@ -141,7 +141,7 @@ describe("FailureKind assignment", () => {
 			response.writeHead(200, { "content-type": "text/plain" });
 			response.end("second try");
 		});
-		const result = await fetchTextUncached(
+		const result = await fetchText(
 			origin,
 			testConfig("unused", { seedUrl: origin, timeoutMs: 80 }),
 			"text/plain",
@@ -234,7 +234,7 @@ async function expectKind(
 		timeoutMs?: number;
 	} = {},
 ) {
-	const result = await fetchTextUncached(
+	const result = await fetchText(
 		url,
 		testConfig("unused", {
 			seedUrl: url,

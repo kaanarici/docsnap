@@ -1,6 +1,6 @@
 import { awaitWithSignal } from "../core/parallel.ts";
 import type { PipelineConfig } from "../core/types.ts";
-import { fetchTextUncached } from "../fetch/fetcher.ts";
+import { fetchText } from "../fetch/fetcher.ts";
 
 export const maxRobotsBytes = 512 * 1024;
 const MAX_ROBOTS_LINES = 100_000;
@@ -55,7 +55,7 @@ async function fetchRobots(
 	const options = signal
 		? { signal, maxBytes: maxRobotsBytes }
 		: { maxBytes: maxRobotsBytes };
-	const response = await fetchTextUncached(
+	const response = await fetchText(
 		`${origin}/robots.txt`,
 		config,
 		"text/plain,*/*;q=0.8",

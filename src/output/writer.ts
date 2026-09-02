@@ -109,7 +109,6 @@ export async function acquireOutputLock(
 	const outDir = resolve(config.outDir);
 	return acquireDirLock({
 		path: join(dirname(outDir), `.${basename(outDir)}.docsnap-lock`),
-		mode: "hard",
 		waitTimeoutMs: 30_000,
 		timeoutMessage: () =>
 			`Another docsnap run is writing to ${config.outDir}. Wait for it to finish or choose a different --out.`,

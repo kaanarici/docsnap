@@ -32,7 +32,6 @@ test("captures, maps, and refreshes in-process with typed results", async () => 
 		url: `${origin}/docs/`,
 		outDir,
 		max: 2,
-		cache: false,
 	});
 	expect(captured).toMatchObject({
 		ok: true,
@@ -52,14 +51,14 @@ test("captures, maps, and refreshes in-process with typed results", async () => 
 		"Guide documentation for the library test.",
 	);
 
-	const mapped = await map({ url: `${origin}/docs/`, max: 5, cache: false });
+	const mapped = await map({ url: `${origin}/docs/`, max: 5 });
 	expect(mapped).toMatchObject({ ok: true, complete: true });
 	expect(mapped.entries.map((entry) => entry.url)).toEqual([
 		`${origin}/docs/`,
 		`${origin}/docs/guide`,
 	]);
 
-	const refreshed = await refresh({ outDir, cache: false });
+	const refreshed = await refresh({ outDir });
 	expect(refreshed).toMatchObject({
 		ok: true,
 		message: "Refreshed 2 pages. Nothing changed.",
@@ -67,9 +66,9 @@ test("captures, maps, and refreshes in-process with typed results", async () => 
 	});
 
 	await expect(
-		capture({ url: "http://127.0.0.1/private", cache: false }),
+		capture({ url: "http://127.0.0.1/private" }),
 	).rejects.toBeInstanceOf(InputError);
 	await expect(
-		refresh({ outDir: await tempDir("library-missing"), cache: false }),
+		refresh({ outDir: await tempDir("library-missing") }),
 	).rejects.toBeInstanceOf(InputError);
 });

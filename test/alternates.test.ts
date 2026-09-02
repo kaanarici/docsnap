@@ -71,7 +71,6 @@ test("captures a site through Markdown alternates without fetching the HTML page
 			seedUrl: `${origin}/docs/`,
 			outDir,
 			max: 3,
-			cache: false,
 		}),
 	);
 	expect(result.summary).toMatchObject({ ok: true, written: 3, failed: 0 });
@@ -109,7 +108,6 @@ test("stops probing alternates after the first miss on an origin", async () => {
 			seedUrl: `${origin}/docs/`,
 			outDir,
 			max: 4,
-			cache: false,
 		}),
 	);
 	expect(result.summary).toMatchObject({ ok: true, written: 4 });
@@ -133,7 +131,6 @@ test("keeps the explicit page but lets robots.txt veto its alternate", async () 
 			seedUrl: `${origin}/guide`,
 			outDir,
 			pageOnly: true,
-			cache: false,
 		}),
 	);
 	expect(result.summary).toMatchObject({ ok: true, written: 1 });

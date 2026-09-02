@@ -220,7 +220,7 @@ describe("corpus integrity", () => {
 			exclude: ["/docs/internal/**"],
 		});
 		expect(
-			buildRefreshConfig(prior, { outDir: root, max: undefined, cache: true }),
+			buildRefreshConfig(prior, { outDir: root, max: undefined }),
 		).toMatchObject({
 			include: ["/docs/**"],
 			exclude: ["/docs/internal/**"],

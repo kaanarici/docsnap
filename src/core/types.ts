@@ -100,7 +100,6 @@ export type PipelineConfig = {
 	perOrigin: number;
 	clean: boolean;
 	pageOnly: boolean;
-	cache: boolean;
 	include: string[];
 	exclude: string[];
 	userAgent: string;
@@ -128,10 +127,6 @@ type FetchBase = {
 	etag?: string;
 	lastModified?: string;
 	fetchedAt?: string;
-	cacheControl?: string;
-	ageSeconds?: number;
-	vary?: string;
-	setCookie?: boolean;
 };
 
 export const redirectHopSchema = z.object({

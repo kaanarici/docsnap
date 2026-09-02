@@ -76,7 +76,7 @@ test("describes every command in one JSON help response", async () => {
 	});
 	expect(result.data.commands).toMatchObject([
 		{ name: "capture" },
-		{ name: "map", writes: ["shared HTTP cache"] },
+		{ name: "map", writes: [] },
 		{ name: "refresh" },
 	]);
 	expect(result.data.details).toContain("--include");
@@ -180,7 +180,7 @@ test("captures newline-delimited stdin URLs into separate corpora", async () => 
 	const outputRoot = await tempDir("cli-batch");
 	try {
 		const result = await runCli(
-			["--stdin", "--page", "--out", outputRoot, "--no-cache"],
+			["--stdin", "--page", "--out", outputRoot],
 			{ ...process.env, DOCSNAP_ALLOW_TEST_HOST: origin },
 			`${origin}/one\n${origin}/two\n`,
 		);
@@ -311,10 +311,10 @@ test("reports an all-429 page capture as retryable rate limited", async () => {
 	const url = `${origin}/?view=rate-limit`;
 	const outputDir = await tempDir("cli-rate-limit");
 	try {
-		const result = await runCli(
-			[url, "--page", "--out", outputDir, "--no-cache"],
-			{ ...process.env, DOCSNAP_ALLOW_TEST_HOST: origin },
-		);
+		const result = await runCli([url, "--page", "--out", outputDir], {
+			...process.env,
+			DOCSNAP_ALLOW_TEST_HOST: origin,
+		});
 		expect(result.exitCode).toBe(1);
 		expect(result.stdout).toBe("");
 		expect(JSON.parse(result.stderr)).toMatchObject({
@@ -351,11 +351,10 @@ test("refresh updates a corpus using its stored URL", async () => {
 	const env = { ...process.env, DOCSNAP_ALLOW_TEST_HOST: origin };
 	try {
 		expect(
-			(await runCli([origin, "--page", "--out", outputDir, "--no-cache"], env))
-				.exitCode,
+			(await runCli([origin, "--page", "--out", outputDir], env)).exitCode,
 		).toBe(0);
 		version = "Second";
-		const refreshed = await runCli(["refresh", outputDir, "--no-cache"], env);
+		const refreshed = await runCli(["refresh", outputDir], env);
 		expect(refreshed.exitCode).toBe(0);
 		expect(JSON.parse(refreshed.stdout)).toMatchObject({
 			ok: true,
@@ -409,8 +408,7 @@ test("regenerates a generator-less corpus without changing its page path", async
 	};
 	try {
 		expect(
-			(await runCli([url, "--page", "--out", outputDir, "--no-cache"], env))
-				.exitCode,
+			(await runCli([url, "--page", "--out", outputDir], env)).exitCode,
 		).toBe(0);
 		const summaryPath = join(outputDir, "summary.json");
 		const firstSummary = JSON.parse(await Bun.file(summaryPath).text());
@@ -421,7 +419,7 @@ test("regenerates a generator-less corpus without changing its page path", async
 			(await Bun.file(join(outputDir, "manifest.jsonl")).text()).trim(),
 		);
 		version = "Second";
-		const refreshed = await runCli(["refresh", outputDir, "--no-cache"], env);
+		const refreshed = await runCli(["refresh", outputDir], env);
 		expect(refreshed.exitCode).toBe(0);
 		expect(conditionalRequests).toBe(0);
 		const nextManifest = JSON.parse(

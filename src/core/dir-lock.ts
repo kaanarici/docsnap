@@ -32,76 +32,21 @@ export type DirLock = {
 
 type DirLockOwner = Parsed<z.output<typeof dirLockOwnerSchema>>;
 
-type DirLockBaseOptions = {
+type DirLockOptions = {
 	path: string;
+	waitTimeoutMs: number;
 	staleMs?: number;
 	ownerFile?: string;
-};
-
-type SoftDirLockOptions = DirLockBaseOptions & {
-	mode: "soft";
-	delaysMs: readonly number[];
-	onAccessError: (cause: unknown) => void;
-};
-
-type HardDirLockOptions = DirLockBaseOptions & {
-	mode: "hard";
-	waitTimeoutMs: number;
 	delaysMs?: readonly number[];
 	timeoutMessage?: (path: string) => string;
 };
 
-export function acquireDirLock(
-	options: SoftDirLockOptions,
-): Promise<DirLock | undefined>;
-export function acquireDirLock(options: HardDirLockOptions): Promise<DirLock>;
+// Takes an exclusive mkdir lock, reaping a lock whose owner process is gone
+// or whose directory has not been touched within staleMs.
 export async function acquireDirLock(
-	options: SoftDirLockOptions | HardDirLockOptions,
-): Promise<DirLock | undefined> {
-	const staleMs = Math.max(0, options.staleMs ?? defaultStaleMs);
-	return options.mode === "soft"
-		? acquireSoft(options, staleMs)
-		: acquireHard(options, staleMs);
-}
-
-export async function releaseDirLock(
-	lock: DirLock | undefined,
-	ownerFile = dirLockOwnerFile,
-): Promise<void> {
-	if (!lock) return;
-	const owner = await readLockOwner(lock.path, ownerFile);
-	if (owner?.token !== lock.token) return;
-	await removeLock(lock.path, ownerFile, owner.token);
-}
-
-async function acquireSoft(
-	options: SoftDirLockOptions,
-	staleMs: number,
-): Promise<DirLock | undefined> {
-	for (const delay of options.delaysMs) {
-		if (delay) await Bun.sleep(delay);
-		try {
-			return await createLock(options.path, options.ownerFile);
-		} catch (error) {
-			if (!isAlreadyExists(error)) {
-				options.onAccessError(error);
-				return undefined;
-			}
-			try {
-				await reapStaleLock(options.path, staleMs, options.ownerFile);
-			} catch (reapError) {
-				options.onAccessError(reapError);
-				return undefined;
-			}
-		}
-	}
-	return undefined;
-}
-
-async function acquireHard(
-	options: HardDirLockOptions,
-	staleMs: number,
+	options: DirLockOptions,
 ): Promise<DirLock> {
+	const staleMs = Math.max(0, options.staleMs ?? defaultStaleMs);
 	const started = Date.now();
 	const delays = options.delaysMs ?? [0, 25, 50, 100, 150, 250];
 	let waits = 0;
@@ -121,6 +66,16 @@ async function acquireHard(
 		const delay = delays[Math.min(waits++, delays.length - 1)] ?? 250;
 		if (delay) await Bun.sleep(delay);
 	}
+}
+
+export async function releaseDirLock(
+	lock: DirLock | undefined,
+	ownerFile = dirLockOwnerFile,
+): Promise<void> {
+	if (!lock) return;
+	const owner = await readLockOwner(lock.path, ownerFile);
+	if (owner?.token !== lock.token) return;
+	await removeLock(lock.path, ownerFile, owner.token);
 }
 
 async function createLock(

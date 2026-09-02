@@ -51,7 +51,6 @@ export function testConfig(
 		perOrigin: 1,
 		clean: false,
 		pageOnly: true,
-		cache: false,
 		include: [],
 		exclude: [],
 		userAgent: "docsnap-test/0.2",

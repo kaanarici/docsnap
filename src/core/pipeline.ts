@@ -1,4 +1,3 @@
-import { pruneCache } from "../cache/eviction.ts";
 import { resourceAllowed } from "../discover/corpus.ts";
 import type { PageResources } from "../discover/nav.ts";
 import { type CapturePlan, planCapture } from "../discover/plan.ts";
@@ -178,7 +177,6 @@ async function runPipelineLocked(
 	try {
 		signal?.throwIfAborted();
 		await stageStalePages(staged, prior, config);
-		await pruneCache(config);
 		const rendered = new Map(
 			outputSources.map(
 				(source, index) => [source, staged.outputs[index]!] as const,

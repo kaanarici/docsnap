@@ -22,7 +22,6 @@ export type ConfigInput = {
 	clean?: boolean;
 	pageOnly?: boolean;
 	site?: boolean;
-	cache?: boolean;
 	include?: string[];
 	exclude?: string[];
 	userAgent?: string;
@@ -78,7 +77,6 @@ export function buildPipelineConfig(input: ConfigInput): PipelineConfig {
 		perOrigin: Math.min(concurrency, defaultPerOrigin),
 		clean: input.clean ?? false,
 		pageOnly: autoPageOnly(seedUrl, input),
-		cache: input.cache ?? true,
 		include,
 		exclude,
 		userAgent,
@@ -106,7 +104,6 @@ export function buildRefreshConfig(
 		concurrency?: number | undefined;
 		timeoutMs?: number | undefined;
 		render?: boolean | undefined;
-		cache: boolean;
 	},
 ): PipelineConfig {
 	const config: ConfigInput = {
@@ -118,7 +115,6 @@ export function buildRefreshConfig(
 		userAgent: prior.userAgent,
 		include: prior.include ?? [],
 		exclude: prior.exclude ?? [],
-		cache: input.cache,
 	};
 	if (input.concurrency !== undefined) config.concurrency = input.concurrency;
 	if (input.timeoutMs !== undefined) config.timeoutMs = input.timeoutMs;

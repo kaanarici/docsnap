@@ -131,7 +131,6 @@ test("captures a document URL through the normal corpus contract", async () => {
 		buildPipelineConfig({
 			seedUrl: `${origin}/download`,
 			outDir: await tempDir("document"),
-			cache: false,
 			concurrency: 1,
 		}),
 	);

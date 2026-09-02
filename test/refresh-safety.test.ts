@@ -42,7 +42,6 @@ test("refresh removes pages that are no longer linked", async () => {
 			outDir,
 			max: 4,
 			concurrency: 2,
-			cache: false,
 		});
 
 	const outDir = await tempDir("refresh-remove");
@@ -104,7 +103,6 @@ test("captures the same corpus regardless of response timing", async () => {
 			outDir,
 			max: 8,
 			concurrency: 4,
-			cache: false,
 		});
 
 	const first = await tempDir("deterministic-a");

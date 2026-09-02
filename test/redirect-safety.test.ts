@@ -2,14 +2,13 @@ import { describe, expect, onTestFinished, test } from "bun:test";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { freshUntilFor } from "../src/cache/policy.ts";
 import { rejectFilteredFinal, runPipeline } from "../src/core/pipeline.ts";
 import {
 	type Cookie,
 	cookieHeader,
 	storeCookies,
 } from "../src/fetch/cookies.ts";
-import { fetchTextUncached } from "../src/fetch/fetcher.ts";
+import { fetchText } from "../src/fetch/fetcher.ts";
 import { requestPublicHttp } from "../src/fetch/transport.ts";
 import { okFetch, setTestEnv, tempDir, testConfig } from "./fixtures.ts";
 
@@ -131,7 +130,7 @@ describe("redirect target safety", () => {
 		);
 	});
 
-	test("does not cache a final response personalized by a redirect cookie", async () => {
+	test("forwards a cookie set by a redirect to the final response", async () => {
 		const server = Bun.serve({
 			port: 0,
 			fetch: (request) =>
@@ -153,14 +152,12 @@ describe("redirect target safety", () => {
 		const origin = `http://127.0.0.1:${server.port}`;
 		setTestEnv(allowHostEnv, origin);
 		try {
-			const result = await fetchTextUncached(
+			const result = await fetchText(
 				`${origin}/start`,
 				testConfig("unused", { seedUrl: `${origin}/start` }),
 				"text/html",
 			);
 			expect(result.body).toBe("personalized docs");
-			expect(result.setCookie).toBe(true);
-			expect(freshUntilFor(result)).toBeUndefined();
 		} finally {
 			server.stop(true);
 		}
@@ -228,7 +225,7 @@ describe("redirect target safety", () => {
 		setTestEnv(allowHostEnv, origin);
 		try {
 			for (const path of ["/http", "/refresh"]) {
-				const result = await fetchTextUncached(
+				const result = await fetchText(
 					`${origin}${path}`,
 					testConfig("unused", {
 						seedUrl: `${origin}${path}`,
