@@ -168,11 +168,6 @@ export type ConditionalRequest = {
 	urls: string[];
 };
 
-type DiscoveryMetadata = {
-	publishedAt?: string;
-	updatedAt?: string;
-};
-
 export type DiscoveryResourceSeed = {
 	url: string;
 	finalUrl: string;
@@ -184,14 +179,12 @@ export type DiscoveredUrl = {
 	source: DiscoverySource;
 	wasSeed?: true;
 	fetched?: FetchResult;
-	metadata?: DiscoveryMetadata;
 };
 
 export type FetchedUrl = {
 	source: DiscoverySource;
 	wasSeed?: true;
 	result: FetchResult;
-	metadata?: DiscoveryMetadata;
 };
 
 type PageBase = {

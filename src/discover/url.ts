@@ -174,12 +174,11 @@ export function addDiscovered(
 	seed: string,
 	scope: string,
 	fetched?: DiscoveredUrl["fetched"],
-	metadata?: DiscoveredUrl["metadata"],
 ): void {
 	if (!raw || !inScope(raw, seed, scope)) return;
 	if (seen.has(raw)) {
 		const existing = out.find((item) => item.url === raw);
-		if (existing) mergeDiscovered(existing, source, fetched, metadata);
+		if (existing) mergeDiscovered(existing, source, fetched);
 		return;
 	}
 	seen.add(raw);
@@ -189,7 +188,6 @@ export function addDiscovered(
 	};
 	if (source === "seed") discovered.wasSeed = true;
 	if (fetched) discovered.fetched = fetched;
-	if (metadata) discovered.metadata = metadata;
 	out.push(discovered);
 }
 
@@ -253,7 +251,6 @@ function mergeDiscovered(
 	target: DiscoveredUrl,
 	source: DiscoverySource,
 	fetched: DiscoveredUrl["fetched"],
-	metadata: DiscoveredUrl["metadata"],
 ) {
 	if (source === "seed") target.wasSeed = true;
 	if (fetched && !target.fetched) target.fetched = fetched;
@@ -262,9 +259,4 @@ function mergeDiscovered(
 		discoverySourceScore(source) > discoverySourceScore(target.source)
 	)
 		target.source = source;
-	if (!metadata) return;
-	target.metadata = {
-		...metadata,
-		...target.metadata,
-	};
 }

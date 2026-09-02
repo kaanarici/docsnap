@@ -515,19 +515,10 @@ function routeFallback(
 	) {
 		return undefined;
 	}
-	return docsMarkdownFallback(url) ?? withoutExtension(url, ".md");
+	return withoutExtension(url, ".md");
 }
 function withoutExtension(url: URL, extension: string) {
 	url.pathname = url.pathname.slice(0, -extension.length);
 	url.hash = "";
 	return url.href;
-}
-function docsMarkdownFallback(url: URL): string | undefined {
-	const parts = url.pathname.split("/").filter(Boolean);
-	if (parts.length !== 1 || parts[0]?.toLowerCase() === "docs.md")
-		return undefined;
-	const next = new URL(url);
-	next.pathname = `/docs/${parts[0]}`;
-	next.hash = "";
-	return next.href;
 }

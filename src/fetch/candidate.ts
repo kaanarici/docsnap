@@ -134,11 +134,10 @@ async function fetchDiscovered(
 	conditionalFor?: (item: DiscoveredUrl) => ConditionalRequest | undefined,
 	allowUrl?: FetchUrlGate,
 ): Promise<FetchedUrl> {
-	const discovery: Pick<FetchedUrl, "source" | "wasSeed" | "metadata"> = {
+	const discovery: Pick<FetchedUrl, "source" | "wasSeed"> = {
 		source: item.source,
 	};
 	if (item.wasSeed) discovery.wasSeed = true;
-	if (item.metadata) discovery.metadata = item.metadata;
 	if (
 		item.fetched &&
 		!item.fetched.ok &&

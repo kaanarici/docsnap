@@ -1,6 +1,6 @@
 import { parseHTML } from "linkedom";
 import { markdownLinkHrefs } from "../core/markdown.ts";
-import { uniqueByWhitespace, wordCount } from "../core/text.ts";
+import { wordCount } from "../core/text.ts";
 import type {
 	FetchedUrl,
 	FetchResult,
@@ -301,7 +301,7 @@ async function extractArticleHtml(
 		if (isShellPlaceholder(markdown, parsedTitle, result.body)) {
 			return extractedBody("", "fallback", parsedTitle, canonical);
 		}
-		if (chromeOnlyExtractedMarkdown(markdown)) {
+		if (linkOnlyMarkdown(markdown)) {
 			const fallback = structuredOrFlat(
 				freshDocument(result.body),
 				result.finalUrl,
@@ -331,20 +331,10 @@ function htmlFallback(
 	canonical: string | undefined,
 ) {
 	const fallback = structuredOrFlat(document, result.finalUrl);
-	const metadata = fallback.markdown
-		? undefined
-		: metadataMarkdown(document, title);
-	const markdown = fallback.markdown || metadata || "";
-	const extractor = fallback.markdown
-		? fallback.extractor
-		: ("fallback" as const);
-	const metadataOnly = !fallback.markdown && Boolean(metadata);
-	const shell =
-		isShellPlaceholder(markdown, title, result.body) ||
-		(metadataOnly && Boolean(markdown));
+	const shell = isShellPlaceholder(fallback.markdown, title, result.body);
 	return extractedBody(
-		shell ? "" : markdown,
-		extractor,
+		shell ? "" : fallback.markdown,
+		fallback.extractor,
 		title,
 		canonical,
 		fallback.truncated,
@@ -430,7 +420,7 @@ function pageText(document: Document) {
 	return { markdown: "", truncated: false };
 }
 
-function chromeOnlyExtractedMarkdown(markdown: string) {
+function linkOnlyMarkdown(markdown: string) {
 	const words = wordCount(markdown);
 	const linkCount = markdownLinkHrefs(markdown).length;
 	const imageCount = (markdown.match(/!\[[^\]]*]\([^)]+\)/g) ?? []).length;
@@ -487,18 +477,6 @@ function resolveCanonical(href: string | null | undefined, base: string) {
 	} catch {
 		return undefined;
 	}
-}
-
-function metadataMarkdown(document: Document, title: string | undefined) {
-	const values = uniqueByWhitespace(
-		[
-			title ? `# ${title}` : undefined,
-			meta(document, "description"),
-			meta(document, "og:description"),
-			meta(document, "twitter:description"),
-		].filter((value): value is string => Boolean(value?.trim())),
-	);
-	return wordCount(values.join(" ")) >= 8 ? values.join("\n\n") : undefined;
 }
 
 function documentTitle(document: Document) {

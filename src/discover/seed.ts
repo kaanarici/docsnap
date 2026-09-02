@@ -41,11 +41,7 @@ export function seedFirstCorpus(
 	config: PipelineConfig,
 	limit = config.max,
 ): DiscoveredUrl[] {
-	const seedMetadata =
-		seed.metadata ?? corpus.find((item) => item.url === seed.url)?.metadata;
-	const first: DiscoveredUrl = { ...seed };
-	if (seedMetadata) first.metadata = seedMetadata;
-	const out: DiscoveredUrl[] = [first];
+	const out: DiscoveredUrl[] = [{ ...seed }];
 	const seen = new Set([seed.url]);
 	for (const item of corpus) {
 		if (seen.has(item.url)) continue;

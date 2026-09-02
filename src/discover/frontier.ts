@@ -96,20 +96,10 @@ export function createDiscoveryFrontier(
 		source: DiscoverySource,
 		limit: number,
 		fetched?: DiscoveredUrl["fetched"],
-		metadata?: DiscoveredUrl["metadata"],
 	) => {
 		const url = normalizeUrl(raw ?? "");
 		if (!url || out.length >= limit || seen.has(url) || !accepted(url)) return;
-		addDiscovered(
-			out,
-			seen,
-			url,
-			source,
-			input.seed,
-			input.scope,
-			fetched,
-			metadata,
-		);
+		addDiscovered(out, seen, url, source, input.seed, input.scope, fetched);
 	};
 
 	const pump = (limit: number) => {
@@ -183,7 +173,7 @@ export function createDiscoveryFrontier(
 		});
 	}
 	for (const item of input.indexUrls) {
-		add(item.url, item.source, attemptLimit, item.fetched, item.metadata);
+		add(item.url, item.source, attemptLimit, item.fetched);
 	}
 
 	observeResult(input.seedResponse, input.seedResources);
