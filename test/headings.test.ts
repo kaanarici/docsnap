@@ -96,7 +96,7 @@ test("writes source ids from structured and article extraction", async () => {
 		"Container datatypes offer alternatives to the general purpose built-in containers. ".repeat(
 			6,
 		);
-	const [docs] = await extractPage({
+	const docs = await extractPage({
 		source: "seed",
 		wasSeed: true,
 		result: okFetch(
@@ -115,7 +115,7 @@ test("writes source ids from structured and article extraction", async () => {
 	);
 	expect(docs.markdown).toContain("[ChainMap](#collections.ChainMap)");
 
-	const [article] = await extractPage({
+	const article = await extractPage({
 		source: "seed",
 		wasSeed: true,
 		result: okFetch(
@@ -129,7 +129,7 @@ test("writes source ids from structured and article extraction", async () => {
 });
 
 test("keeps empty label anchors so cross-references resolve", async () => {
-	const [record] = await extractPage({
+	const record = await extractPage({
 		source: "seed",
 		wasSeed: true,
 		result: okFetch(

@@ -1,6 +1,7 @@
 import type {
 	FetchedUrl,
 	FetchResult,
+	PageFailure,
 	PageRecord,
 	PipelineConfig,
 	PipelineResult,
@@ -68,9 +69,8 @@ export function skipChrome(
 	session.stopReason = reason;
 }
 
-export function needsChrome(record: PageRecord, shell: boolean) {
-	if (record.ok) return record.kind ? record.kind === "app-shell" : shell;
-	return shell && record.failureKind === "app_shell";
+export function needsChrome(record: PageRecord): record is PageFailure {
+	return !record.ok && record.failureKind === "app_shell";
 }
 
 export function needsChromeFetch(result: FetchResult) {

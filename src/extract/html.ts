@@ -1,4 +1,5 @@
 import { parseHTML } from "linkedom";
+import { maxGeneratedCapturePages } from "../core/config.ts";
 import { markdownLinkHrefs } from "../core/markdown.ts";
 import { wordCount } from "../core/text.ts";
 import type {
@@ -9,10 +10,7 @@ import type {
 	PageRecord,
 } from "../core/types.ts";
 import { urlWithoutFragment } from "../core/url.ts";
-import {
-	discoverFetchedResources,
-	type PageResources,
-} from "../discover/nav.ts";
+import { discoverFetchedResources } from "../discover/nav.ts";
 import {
 	blockedAccessError,
 	isLanguageSelector,
@@ -43,32 +41,6 @@ import {
 } from "./structured-fallback-shared.ts";
 import { titleFromMarkdown } from "./title.ts";
 
-export type ExtractedPage = [PageRecord, PageResources, boolean];
-
-// One result per input, in input order. An extractor crash becomes a failed
-// record for that page instead of failing the whole batch.
-export function extractPages(inputs: FetchedUrl[]): Promise<ExtractedPage[]> {
-	return Promise.all(
-		inputs.map(async (input): Promise<ExtractedPage> => {
-			try {
-				return await extractPage(input);
-			} catch (error) {
-				return [
-					failedRecord(
-						input.result,
-						input.source,
-						error instanceof Error ? error.message : String(error),
-						"extract",
-						input.wasSeed,
-					),
-					{ links: [] },
-					false,
-				];
-			}
-		}),
-	);
-}
-
 type HtmlExtractKind = Extract<
 	PageKind,
 	"docs-html" | "article-html" | "app-shell"
@@ -79,85 +51,72 @@ type HtmlClass =
 	| { kind: "empty"; error: string }
 	| { kind: "blocked"; error: string };
 
-export async function extractPage(input: FetchedUrl): Promise<ExtractedPage> {
+export async function extractPage(input: FetchedUrl): Promise<PageRecord> {
 	const { result, source, wasSeed } = input;
-	let resources: PageResources = { links: [] };
-	let kind: PageKind | undefined;
-	const page = (record: PageRecord): ExtractedPage => [
-		record,
-		resources,
-		kind === "app-shell",
-	];
-	if (!result.ok)
-		return page(
-			failedRecord(result, source, result.error, result.failureKind, wasSeed),
-		);
-	if (result.document) {
-		kind = "binary";
-		const record = await extractDocument(input);
-		resources = { links: record.links };
-		return page(record);
-	}
-	if (shouldCheckFeedResponse(result) && isFeedResponse(result)) {
-		kind = "feed";
-		return page(
-			failedRecord(
+	try {
+		if (!result.ok)
+			return failedRecord(
+				result,
+				source,
+				result.error,
+				result.failureKind,
+				wasSeed,
+			);
+		if (result.document) return await extractDocument(input);
+		if (shouldCheckFeedResponse(result) && isFeedResponse(result)) {
+			return failedRecord(
 				result,
 				source,
 				"feed resource, not a content page",
 				"empty",
 				wasSeed,
-			),
-		);
-	}
+			);
+		}
 
-	try {
 		const textAsset = isStructuredTextAsset(result) || isCodeTextAsset(result);
 		const markdownLike = isMarkdownLike(result);
 		const document =
 			textAsset || markdownLike ? undefined : parseHTML(result.body).document;
-		resources = discoverFetchedResources(result, document);
+		const { links } = discoverFetchedResources(result, document);
+		const withLinks = (record: PageRecord): PageRecord => {
+			if (record.ok && links.length) {
+				record.links = [...new Set([...record.links, ...links])].slice(
+					0,
+					maxGeneratedCapturePages,
+				);
+			}
+			return record;
+		};
 		if (textAsset || markdownLike) {
-			kind = "markdown";
-			return page(
+			return withLinks(
 				recordFromExtracted(
 					input,
 					textAsset ? textAssetBody(result) : markdownAssetBody(result),
-					kind,
+					"markdown",
 				),
 			);
 		}
 		if (!document) {
-			kind = "empty";
-			return page(
-				failedRecord(result, source, "empty content", "empty", wasSeed),
-			);
+			return failedRecord(result, source, "empty content", "empty", wasSeed);
 		}
 
 		const classified = classifyHtml(result, document);
-		kind = classified.kind;
 		if (classified.kind === "blocked") {
-			return page(
-				failedRecord(result, source, classified.error, "blocked", wasSeed),
-			);
+			return failedRecord(result, source, classified.error, "blocked", wasSeed);
 		}
 		if (classified.kind === "empty") {
-			return page(
-				failedRecord(result, source, classified.error, "empty", wasSeed),
-			);
+			return failedRecord(result, source, classified.error, "empty", wasSeed);
 		}
 
 		const extracted = await extractBody(result, document, classified.kind);
-		return page(recordFromExtracted(input, extracted, classified.kind));
+		return withLinks(recordFromExtracted(input, extracted, classified.kind));
 	} catch (error) {
-		return page(
-			failedRecord(
-				result,
-				source,
-				error instanceof Error ? error.message : String(error),
-				"extract",
-				wasSeed,
-			),
+		return failedRecord(
+			result,
+			source,
+			error instanceof Error ? error.message : String(error),
+			"extract",
+			wasSeed,
 		);
 	}
 }
@@ -257,7 +216,7 @@ async function extractBody(
 		case "app-shell":
 			return extractedBody("", "fallback", title, canonical);
 		case "docs-html":
-			return extractDocsHtml(document, result, title, canonical);
+			return htmlFallback(document, result, title, canonical);
 		case "article-html":
 			return extractArticleHtml(document, result, title, canonical);
 		default: {
@@ -265,15 +224,6 @@ async function extractBody(
 			throw new Error(`unhandled extract kind: ${unexpected}`);
 		}
 	}
-}
-
-function extractDocsHtml(
-	document: Document,
-	result: FetchResult,
-	title: string | undefined,
-	canonical: string | undefined,
-) {
-	return htmlFallback(document, result, title, canonical);
 }
 
 async function extractArticleHtml(

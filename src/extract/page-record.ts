@@ -15,7 +15,6 @@ import { validatePublicHttpUrl } from "../security/url.ts";
 import {
 	blockedAccessError,
 	isLanguageSelector,
-	isLoadingShellPlaceholder,
 	reportedNotFoundError,
 } from "./app-shell.ts";
 import { annotateHeadings } from "./headings.ts";
@@ -49,9 +48,6 @@ export function recordFromExtracted(
 	const fail = (error: string, failureKind: FailureKind) =>
 		failedRecord(result, source, error, failureKind, wasSeed);
 	if (!markdown) return fail(emptyError, shell ? "app_shell" : "empty");
-	if (isLoadingShellPlaceholder(markdown, shell)) {
-		return fail(shellError, "app_shell");
-	}
 	const reportedNotFound = reportedNotFoundError(markdown, title);
 	if (reportedNotFound) {
 		return fail(reportedNotFound, "not_found");

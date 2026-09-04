@@ -138,13 +138,6 @@ async function fetchDiscovered(
 		source: item.source,
 	};
 	if (item.wasSeed) discovery.wasSeed = true;
-	if (
-		item.fetched &&
-		!item.fetched.ok &&
-		item.fetched.error === "blocked by robots.txt"
-	) {
-		return { ...discovery, result: item.fetched };
-	}
 	const result =
 		item.fetched ??
 		(await fetchCandidate(item, config, conditionalFor?.(item), allowUrl));

@@ -1,12 +1,10 @@
 import { resourceAllowed } from "../discover/corpus.ts";
-import type { PageResources } from "../discover/nav.ts";
 import { type CapturePlan, planCapture } from "../discover/plan.ts";
 import { loadRobots } from "../discover/robots.ts";
 import { seedInputUrl } from "../discover/seed.ts";
 import { normalizeUrl, pathAllowed } from "../discover/url.ts";
 import { sectionsOf } from "../extract/headings.ts";
-import { extractPages } from "../extract/html.ts";
-import { isLowQuality } from "../extract/quality.ts";
+import { extractPage } from "../extract/html.ts";
 import { fetchMany } from "../fetch/candidate.ts";
 import { fetchText, preferredMarkdownAccept } from "../fetch/fetcher.ts";
 import { failed, filteredNonPageResult } from "../fetch/result.ts";
@@ -46,11 +44,9 @@ import {
 	skipChrome,
 } from "../render/session.ts";
 import { buildSummary } from "../report/summary.ts";
-import { maxGeneratedCapturePages } from "./config.ts";
 import { dedupeRecords } from "./dedupe.ts";
 import { hashContent } from "./hash.ts";
 import { InputError } from "./input-error.ts";
-import { runBounded } from "./parallel.ts";
 import { refreshSummary } from "./refresh.ts";
 import type {
 	DiscoveredUrl,
@@ -140,7 +136,7 @@ async function runPipelineLocked(
 		const linkedPages = outputPaths.map((record) =>
 			rewriteLocalLinks(record, localPaths, priorUrls),
 		);
-		const materialized = await materializeOutputs(linkedPages, prior, config);
+		const materialized = materializeOutputs(linkedPages, prior);
 		const limited = partitionPageOutputs(
 			pageRecords,
 			outputSources,
@@ -329,16 +325,10 @@ async function extractFetched(
 		else pending.push({ index, input: rejectFilteredFinal(page, config) });
 	}
 	const inputs = pending.map((item) => item.input);
-	const extracted = await extractPages(inputs);
-	const extractedRecords = extracted.map(([record, resources]) => {
-		mergeResources(record, resources);
-		return record;
-	});
-	const shells = extracted.map(([, , shell]) => shell);
+	const extracted = await Promise.all(inputs.map(extractPage));
 	const renderedRecords = await renderAppShells(
 		inputs,
-		extractedRecords,
-		shells,
+		extracted,
 		config,
 		render,
 	);
@@ -351,56 +341,46 @@ async function extractFetched(
 async function renderAppShells(
 	inputs: FetchedUrl[],
 	records: PageRecord[],
-	shells: boolean[],
 	config: PipelineConfig,
 	session: ChromeSession,
 ): Promise<PageRecord[]> {
-	const indexes = inputs.flatMap((input, index) => {
+	const targets = inputs.flatMap((input, index) => {
 		const record = records[index];
 		return record &&
 			input.result.ok &&
 			!input.result.notModified &&
-			needsChrome(record, shells[index] === true)
-			? [index]
+			needsChrome(record)
+			? [{ index, input, original: record }]
 			: [];
 	});
 	// Chrome is the last resort and only runs when the user asked for it.
-	if (indexes.length === 0 || !config.render) return records;
+	if (targets.length === 0 || !config.render) return records;
 	if (chromeStopped(session)) {
-		skipChrome(session, indexes.length);
+		skipChrome(session, targets.length);
 		return records;
 	}
 	const budget = chromeBudgetMs(config);
 	const output = [...records];
-	for (const [offset, index] of indexes.entries()) {
+	for (const [offset, { index, input, original }] of targets.entries()) {
 		if (session.misses >= maxConsecutiveRenderMisses) {
-			skipChrome(session, indexes.length - offset, "no_recovery");
+			skipChrome(session, targets.length - offset, "no_recovery");
 			break;
 		}
 		const remaining = budget - session.renderMs;
 		if (remaining <= 0) {
-			skipChrome(session, indexes.length - offset, "budget");
+			skipChrome(session, targets.length - offset, "budget");
 			break;
 		}
-		const input = inputs[index]!;
-		const original = output[index]!;
-		const rendered = await renderChromePage(
-			session,
-			input,
-			config,
-			original.ok ? Math.min(remaining, 4_000) : remaining,
-		);
+		const rendered = await renderChromePage(session, input, config, remaining);
 		if (!rendered) {
-			skipChrome(session, indexes.length - offset);
+			skipChrome(session, targets.length - offset);
 			break;
 		}
 		if (!rendered.ok) {
 			session.failed++;
 			session.misses++;
-			if (!original.ok) {
-				original.error = `client render: ${rendered.error.slice(0, 300)}`;
-				if (rendered.kind === "timeout") original.failureKind = "timeout";
-			}
+			original.error = `client render: ${rendered.error.slice(0, 300)}`;
+			if (rendered.kind === "timeout") original.failureKind = "timeout";
 			continue;
 		}
 		session.rendered++;
@@ -408,30 +388,15 @@ async function renderAppShells(
 			{ ...input, result: rendered.result },
 			config,
 		);
-		const [extracted] = await extractPages([page]);
-		if (!extracted) {
-			session.misses++;
-			continue;
-		}
-		const [record, resources] = extracted;
+		const record = await extractPage(page);
 		if (!record.ok) {
 			session.misses++;
 			if (!page.result.ok) output[index] = record;
 			continue;
 		}
-		if (
-			original.ok &&
-			isLowQuality(record.qualityReasons) &&
-			(!isLowQuality(original.qualityReasons) ||
-				record.qualityReasons.length >= original.qualityReasons.length)
-		) {
-			session.misses++;
-			continue;
-		}
 		session.recovered++;
 		session.misses = 0;
 		record.byteSource = "chrome";
-		mergeResources(record, { links: resources.links });
 		delete record.etag;
 		delete record.lastModified;
 		output[index] = record;
@@ -439,15 +404,6 @@ async function renderAppShells(
 	return output;
 }
 
-function mergeResources(record: PageRecord, page?: PageResources) {
-	if (!page) return;
-	if (record.ok && page.links.length) {
-		record.links = [...new Set([...record.links, ...page.links])].slice(
-			0,
-			maxGeneratedCapturePages,
-		);
-	}
-}
 async function recoverNotModified(
 	item: FetchedUrl,
 	config: PipelineConfig,
@@ -510,41 +466,32 @@ function preservePriorOutputPaths(
 	});
 }
 
-async function materializeOutputs(
+function materializeOutputs(
 	records: PathedPage[],
 	prior: PriorState,
-	config: PipelineConfig,
-): Promise<PageOutput[]> {
-	return runBounded(
-		records,
-		{
-			concurrency: config.concurrency,
-			perOrigin: config.concurrency,
-			key: () => "output",
-		},
-		async (record) => {
-			// A page whose source and extracted content match the prior run keeps
-			// its original capture time, so unchanged pages render identically.
-			const previous = prior.enabled ? prior.find(record) : undefined;
-			const unchanged =
-				previous?.fetchedAt !== undefined &&
-				previous.outputPath === record.outputPath &&
-				previous.contentHash === record.contentHash &&
-				previous.sourceHash === record.sourceHash;
-			const dated = unchanged
-				? { ...record, fetchedAt: previous.fetchedAt! }
-				: record;
-			// outputHash covers the Markdown body as written, after link
-			// rewriting and without the frontmatter, so capture time never
-			// changes it.
-			return {
-				...dated,
-				rendered: renderPage(dated),
-				outputHash: hashContent(dated.markdown),
-				sections: sectionsOf(dated.markdown),
-			};
-		},
-	);
+): PageOutput[] {
+	return records.map((record) => {
+		// A page whose source and extracted content match the prior run keeps
+		// its original capture time, so unchanged pages render identically.
+		const previous = prior.enabled ? prior.find(record) : undefined;
+		const unchanged =
+			previous?.fetchedAt !== undefined &&
+			previous.outputPath === record.outputPath &&
+			previous.contentHash === record.contentHash &&
+			previous.sourceHash === record.sourceHash;
+		const dated = unchanged
+			? { ...record, fetchedAt: previous.fetchedAt! }
+			: record;
+		// outputHash covers the Markdown body as written, after link
+		// rewriting and without the frontmatter, so capture time never
+		// changes it.
+		return {
+			...dated,
+			rendered: renderPage(dated),
+			outputHash: hashContent(dated.markdown),
+			sections: sectionsOf(dated.markdown),
+		};
+	});
 }
 
 export function rejectFilteredFinal(

@@ -35,7 +35,7 @@ export type DiscoveryFrontier = {
 	readonly truncated: boolean;
 	readonly queued: number;
 	take(limit: number): DiscoveredUrl[];
-	observe(result: FetchResult, resources?: PageResources): PageResources;
+	observe(result: FetchResult, resources?: PageResources): void;
 	observeLinks(base: string, links: string[]): void;
 };
 
@@ -56,9 +56,7 @@ export function staticDiscoveryFrontier(
 			offset += batch.length;
 			return batch;
 		},
-		observe(result, page = discoverFetchedResources(result)) {
-			return page;
-		},
+		observe() {},
 		observeLinks() {},
 	};
 }
@@ -129,10 +127,9 @@ export function createDiscoveryFrontier(
 		page: PageResources = discoverFetchedResources(result),
 	) => {
 		truncated ||= Boolean(page.truncated);
-		if (input.seedIsLanguageSelector) return page;
+		if (input.seedIsLanguageSelector) return;
 		for (const url of page.links) queue(url);
 		if (isHtmlResponse(result) && page.next) queue(page.next);
-		return page;
 	};
 
 	if (input.finalSeed) {

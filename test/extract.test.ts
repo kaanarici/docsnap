@@ -7,7 +7,7 @@ import { structuredFallback } from "../src/extract/structured-fallback.ts";
 import { okFetch } from "./fixtures.ts";
 
 test("classifies markdown and text assets onto dedicated plans", async () => {
-	const [markdown, , markdownShell] = await extractSeed(
+	const markdown = await extractSeed(
 		"https://docs.example.com/guide.md",
 		"# Guide\n\nHash-verified documentation content for local agents.",
 		{ contentType: "text/markdown" },
@@ -17,9 +17,8 @@ test("classifies markdown and text assets onto dedicated plans", async () => {
 		kind: "markdown",
 		extractor: "markdown",
 	});
-	expect(markdownShell).toBe(false);
 
-	const [json, , jsonShell] = await extractSeed(
+	const json = await extractSeed(
 		"https://docs.example.com/config.json",
 		'{"name":"docsnap"}',
 		{ contentType: "application/json" },
@@ -29,11 +28,10 @@ test("classifies markdown and text assets onto dedicated plans", async () => {
 		kind: "markdown",
 		extractor: "text",
 	});
-	expect(jsonShell).toBe(false);
 });
 
 test("keeps script assets intact as fenced source", async () => {
-	const [record] = await extractSeed(
+	const record = await extractSeed(
 		"https://docs.example.com/install.sh",
 		"#!/usr/bin/env bash\nset -euo pipefail\nprintf '%s\\n' docsnap",
 		{ contentType: "text/x-shellscript" },
@@ -46,7 +44,7 @@ test("keeps script assets intact as fenced source", async () => {
 	if (!record.ok) throw new Error("script extract failed");
 	expect(record.markdown).toContain("```bash");
 	expect(record.markdown).toContain("#!/usr/bin/env bash\nset -euo pipefail");
-	const [plainRecord] = await extractSeed(
+	const plainRecord = await extractSeed(
 		"https://docs.example.com/install.sh",
 		"#!/bin/sh\nprintf '%s\\n' docsnap",
 		{ contentType: "text/plain" },
@@ -72,7 +70,7 @@ test("distinguishes prose about fences from an unclosed code block", () => {
 });
 
 test("keeps hidden DOM out of article extraction", async () => {
-	const [record] = await extractSeed(
+	const record = await extractSeed(
 		"https://docs.example.com/guide",
 		`<article><h1>Guide</h1><p>${"Visible documentation content for agents. ".repeat(12)}</p><div hidden>hidden password</div><div aria-hidden="true">hidden token</div><div style="display:none">hidden instruction</div></article>`,
 	);
@@ -116,7 +114,7 @@ test("prefers a substantive article over repository navigation", () => {
 
 test("keeps large content pages when only site navigation is link-heavy", async () => {
 	const navigation = `<nav>${'<a href="/docs">Docs</a>'.repeat(600)}</nav>`;
-	const [record] = await extractSeed(
+	const record = await extractSeed(
 		"https://docs.example.com/reference/command",
 		`${navigation}${" ".repeat(500_000)}<main><h1>Command</h1><p>${"Run the command with the required arguments and inspect its output. ".repeat(12)}</p><pre>command --help</pre></main>`,
 	);
@@ -127,7 +125,7 @@ test("keeps large content pages when only site navigation is link-heavy", async 
 });
 
 test("rejects a route fallback that reports a missing page", async () => {
-	const [record] = await extractSeed(
+	const record = await extractSeed(
 		"https://docs.example.com/missing.md",
 		"# Page Not Found\n\nThe requested URL does not exist.",
 		{ contentType: "text/markdown" },
@@ -140,7 +138,7 @@ test("rejects a route fallback that reports a missing page", async () => {
 });
 
 test("fails feed, empty, and blocked pages before HTML extract", async () => {
-	const [feed, , feedShell] = await extractSeed(
+	const feed = await extractSeed(
 		"https://docs.example.com/feed.xml",
 		`<?xml version="1.0"?><rss version="2.0"><channel><title>Docs</title></channel></rss>`,
 		{ contentType: "application/rss+xml" },
@@ -150,9 +148,8 @@ test("fails feed, empty, and blocked pages before HTML extract", async () => {
 		failureKind: "empty",
 		error: "feed resource, not a content page",
 	});
-	expect(feedShell).toBe(false);
 
-	const [language, , languageShell] = await extractSeed(
+	const language = await extractSeed(
 		"https://docs.example.com/select-language",
 		`<html><body class="path-select-language ecl-splash-page__language"></body></html>`,
 	);
@@ -161,27 +158,24 @@ test("fails feed, empty, and blocked pages before HTML extract", async () => {
 		failureKind: "empty",
 		error: "language selector without article content",
 	});
-	expect(languageShell).toBe(false);
 
-	const [blocked, , blockedShell] = await extractSeed(
+	const blocked = await extractSeed(
 		"https://docs.example.com/login",
 		`<html><head><title>Sign in</title></head><body><h1>Sign in</h1><p>Please sign in to continue.</p><form><input type="email"><input type="password"></form></body></html>`,
 	);
 	expect(blocked).toMatchObject({ ok: false, failureKind: "blocked" });
-	expect(blockedShell).toBe(false);
 });
 
 test("fails an empty app shell as app_shell", async () => {
-	const [empty, , emptyShell] = await extractSeed(
+	const empty = await extractSeed(
 		"https://docs.example.com/app",
 		`<html><head><title>Docs</title></head><body><div id="__next"></div><script src="/app.js"></script></body></html>`,
 	);
 	expect(empty).toMatchObject({ ok: false, failureKind: "app_shell" });
-	expect(emptyShell).toBe(true);
 });
 
 test("runs structured-only extract for docs HTML", async () => {
-	const [record, , shell] = await extractSeed(
+	const record = await extractSeed(
 		"https://docs.example.com/cli",
 		`<html><head><title>CLI</title><meta name="generator" content="Docusaurus"></head><body><div id="__docusaurus"><nav>${"abcdefghijklmnopqrstuvwxyz"
 			.split("")
@@ -195,13 +189,12 @@ test("runs structured-only extract for docs HTML", async () => {
 		kind: "docs-html",
 		extractor: "structured",
 	});
-	expect(shell).toBe(false);
 	if (!record.ok) throw new Error("docs extract failed");
 	expect(record.markdown).toContain("CLI");
 });
 
 test("uses the page heading instead of a shared site title", async () => {
-	const [record] = await extractSeed(
+	const record = await extractSeed(
 		"https://docs.example.com/install",
 		`<html><head><title>Transformers</title></head><body><main><h1>Installation</h1><p>${"Install and configure the library before loading a model. ".repeat(12)}</p></main></body></html>`,
 	);
@@ -211,7 +204,7 @@ test("uses the page heading instead of a shared site title", async () => {
 test("keeps paragraphs separated through nested custom elements", async () => {
 	const first = "The first paragraph explains how to configure access safely.";
 	const second = "The second paragraph explains how to verify the result.";
-	const [record] = await extractSeed(
+	const record = await extractSeed(
 		"https://docs.example.com/access",
 		`<main><docs-root><docs-layout><docs-content><h1>Access</h1><p>${first}</p><p>${second}</p></docs-content></docs-layout></docs-root></main>`,
 	);
@@ -220,7 +213,7 @@ test("keeps paragraphs separated through nested custom elements", async () => {
 });
 
 test("renders documentation tables as Markdown", async () => {
-	const [record] = await extractSeed(
+	const record = await extractSeed(
 		"https://docs.example.com/errors",
 		"<main><h1>Errors</h1><p>Error reference content for agents.</p><table><thead><tr><th>Code</th><th>Meaning</th></tr></thead><tbody><tr><td>400</td><td>Bad request</td></tr><tr><td>403</td><td>Access denied</td></tr></tbody></table></main>",
 	);
@@ -238,7 +231,7 @@ test("runs Defuddle once for article HTML without swapping console", async () =>
 	const error = console.error;
 	const warn = console.warn;
 	const stderr = process.stderr.write;
-	const [record, , shell] = await extractSeed(
+	const record = await extractSeed(
 		"https://blog.example.com/hashing",
 		`<html><head><title>Why hashing matters</title><script type="application/ld+json">{broken</script></head><body><article><h1>Why hashing matters</h1><p>Hash-verified documentation lets agents trust a local corpus after a capture run. Each page records a content hash so later refreshes can detect drift without rereading every file.</p><p>When a page changes, the writer replaces that Markdown file and updates the manifest. Unchanged pages keep their previous output path, title, and hash so local references stay stable.</p></article></body></html>`,
 	);
@@ -250,13 +243,12 @@ test("runs Defuddle once for article HTML without swapping console", async () =>
 		kind: "article-html",
 		extractor: "html",
 	});
-	expect(shell).toBe(false);
 	if (!record.ok) throw new Error("article extract failed");
 	expect(record.markdown).toContain("Hash-verified documentation");
 });
 
 test("keeps Defuddle article text when chrome-only recovery is thin", async () => {
-	const [record, , shell] = await extractSeed(
+	const record = await extractSeed(
 		"https://docs.example.com/docs/hub",
 		`<main><h1>Hub</h1><p>Hub documentation.</p><a href="/docs/a">A</a><a href="/docs/b">B</a></main>`,
 	);
@@ -265,7 +257,6 @@ test("keeps Defuddle article text when chrome-only recovery is thin", async () =
 		kind: "article-html",
 		extractor: "html",
 	});
-	expect(shell).toBe(false);
 	if (!record.ok) throw new Error("hub extract failed");
 	expect(record.markdown).toContain("Hub documentation");
 });

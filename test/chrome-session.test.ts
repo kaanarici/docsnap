@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { PageRecord } from "../src/core/types.ts";
+import { extractPage } from "../src/extract/html.ts";
 import {
 	chromeStopped,
 	createChromeSession,
@@ -10,15 +10,23 @@ import {
 } from "../src/render/session.ts";
 import { okFetch } from "./fixtures.ts";
 
-test("selects Chrome from app-shell kind and empty shell failures", () => {
-	const shell = success({ kind: "app-shell" });
-	expect(needsChrome(shell, false)).toBe(true);
-	expect(needsChrome(success({ kind: "docs-html" }), true)).toBe(false);
-	expect(needsChrome(success(), true)).toBe(true);
-	expect(needsChrome(failure("app_shell"), true)).toBe(true);
-	expect(needsChrome(failure("app_shell"), false)).toBe(false);
-	expect(needsChrome(failure("empty"), true)).toBe(false);
-	expect(needsChrome(failure("blocked"), true)).toBe(false);
+test("selects Chrome only for extracted app-shell failures", async () => {
+	for (const [body, expected] of [
+		['<div id="app"></div><script src="/app.js"></script>', true],
+		[
+			"<main><h1>Guide</h1><p>Capture public documentation with DocSnap.</p></main>",
+			false,
+		],
+		["<html><body></body></html>", false],
+		["<main><h1>Sign in</h1><p>Please sign in to continue</p></main>", false],
+	] as const) {
+		const record = await extractPage({
+			source: "seed",
+			wasSeed: true,
+			result: okFetch("https://docs.example.com/app", body),
+		});
+		expect(needsChrome(record)).toBe(expected);
+	}
 });
 
 test("queues Chrome for fetched app shells using the same kind classifier", () => {
@@ -53,46 +61,3 @@ test("shares the miss budget used by pipeline and map", () => {
 		stopReason: "no_recovery",
 	});
 });
-
-function success(
-	overrides: Partial<Extract<PageRecord, { ok: true }>> = {},
-): PageRecord {
-	return {
-		ok: true,
-		url: "https://docs.example.com/app",
-		finalUrl: "https://docs.example.com/app",
-		status: 200,
-		source: "seed",
-		redirects: [],
-		fetchedAt: "2026-01-01T00:00:00.000Z",
-		markdown: "content",
-		links: [],
-		sourceHash: "source",
-		contentHash: "hash",
-		extractor: "html",
-		extractorVersion: "docsnap@test",
-		qualityReasons: [],
-		...overrides,
-	};
-}
-
-function failure(
-	failureKind: Extract<PageRecord, { ok: false }>["failureKind"],
-): PageRecord {
-	return {
-		ok: false,
-		url: "https://docs.example.com/app",
-		finalUrl: "https://docs.example.com/app",
-		status: 200,
-		source: "seed",
-		redirects: [],
-		fetchedAt: "2026-01-01T00:00:00.000Z",
-		markdown: "",
-		links: [],
-		contentHash: "",
-		extractor: "none",
-		qualityReasons: [],
-		error: "app shell without static text",
-		failureKind,
-	};
-}

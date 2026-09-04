@@ -17,7 +17,6 @@ import {
 } from "../render/session.ts";
 import { resourceAllowed } from "./corpus.ts";
 import { startDiscovery } from "./index.ts";
-import type { PageResources } from "./nav.ts";
 import { seedInputUrl } from "./seed.ts";
 import { topicScore } from "./topic.ts";
 import { scopeFromSeed } from "./url.ts";
@@ -25,7 +24,6 @@ import { scopeFromSeed } from "./url.ts";
 export type PlannedCandidate = DiscoveredUrl & {
 	order: number;
 	score: number;
-	resources?: PageResources;
 };
 
 export type PlanRenderSummary = {
@@ -41,9 +39,7 @@ export type PlanRenderSummary = {
 
 export type CapturePlan = {
 	candidates: PlannedCandidate[];
-	attemptLimit: number;
 	truncated: boolean;
-	rateLimited: boolean;
 	seedResource?: DiscoveryResourceSeed;
 	render?: PlanRenderSummary;
 };
@@ -123,7 +119,7 @@ export async function planCapture(
 		if (rendered.ok && rendered.result.ok) {
 			chrome.rendered++;
 			shell.fetched = rendered.result;
-			shell.resources = session.frontier.observe(rendered.result);
+			session.frontier.observe(rendered.result);
 			chrome.misses =
 				session.frontier.queued > queuedBefore ? 0 : chrome.misses + 1;
 		} else {
@@ -193,7 +189,7 @@ export async function planCapture(
 				if (links) session.frontier.observeLinks(result.finalUrl, links);
 				continue;
 			}
-			candidate.resources = session.frontier.observe(result);
+			session.frontier.observe(result);
 			if (needsChromeFetch(result)) shells.push(candidate);
 		}
 		if (
@@ -207,9 +203,7 @@ export async function planCapture(
 
 	const plan: CapturePlan = {
 		candidates: sortCandidates(candidates),
-		attemptLimit,
 		truncated: session.frontier.truncated || rateLimited,
-		rateLimited,
 	};
 	if (session.seedResource) plan.seedResource = session.seedResource;
 	const chrome = options.chrome;

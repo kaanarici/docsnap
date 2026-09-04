@@ -39,12 +39,7 @@ export async function discoverMap(
 			exhausted = false;
 			break;
 		}
-		const {
-			order: _order,
-			score: _score,
-			resources: _resources,
-			...item
-		} = candidate;
+		const { order: _order, score: _score, ...item } = candidate;
 		const result = item.fetched;
 		const keys = [
 			candidateKey(item.url),
@@ -56,7 +51,8 @@ export async function discoverMap(
 			urls.push(item);
 			continue;
 		}
-		urls.push(releaseSuccessfulFetch(item));
+		const { fetched: _fetched, ...entry } = item;
+		urls.push(entry);
 		slots++;
 	}
 	const run: DiscoveryRun = {
@@ -72,10 +68,4 @@ export async function discoverMap(
 	if (plan.seedResource) run.seedResource = plan.seedResource;
 	if (plan.render) run.render = plan.render;
 	return run;
-}
-
-function releaseSuccessfulFetch(item: DiscoveredUrl): DiscoveredUrl {
-	if (!item.fetched?.ok) return item;
-	const { fetched: _fetched, ...released } = item;
-	return released;
 }

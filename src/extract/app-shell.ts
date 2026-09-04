@@ -22,13 +22,6 @@ export const emptyAppMountMarker = new RegExp(
 	String.raw`<([a-z][\w:-]*)\b[^>]*\b${appMountIdMarker}[^>]*>\s*<\/\1\s*>`,
 	"i",
 );
-const loadingCopy = new RegExp(appShellDom.loading, "i");
-
-// A shell whose only static text is a loading message.
-export function isLoadingShellPlaceholder(markdown: string, shell: boolean) {
-	return shell && wordCount(markdown) <= 16 && loadingCopy.test(markdown);
-}
-
 export function reportedNotFoundError(
 	markdown: string,
 	title: string | undefined,
