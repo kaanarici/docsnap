@@ -9,6 +9,7 @@ import {
 	documentFixtures,
 	encryptedOdt,
 	malformedDocx,
+	mixedTextImagePdf,
 	resourceLimitDocx,
 	scannedPdf,
 	shortTextPdf,
@@ -88,7 +89,35 @@ test("keeps PDF inspection local and rejects scanned pages", async () => {
 		failureKind: "extract",
 		error: "PDF pages 1 of 1 require OCR",
 	});
+	expect(
+		await extractDocument(
+			fetchedDocument(scannedPdf, "scan.pdf", "application/pdf"),
+			true,
+		),
+	).toMatchObject({ ok: false, failureKind: "extract" });
 	expect(fetches).toBe(0);
+});
+
+test("partial PDF reads preserve native text and keep OCR warnings out of Markdown", async () => {
+	const input = fetchedDocument(
+		mixedTextImagePdf,
+		"mixed.pdf",
+		"application/pdf",
+	);
+	expect(await extractDocument(input)).toMatchObject({
+		ok: false,
+		failureKind: "extract",
+		error: "PDF pages 1, 2 of 2 require OCR",
+	});
+	const record = await extractDocument(input, true);
+	expect(record.ok).toBe(true);
+	if (!record.ok) throw new Error("partial PDF read failed");
+	expect(record.markdown).toContain("Readable native page.");
+	expect(record.markdown).not.toContain("require OCR");
+	expect(record.markdown).not.toContain("Partial PDF content");
+	expect(record.qualityReasons).toContain(
+		"Partial PDF content: PDF pages 2 of 2 require OCR",
+	);
 });
 
 test("classifies malformed, encrypted, unsupported, and bounded documents", async () => {

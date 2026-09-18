@@ -94,6 +94,7 @@ export const documentFixtures: BinaryDocumentFixture[] = [
 
 export const scannedPdf = imagePdf();
 export const shortTextPdf = textPdf("Short PDF text.");
+export const mixedTextImagePdf = mixedPdf();
 export const malformedDocx = wordFixture.subarray(0, 320);
 export const encryptedOdt = zip({
 	mimetype: "application/vnd.oasis.opendocument.text",
@@ -218,6 +219,27 @@ function imagePdf() {
 		"<< /Type /Catalog /Pages 2 0 R >>",
 		"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
 		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /XObject << /Im1 5 0 R >> >> /Contents 4 0 R >>",
+		`<< /Length ${Buffer.byteLength(draw)} >>\nstream\n${draw}\nendstream`,
+		Buffer.concat([
+			Buffer.from(
+				"<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 /Length 1 >>\nstream\n",
+			),
+			Buffer.from([128]),
+			Buffer.from("\nendstream"),
+		]),
+	]);
+}
+
+function mixedPdf() {
+	const text = "BT /F1 18 Tf 72 720 Td (Readable native page.) Tj ET";
+	const draw = "q 200 0 0 200 72 500 cm /Im1 Do Q";
+	return pdf([
+		"<< /Type /Catalog /Pages 2 0 R >>",
+		"<< /Type /Pages /Kids [3 0 R 6 0 R] /Count 2 >>",
+		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>",
+		`<< /Length ${Buffer.byteLength(text)} >>\nstream\n${text}\nendstream`,
+		"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /XObject << /Im1 8 0 R >> >> /Contents 7 0 R >>",
 		`<< /Length ${Buffer.byteLength(draw)} >>\nstream\n${draw}\nendstream`,
 		Buffer.concat([
 			Buffer.from(
