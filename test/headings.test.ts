@@ -11,7 +11,7 @@ import {
 	slugify,
 } from "../src/extract/headings.ts";
 import { extractPage } from "../src/extract/html.ts";
-import { okFetch, setTestEnv, tempDir } from "./fixtures.ts";
+import { allowTestOrigin, okFetch, tempDir } from "./fixtures.ts";
 
 test("slugs headings the way Markdown renderers do", () => {
 	expect(slugify("Hello, World!")).toBe("hello-world");
@@ -171,7 +171,7 @@ test("fragment links between captured pages resolve to written ids", async () =>
 	});
 	onTestFinished(() => server.stop(true));
 	const origin = server.url.origin;
-	setTestEnv("DOCSNAP_ALLOW_TEST_HOST", origin);
+	allowTestOrigin(origin);
 	const outDir = await tempDir("fragments");
 	const result = await runPipeline(
 		buildPipelineConfig({

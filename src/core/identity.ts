@@ -1,3 +1,4 @@
+import { hasSensitiveQuery } from "../security/url.ts";
 import { canonicalUrlSearch } from "./url.ts";
 
 type IdentityInput = {
@@ -40,6 +41,7 @@ export function artifactUrl(raw: string): string | undefined {
 	try {
 		const url = new URL(raw);
 		if (url.protocol !== "http:" && url.protocol !== "https:") return undefined;
+		if (hasSensitiveQuery(url)) return undefined;
 		url.username = "";
 		url.password = "";
 		url.hash = "";

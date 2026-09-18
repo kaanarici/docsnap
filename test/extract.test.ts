@@ -261,6 +261,24 @@ test("keeps Defuddle article text when chrome-only recovery is thin", async () =
 	expect(record.markdown).toContain("Hub documentation");
 });
 
+test("marks a page when its manifest link graph reaches the bound", async () => {
+	const links = Array.from(
+		{ length: 2_001 },
+		(_, index) => `[Page ${index}](/docs/${index})`,
+	).join("\n");
+	const record = await extractSeed(
+		"https://docs.example.com/index.md",
+		`# Index\n\n${links}`,
+		{ contentType: "text/markdown" },
+	);
+	expect(record).toMatchObject({
+		ok: true,
+		linksTruncated: true,
+	});
+	if (!record.ok) throw new Error("index extract failed");
+	expect(record.links).toHaveLength(2_000);
+});
+
 function extractSeed(
 	url: string,
 	body: string,

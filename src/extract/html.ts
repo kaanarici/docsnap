@@ -10,7 +10,10 @@ import type {
 	PageRecord,
 } from "../core/types.ts";
 import { urlWithoutFragment } from "../core/url.ts";
-import { discoverFetchedResources } from "../discover/nav.ts";
+import {
+	discoverFetchedResources,
+	type PageResources,
+} from "../discover/nav.ts";
 import {
 	blockedAccessError,
 	isLanguageSelector,
@@ -51,7 +54,10 @@ type HtmlClass =
 	| { kind: "empty"; error: string }
 	| { kind: "blocked"; error: string };
 
-export async function extractPage(input: FetchedUrl): Promise<PageRecord> {
+export async function extractPage(
+	input: FetchedUrl,
+	observe?: (resources: PageResources) => void,
+): Promise<PageRecord> {
 	const { result, source, wasSeed } = input;
 	try {
 		if (!result.ok)
@@ -77,13 +83,15 @@ export async function extractPage(input: FetchedUrl): Promise<PageRecord> {
 		const markdownLike = isMarkdownLike(result);
 		const document =
 			textAsset || markdownLike ? undefined : parseHTML(result.body).document;
-		const { links } = discoverFetchedResources(result, document);
+		const resources = discoverFetchedResources(result, document);
+		observe?.(resources);
+		const { links } = resources;
 		const withLinks = (record: PageRecord): PageRecord => {
-			if (record.ok && links.length) {
-				record.links = [...new Set([...record.links, ...links])].slice(
-					0,
-					maxGeneratedCapturePages,
-				);
+			if (record.ok) {
+				const merged = [...new Set([...record.links, ...links])];
+				if (resources.truncated || merged.length > maxGeneratedCapturePages)
+					record.linksTruncated = true;
+				record.links = merged.slice(0, maxGeneratedCapturePages);
 			}
 			return record;
 		};

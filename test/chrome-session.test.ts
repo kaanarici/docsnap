@@ -5,7 +5,6 @@ import {
 	createChromeSession,
 	maxConsecutiveRenderMisses,
 	needsChrome,
-	needsChromeFetch,
 	skipChrome,
 } from "../src/render/session.ts";
 import { okFetch } from "./fixtures.ts";
@@ -27,26 +26,6 @@ test("selects Chrome only for extracted app-shell failures", async () => {
 		});
 		expect(needsChrome(record)).toBe(expected);
 	}
-});
-
-test("queues Chrome for fetched app shells using the same kind classifier", () => {
-	const url = "https://docs.example.com/app";
-	expect(
-		needsChromeFetch(
-			okFetch(
-				url,
-				`<html><head><title>Docs</title></head><body><div id="__next"></div><script src="/app.js"></script></body></html>`,
-			),
-		),
-	).toBe(true);
-	expect(
-		needsChromeFetch(
-			okFetch(
-				url,
-				`<html><body><main><h1>Install</h1><p>Run the capture command against a public documentation site.</p></main></body></html>`,
-			),
-		),
-	).toBe(false);
 });
 
 test("shares the miss budget used by pipeline and map", () => {

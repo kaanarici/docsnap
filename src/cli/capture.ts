@@ -55,6 +55,7 @@ function captureData(summary: RunSummary) {
 	return {
 		seedUrl: summary.seedUrl,
 		outputDir: summary.outDir,
+		contentTrust: summary.contentTrust,
 		written: summary.written,
 		failed: summary.failed,
 		lowQuality: summary.lowQuality,

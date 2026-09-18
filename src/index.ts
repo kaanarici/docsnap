@@ -14,8 +14,9 @@ import {
 	type RunSummary,
 	runSucceeded,
 } from "./core/types.ts";
+import type { PlanRenderSummary } from "./discover/map-run.ts";
 import { discoverMap } from "./discover/map-run.ts";
-import type { PlanRenderSummary } from "./discover/plan.ts";
+import { recoverInterruptedOutput } from "./output/writer.ts";
 import {
 	readRefreshSummary,
 	summaryFailure,
@@ -37,7 +38,7 @@ export type {
 	RunSummary,
 	SeedSummary,
 } from "./core/types.ts";
-export type { PlanRenderSummary } from "./discover/plan.ts";
+export type { PlanRenderSummary } from "./discover/map-run.ts";
 export { InputError };
 
 export type CaptureOptions = {
@@ -118,6 +119,7 @@ export async function refresh(options: RefreshOptions): Promise<CaptureResult> {
 	options.signal?.throwIfAborted();
 	let prior: Awaited<ReturnType<typeof readRefreshSummary>>;
 	try {
+		await recoverInterruptedOutput(options.outDir);
 		prior = await readRefreshSummary(options.outDir);
 	} catch (error) {
 		throw new InputError(
@@ -161,7 +163,7 @@ export async function map(options: MapOptions): Promise<MapResult> {
 		.filter((entry) => !entry.fetched || entry.fetched.ok)
 		.map(({ url, source }) => ({ url, source }));
 	const discoveryTruncated = discovery.truncated ?? false;
-	const maxReached = entries.length >= config.max;
+	const maxReached = entries.length >= discovery.limit;
 	const complete = discovery.complete ?? false;
 	const warnings = [
 		...(failures.length
@@ -189,7 +191,7 @@ export async function map(options: MapOptions): Promise<MapResult> {
 		seedUrl: config.seedUrl,
 		complete,
 		discoveryTruncated,
-		limit: config.max,
+		limit: discovery.limit,
 		maxReached,
 		entries,
 		errors,

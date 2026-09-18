@@ -7,7 +7,7 @@ import {
 	robotsFromFetch,
 } from "../src/discover/robots.ts";
 import { summaryOutcome } from "../src/report/summary.ts";
-import { setTestEnv, tempDir, testConfig } from "./fixtures.ts";
+import { allowTestOrigin, tempDir, testConfig } from "./fixtures.ts";
 
 const origin = "https://docs.example.com";
 
@@ -27,7 +27,7 @@ describe("robots fetch policy", () => {
 				fetch: () => new Response("x".repeat(bodyBytes)),
 			});
 			const localOrigin = `http://127.0.0.1:${server.port}`;
-			setTestEnv("DOCSNAP_ALLOW_TEST_HOST", localOrigin);
+			allowTestOrigin(localOrigin);
 			try {
 				const robots = await loadRobots(
 					localOrigin,
@@ -79,7 +79,7 @@ describe("robots fetch policy", () => {
 		});
 		onTestFinished(() => server.stop(true));
 		const localOrigin = `http://127.0.0.1:${server.port}`;
-		setTestEnv("DOCSNAP_ALLOW_TEST_HOST", localOrigin);
+		allowTestOrigin(localOrigin);
 		const result = await runPipeline(
 			testConfig(await tempDir("robots-unreachable"), {
 				seedUrl: `${localOrigin}/docs/`,
@@ -115,7 +115,7 @@ describe("robots fetch policy", () => {
 			},
 		});
 		const localOrigin = `http://127.0.0.1:${server.port}`;
-		setTestEnv("DOCSNAP_ALLOW_TEST_HOST", localOrigin);
+		allowTestOrigin(localOrigin);
 		try {
 			for (const pageOnly of [true, false]) {
 				const session = await startDiscovery(
@@ -168,7 +168,7 @@ describe("robots fetch policy", () => {
 				},
 			});
 			const localOrigin = `http://127.0.0.1:${server.port}`;
-			setTestEnv("DOCSNAP_ALLOW_TEST_HOST", localOrigin);
+			allowTestOrigin(localOrigin);
 			try {
 				const session = await startDiscovery(
 					testConfig("unused", {

@@ -1,12 +1,17 @@
 import { describe, expect, onTestFinished, test } from "bun:test";
 import { parseHTML } from "linkedom";
+import {
+	buildPipelineConfig,
+	discoveryAttemptLimit,
+} from "../src/core/config.ts";
+import { runPipeline } from "../src/core/pipeline.ts";
 import { startDiscovery } from "../src/discover/index.ts";
 import { discoverLlms } from "../src/discover/llms.ts";
 import {
 	discoverFetchedResources,
 	discoverPageResources,
 } from "../src/discover/nav.ts";
-import { okFetch, setTestEnv, testConfig } from "./fixtures.ts";
+import { allowTestOrigin, okFetch, tempDir, testConfig } from "./fixtures.ts";
 
 function listed(session: Awaited<ReturnType<typeof startDiscovery>>) {
 	return drain(session).then((found) =>
@@ -42,7 +47,7 @@ function serve(routes: Record<string, { body: string; type?: string }>) {
 	});
 	onTestFinished(() => server.stop(true));
 	const origin = server.url.origin;
-	setTestEnv("DOCSNAP_ALLOW_TEST_HOST", origin);
+	allowTestOrigin(origin);
 	return origin;
 }
 
@@ -57,6 +62,71 @@ function siteConfig(origin: string, max = 8) {
 }
 
 describe("discovery index policy", () => {
+	test("keeps the complete llms corpus when the default page limit was not explicit", async () => {
+		const links = Array.from(
+			{ length: 71 },
+			(_, index) => `- [Page ${index}](/docs/${index})`,
+		).join("\n");
+		const origin = serve({
+			"/": { body: "<main>Home</main>" },
+			"/llms.txt": { type: "text/markdown", body: `# Docs\n\n${links}` },
+		});
+		const config = buildPipelineConfig({
+			seedUrl: origin,
+			outDir: "unused",
+			site: true,
+			concurrency: 2,
+		});
+		const found = await drain(
+			await startDiscovery(config, undefined, discoveryAttemptLimit(config)),
+		);
+		expect(found).toHaveLength(72);
+		expect(found.filter((item) => item.source === "llms")).toHaveLength(71);
+	});
+
+	test("captures an llms corpus beyond the ordinary default limit", async () => {
+		const links = Array.from(
+			{ length: 55 },
+			(_, index) => `- [Page ${index}](/docs/${index})`,
+		).join("\n");
+		const server = Bun.serve({
+			hostname: "127.0.0.1",
+			port: 0,
+			fetch(request) {
+				const path = new URL(request.url).pathname;
+				if (path === "/")
+					return new Response(
+						`<main><h1>Home</h1><p>${"Public documentation. ".repeat(20)}</p></main>`,
+						{
+							headers: { "content-type": "text/html" },
+						},
+					);
+				if (path === "/llms.txt")
+					return new Response(`# Docs\n\n${links}`, {
+						headers: { "content-type": "text/markdown" },
+					});
+				if (/^\/docs\/\d+$/.test(path))
+					return new Response(
+						`<main><h1>${path}</h1><p>${"Useful documentation. ".repeat(20)}</p></main>`,
+						{ headers: { "content-type": "text/html" } },
+					);
+				return new Response("missing", { status: 404 });
+			},
+		});
+		onTestFinished(() => server.stop(true));
+		const origin = server.url.origin;
+		allowTestOrigin(origin);
+		const result = await runPipeline(
+			buildPipelineConfig({
+				seedUrl: origin,
+				outDir: await tempDir("complete-llms-corpus"),
+				site: true,
+			}),
+		);
+		expect(result.summary.written).toBe(56);
+		expect(result.summary).toMatchObject({ max: 2_000, maxReached: false });
+	});
+
 	test("does not accept one filtered llms URL as a complete root corpus", async () => {
 		const origin = serve({
 			"/": { body: "<main>Home</main>" },
@@ -238,7 +308,7 @@ test("reuses a full parsed document for oversized HTML discovery", () => {
 	expect(resources.truncated).toBeUndefined();
 });
 
-test("flags discovery truncation past the large HTML parse limit", async () => {
+test("discovers links past the former large HTML parse limit", async () => {
 	const before = '<a href="/before-limit">Before</a>';
 	const tail = '<a href="/after-limit">After</a>';
 	const html = `<main>${before}${"x".repeat(1_000_100)}${tail}</main>`;
@@ -247,7 +317,8 @@ test("flags discovery truncation past the large HTML parse limit", async () => {
 	);
 
 	expect(resources.links).toContain("https://example.com/before-limit");
-	expect(resources.truncated).toBeTrue();
+	expect(resources.links).toContain("https://example.com/after-limit");
+	expect(resources.truncated).toBeUndefined();
 });
 
 test("rejects a large unfinished Markdown link corpus", async () => {

@@ -93,6 +93,7 @@ export const documentFixtures: BinaryDocumentFixture[] = [
 ];
 
 export const scannedPdf = imagePdf();
+export const shortTextPdf = textPdf("Short PDF text.");
 export const malformedDocx = wordFixture.subarray(0, 320);
 export const encryptedOdt = zip({
 	mimetype: "application/vnd.oasis.opendocument.text",

@@ -8,11 +8,24 @@ export const corpusLimits = {
 	pageBytes: 2 * 1024 * 1024,
 };
 
+export type CorpusSnapshot = {
+	text: string;
+	isCurrent: () => Promise<boolean>;
+};
+
 export async function readBoundedCorpusFile(
 	outputDir: string,
 	outputPath: string,
 	maxBytes: number,
 ): Promise<string> {
+	return (await readCorpusSnapshot(outputDir, outputPath, maxBytes)).text;
+}
+
+export async function readCorpusSnapshot(
+	outputDir: string,
+	outputPath: string,
+	maxBytes: number,
+): Promise<CorpusSnapshot> {
 	const realOutputDir = await realpathOrMessage(
 		outputDir,
 		"output_dir does not exist",
@@ -59,11 +72,36 @@ export async function readBoundedCorpusFile(
 			after.dev !== opened.dev ||
 			after.ino !== opened.ino ||
 			after.size !== opened.size ||
-			after.mtimeMs !== opened.mtimeMs
+			after.mtimeMs !== opened.mtimeMs ||
+			after.ctimeMs !== opened.ctimeMs
 		) {
 			throw new Error(`Corpus file changed while being read: ${outputPath}`);
 		}
-		return body;
+		return {
+			text: body,
+			async isCurrent() {
+				try {
+					if ((await realpath(outputDir)) !== realOutputDir) return false;
+					const currentPath = await corpusFile(
+						outputDir,
+						realOutputDir,
+						outputPath,
+						maxBytes,
+					);
+					const current = await stat(currentPath);
+					return (
+						currentPath === file &&
+						current.dev === opened.dev &&
+						current.ino === opened.ino &&
+						current.size === opened.size &&
+						current.mtimeMs === opened.mtimeMs &&
+						current.ctimeMs === opened.ctimeMs
+					);
+				} catch {
+					return false;
+				}
+			},
+		};
 	} finally {
 		await handle.close();
 	}

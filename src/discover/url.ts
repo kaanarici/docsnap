@@ -6,7 +6,7 @@ import {
 	type PipelineConfig,
 } from "../core/types.ts";
 import { canonicalUrlSearch } from "../core/url.ts";
-import { maxPublicUrlChars } from "../security/url.ts";
+import { hasSensitiveQuery, maxPublicUrlChars } from "../security/url.ts";
 
 const ignoredExtension =
 	/\.(png|jpe?g|gif|svg|webp|ico|pdf|epub|zip|tar|tgz|gz|bz2|xz|zst|7z|rar|mp4|mp3|wav|woff2?|ttf|eot|css|js|mjs|map|rss|atom)$/i;
@@ -24,6 +24,7 @@ export function normalizeUrl(
 ): string | undefined {
 	const url = normalizedHttpUrl(raw, base);
 	if (!url) return;
+	if (hasSensitiveQuery(url)) return;
 	if (url.search) {
 		const searchParamNames = Array.from(url.searchParams.keys());
 		for (const name of searchParamNames) {
@@ -42,6 +43,7 @@ export function normalizeDiscoveryResourceUrl(
 ): string | undefined {
 	const url = normalizedHttpUrl(raw, base);
 	if (!url) return;
+	if (hasSensitiveQuery(url)) return;
 	if (ignoredExtension.test(url.pathname)) return;
 	return url.href.length <= maxPublicUrlChars ? url.href : undefined;
 }

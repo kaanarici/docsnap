@@ -4,8 +4,10 @@ import { awaitWithSignal } from "../core/parallel.ts";
 
 const blockedHostname = /(^|\.)localhost$/i;
 const addressCacheTtlMs = 60_000;
-const allowTestHostEnv = "DOCSNAP_ALLOW_TEST_HOST";
 export const maxPublicUrlChars = 16_384;
+const sensitiveQueryName =
+	/^(?:api[-_]?(?:key|token)|access[-_]?(?:key|token)|auth(?:entication|orization)?(?:[-_]?token)?|client[-_]?secret|credential|jwt|key|password|secret(?:[-_]?key)?|session(?:[-_]?id)?|sig(?:nature)?|token|x-(?:amz|goog)-(?:credential|security-token|signature))$/i;
+let testOrigin: string | undefined;
 const addressCache = new Map<
 	string,
 	{ addresses: PublicAddress[]; expires: number }
@@ -40,6 +42,9 @@ export function validatePublicHttpUrl(raw: string): string | undefined {
 	}
 	if (url.username || url.password) {
 		return "URL credentials are not allowed";
+	}
+	if (hasSensitiveQuery(url)) {
+		return "credential-like query parameters are not allowed";
 	}
 	if (allowsExactTestOrigin(url)) return undefined;
 	const hostname = normalizedHostname(url);
@@ -149,7 +154,7 @@ function normalizedHostname(url: URL): string {
 }
 
 function allowsExactTestOrigin(url: URL): boolean {
-	const allowed = process.env[allowTestHostEnv]?.trim();
+	const allowed = testOrigin;
 	if (!allowed) return false;
 	let allowedUrl: URL;
 	try {
@@ -163,6 +168,24 @@ function allowsExactTestOrigin(url: URL): boolean {
 		allowedUrl.hostname === "127.0.0.1" &&
 		allowedUrl.port !== "" &&
 		url.origin === allowedUrl.origin
+	);
+}
+
+// Test code imports this source-only hook directly. It is not exported by the
+// package or read from the ambient environment, so a repository .env file
+// cannot weaken the public-network boundary of the installed CLI.
+export function setTestOriginForTests(origin: string | undefined) {
+	if (process.env.NODE_ENV !== "test") {
+		throw new Error(
+			"The private-origin test hook is only available under bun test",
+		);
+	}
+	testOrigin = origin;
+}
+
+export function hasSensitiveQuery(url: URL): boolean {
+	return [...url.searchParams.keys()].some((name) =>
+		sensitiveQueryName.test(name),
 	);
 }
 

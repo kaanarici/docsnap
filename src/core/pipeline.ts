@@ -1,25 +1,18 @@
-import { resourceAllowed } from "../discover/corpus.ts";
-import { type CapturePlan, planCapture } from "../discover/plan.ts";
-import { loadRobots } from "../discover/robots.ts";
+import { dirname, resolve } from "node:path";
+import { loadedRobots } from "../discover/robots.ts";
 import { seedInputUrl } from "../discover/seed.ts";
-import { normalizeUrl, pathAllowed } from "../discover/url.ts";
 import { sectionsOf } from "../extract/headings.ts";
-import { extractPage } from "../extract/html.ts";
-import { fetchMany } from "../fetch/candidate.ts";
-import { fetchText, preferredMarkdownAccept } from "../fetch/fetcher.ts";
-import { failed, filteredNonPageResult } from "../fetch/result.ts";
 import { runFiles } from "../output/files.ts";
 import { rewriteLocalLinks } from "../output/links.ts";
 import { renderPage } from "../output/page.ts";
 import { assignOutputPaths, pathMap } from "../output/paths.ts";
 import {
-	conditionalRequestForPrior,
 	loadPrior,
 	type PriorState,
-	recoverPriorPage,
 	resolvePriorOutputPath,
 } from "../output/prior.ts";
 import { corpusLimits } from "../output/read.ts";
+import { recoverOutput } from "../output/transaction.ts";
 import {
 	acquireOutputLock,
 	assertOutputRootSafe,
@@ -33,24 +26,16 @@ import {
 } from "../output/writer.ts";
 import {
 	type ChromeSession,
-	chromeBudgetMs,
 	chromeRunSummary,
-	chromeStopped,
 	closeChromeSession,
 	createChromeSession,
-	maxConsecutiveRenderMisses,
-	needsChrome,
-	renderChromePage,
-	skipChrome,
 } from "../render/session.ts";
 import { buildSummary } from "../report/summary.ts";
-import { dedupeRecords } from "./dedupe.ts";
+import { type CaptureOutcome, captureDiscovered } from "./capture.ts";
+import { assertTrustedMutationPath } from "./fs-safety.ts";
 import { hashContent } from "./hash.ts";
 import { InputError } from "./input-error.ts";
-import { refreshSummary } from "./refresh.ts";
 import type {
-	DiscoveredUrl,
-	FetchedUrl,
 	PageOutput,
 	PageRecord,
 	PageSuccess,
@@ -59,19 +44,23 @@ import type {
 	PipelineResult,
 } from "./types.ts";
 
-type PriorRecoveryUpdates = Parameters<typeof recoverPriorPage>[2];
 export async function runPipeline(
 	config: PipelineConfig,
 	signal?: AbortSignal,
 ): Promise<PipelineResult> {
 	signal?.throwIfAborted();
 	assertOutputRootSafe(config);
-	await prepareOutput(config);
+	await assertTrustedMutationPath(
+		dirname(resolve(config.outDir)),
+		`Refusing externally writable output path: ${config.outDir}`,
+	);
 	signal?.throwIfAborted();
 	const lock = await acquireOutputLock(config);
 	const render = createChromeSession();
 	const runConfig = signal ? { ...config, signal } : config;
 	try {
+		await recoverOutput(config.outDir);
+		await prepareOutput(config);
 		return await runPipelineLocked(runConfig, render, signal);
 	} finally {
 		try {
@@ -108,19 +97,9 @@ async function runPipelineLocked(
 			`Existing output directory has no valid ${runFiles.manifest}: ${config.outDir}. Use --clean or choose a different -o so stale Markdown cannot mix with the new corpus.`,
 		);
 	}
-	const pageConditional = config.pageOnly
-		? conditionalRequestForPrior(prior, { url: config.seedUrl })
-		: undefined;
-	const plan = await planCapture(config, {
-		...(pageConditional ? { pageConditional } : {}),
-		conditionalFor: (item) => conditionalRequestForPrior(prior, item),
-		priorLinks: (item) => prior.find(item)?.links,
-		chrome: render,
-	});
-	signal?.throwIfAborted();
-	const captured = await capturePlanned(plan, config, prior, render, signal);
+	const captured = await captureDiscovered(config, render, prior);
 	let pageRecords = captured.records;
-	const successfulPages = selectWithinCap(pageRecords, config);
+	const successfulPages = selectWithinCap(pageRecords, captured.captureLimit);
 	let outputPaths = preservePriorOutputPaths(
 		assignOutputPaths(successfulPages),
 		prior,
@@ -149,14 +128,14 @@ async function runPipelineLocked(
 		outputPaths = outputPaths.filter((_, index) => !rejected.has(index));
 		outputSources = limited.candidates;
 	}
-	const refreshReport = await refreshSummary(prior, renderedPages, config);
 	if (prior.enabled && prior.records.length > 0 && renderedPages.length === 0) {
 		throw new Error(
 			"Refresh captured no pages; existing corpus left unchanged.",
 		);
 	}
+	assertCompleteRefresh(prior, config, pageRecords, renderedPages, captured);
 	signal?.throwIfAborted();
-	const staged = await stagePages(renderedPages, config);
+	const staged = await stagePages(renderedPages, config, prior);
 	try {
 		signal?.throwIfAborted();
 		await stageStalePages(staged, prior, config);
@@ -170,16 +149,21 @@ async function runPipelineLocked(
 			return output ? [output] : [];
 		});
 		const seedOrigin = new URL(seedInputUrl(config.seedUrl)).origin;
-		const robots = await loadRobots(seedOrigin, config);
+		const robots = await loadedRobots(seedOrigin, config);
 		const renderSummary = chromeRunSummary(render);
-		const summary = buildSummary(pageRecords, staged.outputs, config, {
-			refresh: refreshReport,
-			discoveryTruncated: plan.truncated || captured.stopReason !== undefined,
-			...(plan.seedResource ? { seedResource: plan.seedResource } : {}),
+		const summaryConfig =
+			captured.captureLimit === config.max
+				? config
+				: { ...config, max: captured.captureLimit };
+		const summary = buildSummary(pageRecords, staged.outputs, summaryConfig, {
+			refresh: staged.refresh,
+			discoveryTruncated:
+				captured.discoveryTruncated || captured.stopReason !== undefined,
+			...(captured.seedResource ? { seedResource: captured.seedResource } : {}),
 			...(renderSummary ? { render: renderSummary } : {}),
 			...(captured.stopReason ? { stopReason: captured.stopReason } : {}),
 			...(captured.retryAt ? { retryAt: captured.retryAt } : {}),
-			...(robots.unavailable
+			...(robots?.unavailable
 				? { robots: { origin: seedOrigin, unavailable: robots.unavailable } }
 				: {}),
 		});
@@ -191,77 +175,48 @@ async function runPipelineLocked(
 	}
 }
 
-type CaptureOutcome = {
-	records: PageRecord[];
-	stopReason?: "rate_limited";
-	retryAt?: string;
-};
-
-// Walks the sorted plan in order and stops once the page cap is met, so the
-// same plan always yields the same corpus.
-async function capturePlanned(
-	plan: CapturePlan,
-	config: PipelineConfig,
+function assertCompleteRefresh(
 	prior: PriorState,
-	render: ChromeSession,
-	signal?: AbortSignal,
-): Promise<CaptureOutcome> {
-	const allowUrl = (url: string) => resourceAllowed(url, config);
-	const conditionalFor = (item: DiscoveredUrl) =>
-		conditionalRequestForPrior(prior, item);
-	const order = new Map<PageRecord, number>();
-	const outcome: CaptureOutcome = { records: [] };
-	let records: PageRecord[] = [];
-	let cursor = 0;
-	while (cursor < plan.candidates.length && !capReached(records, config)) {
-		signal?.throwIfAborted();
-		const batch = plan.candidates.slice(cursor, cursor + config.concurrency);
-		cursor += batch.length;
-		const fetched = await fetchMany(batch, config, conditionalFor, allowUrl);
-		const extracted = await extractFetched(fetched, config, prior, render);
-		for (const [index, record] of extracted.entries()) {
-			order.set(record, batch[index]!.order);
-			delete batch[index]!.fetched;
-		}
-		records = dedupeRecords([...records, ...extracted]);
-		if (
-			fetched.length > 0 &&
-			fetched.every((page) => !page.result.ok && page.result.status === 429)
-		) {
-			outcome.stopReason = "rate_limited";
-			const retryAt = latestRetryAt(fetched);
-			if (retryAt) outcome.retryAt = retryAt;
-			break;
-		}
+	config: PipelineConfig,
+	records: PageRecord[],
+	outputs: PageOutput[],
+	captured: CaptureOutcome,
+) {
+	if (!prior.enabled || prior.records.length === 0) return;
+	const intentionalDownsize =
+		config.maxExplicit &&
+		config.max < prior.records.length &&
+		outputs.length === config.max;
+	if (intentionalDownsize) return;
+	const retained = new Set(outputs.map((page) => page.outputPath));
+	const missing = prior.records.filter(
+		(page) => !retained.has(page.outputPath),
+	);
+	if (missing.length === 0) return;
+	const confirmedGone = new Set(
+		records
+			.filter((record) => !record.ok && record.failureKind === "not_found")
+			.map((record) => prior.find(record)?.outputPath)
+			.filter((path): path is string => Boolean(path)),
+	);
+	const unconfirmed = missing.some(
+		(page) => !confirmedGone.has(page.outputPath),
+	);
+	const incomplete =
+		captured.discoveryTruncated ||
+		captured.stopReason !== undefined ||
+		records.some((record) => !record.ok && record.failureKind !== "not_found");
+	if (unconfirmed && incomplete) {
+		throw new Error("Refresh was incomplete; existing corpus left unchanged.");
 	}
-	const rank = (record: PageRecord) =>
-		order.get(record) ?? Number.MAX_SAFE_INTEGER;
-	outcome.records = records.sort((a, b) => rank(a) - rank(b));
-	return outcome;
 }
 
-function capReached(records: PageRecord[], config: PipelineConfig) {
-	return records.filter((record) => record.ok).length >= config.max;
-}
-
-function selectWithinCap(records: PageRecord[], config: PipelineConfig) {
+function selectWithinCap(records: PageRecord[], limit: number) {
 	const selected: PageSuccess[] = [];
 	for (const record of records) {
-		if (record.ok && selected.length < config.max) selected.push(record);
+		if (record.ok && selected.length < limit) selected.push(record);
 	}
 	return selected;
-}
-
-function latestRetryAt(pages: FetchedUrl[]) {
-	let latest: { value: string; time: number } | undefined;
-	for (const page of pages) {
-		if (page.result.ok || !page.result.retryAt) continue;
-		const time = Date.parse(page.result.retryAt);
-		if (Number.isFinite(time) && (!latest || time > latest.time)) {
-			latest = { value: page.result.retryAt, time };
-		}
-	}
-	return latest?.value;
 }
 
 export function partitionPageOutputs(
@@ -309,135 +264,6 @@ export function partitionPageOutputs(
 	};
 }
 
-// Returns one record per input, in input order.
-async function extractFetched(
-	fetched: FetchedUrl[],
-	config: PipelineConfig,
-	prior: PriorState,
-	render: ChromeSession,
-): Promise<PageRecord[]> {
-	const allowUrl = (url: string) => resourceAllowed(url, config);
-	const records: PageRecord[] = Array.from({ length: fetched.length });
-	const pending: Array<{ index: number; input: FetchedUrl }> = [];
-	for (const [index, page] of fetched.entries()) {
-		const recovered = await recoverNotModified(page, config, prior, allowUrl);
-		if (recovered) records[index] = recovered;
-		else pending.push({ index, input: rejectFilteredFinal(page, config) });
-	}
-	const inputs = pending.map((item) => item.input);
-	const extracted = await Promise.all(inputs.map(extractPage));
-	const renderedRecords = await renderAppShells(
-		inputs,
-		extracted,
-		config,
-		render,
-	);
-	for (const [position, item] of pending.entries()) {
-		records[item.index] = renderedRecords[position]!;
-	}
-	return records;
-}
-
-async function renderAppShells(
-	inputs: FetchedUrl[],
-	records: PageRecord[],
-	config: PipelineConfig,
-	session: ChromeSession,
-): Promise<PageRecord[]> {
-	const targets = inputs.flatMap((input, index) => {
-		const record = records[index];
-		return record &&
-			input.result.ok &&
-			!input.result.notModified &&
-			needsChrome(record)
-			? [{ index, input, original: record }]
-			: [];
-	});
-	// Chrome is the last resort and only runs when the user asked for it.
-	if (targets.length === 0 || !config.render) return records;
-	if (chromeStopped(session)) {
-		skipChrome(session, targets.length);
-		return records;
-	}
-	const budget = chromeBudgetMs(config);
-	const output = [...records];
-	for (const [offset, { index, input, original }] of targets.entries()) {
-		if (session.misses >= maxConsecutiveRenderMisses) {
-			skipChrome(session, targets.length - offset, "no_recovery");
-			break;
-		}
-		const remaining = budget - session.renderMs;
-		if (remaining <= 0) {
-			skipChrome(session, targets.length - offset, "budget");
-			break;
-		}
-		const rendered = await renderChromePage(session, input, config, remaining);
-		if (!rendered) {
-			skipChrome(session, targets.length - offset);
-			break;
-		}
-		if (!rendered.ok) {
-			session.failed++;
-			session.misses++;
-			original.error = `client render: ${rendered.error.slice(0, 300)}`;
-			if (rendered.kind === "timeout") original.failureKind = "timeout";
-			continue;
-		}
-		session.rendered++;
-		const page = rejectFilteredFinal(
-			{ ...input, result: rendered.result },
-			config,
-		);
-		const record = await extractPage(page);
-		if (!record.ok) {
-			session.misses++;
-			if (!page.result.ok) output[index] = record;
-			continue;
-		}
-		session.recovered++;
-		session.misses = 0;
-		record.byteSource = "chrome";
-		delete record.etag;
-		delete record.lastModified;
-		output[index] = record;
-	}
-	return output;
-}
-
-async function recoverNotModified(
-	item: FetchedUrl,
-	config: PipelineConfig,
-	prior: PriorState,
-	allowUrl: ((url: string) => Promise<boolean>) | undefined,
-): Promise<PageRecord | undefined> {
-	const result = item.result;
-	if (!result.ok || !result.notModified) return undefined;
-	const previous = prior.find({
-		url: result.url,
-		finalUrl: result.finalUrl,
-	});
-	const updates: PriorRecoveryUpdates = {};
-	if (result.etag) updates.etag = result.etag;
-	if (result.lastModified) updates.lastModified = result.lastModified;
-	if (result.fetchedAt) updates.fetchedAt = result.fetchedAt;
-	const recovered =
-		previous && (config.pageOnly || Array.isArray(previous.links))
-			? await recoverPriorPage(config, previous, updates)
-			: undefined;
-	if (recovered) {
-		const updated: PageSuccess = { ...recovered, source: item.source };
-		if (item.wasSeed) updated.wasSeed = true;
-		return updated;
-	}
-	item.result = await fetchText(
-		result.url,
-		config,
-		preferredMarkdownAccept,
-		undefined,
-		allowUrl,
-	);
-	return undefined;
-}
 function preservePriorOutputPaths(
 	records: PathedPage[],
 	prior: PriorState,
@@ -492,30 +318,4 @@ function materializeOutputs(
 			sections: sectionsOf(dated.markdown),
 		};
 	});
-}
-
-export function rejectFilteredFinal(
-	input: FetchedUrl,
-	config: PipelineConfig,
-): FetchedUrl {
-	const { result } = input;
-	if (!result.ok) return input;
-	if (!input.wasSeed && !pathAllowed(result.finalUrl, config)) {
-		return {
-			...input,
-			result: failed(
-				result.url,
-				result.finalUrl,
-				result.status,
-				"redirected to a path excluded by capture filters",
-				"blocked",
-				result.redirects,
-			),
-		};
-	}
-	if (normalizeUrl(result.finalUrl)) return input;
-	return {
-		...input,
-		result: filteredNonPageResult(result, true),
-	};
 }

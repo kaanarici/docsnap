@@ -19,6 +19,7 @@ function priorFor(outputPath: string): PriorState {
 	return {
 		enabled: true,
 		reuseGenerated: true,
+		outputs: new Map(),
 		records: [prior],
 		find: () => prior,
 	};

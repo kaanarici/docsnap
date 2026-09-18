@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { JsonObject } from "../src/core/json.ts";
 import { type BrowserView, ChromiumRenderer } from "../src/render/chromium.ts";
-import { okFetch, setTestEnv, testConfig } from "./fixtures.ts";
+import { allowTestOrigin, okFetch, testConfig } from "./fixtures.ts";
 
 type Call = {
 	method: string;
@@ -130,7 +130,7 @@ test("bypasses final-document robots only for an explicit seed", async () => {
 		},
 	});
 	const origin = `http://127.0.0.1:${server.port}`;
-	setTestEnv("DOCSNAP_ALLOW_TEST_HOST", origin);
+	allowTestOrigin(origin);
 	const config = testConfig("unused", {
 		seedUrl: `${origin}/guide`,
 		timeoutMs: 2_000,

@@ -1,6 +1,6 @@
 {
 	"name": "docsnap",
-	"version": "2.0.0",
+	"version": "1.0.0",
 	"description": "Turn public web pages into clean Markdown for coding agents.",
 	"license": "MIT",
 	"author": "Kaan Aricioglu",
@@ -25,7 +25,7 @@
 		"web-scraper"
 	],
 	"type": "module",
-	"packageManager": "bun@1.4.0",
+	"packageManager": "bun@1.4.2",
 	"engines": {
 		"bun": ">=1.4.0"
 	},
@@ -57,15 +57,15 @@
 	},
 	"dependencies": {
 		"@firecrawl/anydoc": "0.2.4",
-		"@firecrawl/pdf-inspector": "1.17.0",
-		"defuddle": "0.19.3",
+		"@firecrawl/pdf-inspector": "1.20.0",
+		"defuddle": "0.19.4",
 		"linkedom": "0.18.13",
-		"zod": "^4.5.4"
+		"zod": "^4.6.5"
 	},
 	"devDependencies": {
-		"@biomejs/biome": "^2.5.10",
-		"bun-types": "1.4.0",
-		"oxlint": "1.80.0",
-		"typescript": "^5.9.3"
+		"@biomejs/biome": "^2.5.14",
+		"bun-types": "1.4.2",
+		"oxlint": "1.83.0",
+		"typescript": "^7.0.2"
 	}
 }

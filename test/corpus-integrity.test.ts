@@ -150,6 +150,25 @@ describe("corpus integrity", () => {
 		]);
 	});
 
+	test("does not conditionally reuse output from an older extractor", async () => {
+		const root = await tempDir("prior-extractor-version");
+		const page = {
+			...testPage(),
+			etag: '"v1"',
+			extractorVersion: "docsnap@1.0.0 pdf-inspector@1.17.0",
+		};
+		const config = testConfig(root);
+		await writeRunMetadata(
+			[page],
+			buildSummary([page], [page], config),
+			config,
+		);
+		const prior = await loadPrior(config);
+		expect(
+			conditionalRequestForPrior(prior, { url: page.url }),
+		).toBeUndefined();
+	});
+
 	test("keeps maximum-run manifests inside the read limit", async () => {
 		const root = await tempDir("manifest-limit");
 		const links = Array.from(
@@ -208,21 +227,26 @@ describe("corpus integrity", () => {
 		const { summary } = await writeValidCorpus(root);
 		summary.include = ["/docs/**"];
 		summary.exclude = ["/docs/internal/**"];
+		summary.renderRequested = true;
 		await writeFile(join(root, runFiles.summary), JSON.stringify(summary));
 		const prior = await readRefreshSummary(root);
 		expect(prior).toEqual({
 			seedUrl: summary.seedUrl,
 			max: summary.max,
+			maxExplicit: true,
 			captureMode: summary.captureMode,
 			userAgent: summary.userAgent,
 			include: ["/docs/**"],
 			exclude: ["/docs/internal/**"],
+			renderRequested: true,
 		});
 		expect(
 			buildRefreshConfig(prior, { outDir: root, max: undefined }),
 		).toMatchObject({
 			include: ["/docs/**"],
 			exclude: ["/docs/internal/**"],
+			render: true,
+			maxExplicit: true,
 		});
 	});
 

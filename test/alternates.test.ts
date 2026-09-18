@@ -1,9 +1,12 @@
 import { expect, onTestFinished, test } from "bun:test";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { buildPipelineConfig } from "../src/core/config.ts";
 import { runPipeline } from "../src/core/pipeline.ts";
-import { markdownAlternateUrl } from "../src/fetch/candidate.ts";
-import { setTestEnv, tempDir } from "./fixtures.ts";
+import {
+	fetchCandidate,
+	markdownAlternateUrl,
+} from "../src/fetch/candidate.ts";
+import { allowTestOrigin, tempDir, testConfig } from "./fixtures.ts";
 
 const htmlPage = (title: string, links = "") =>
 	new Response(
@@ -33,7 +36,7 @@ function serve(
 	});
 	onTestFinished(() => server.stop(true));
 	const origin = server.url.origin;
-	setTestEnv("DOCSNAP_ALLOW_TEST_HOST", origin);
+	allowTestOrigin(origin);
 	return { origin, requests };
 }
 
@@ -119,6 +122,50 @@ test("stops probing alternates after the first miss on an origin", async () => {
 	);
 });
 
+test("keeps alternate support deterministic when concurrent probes finish out of order", async () => {
+	const requests: string[] = [];
+	const server = Bun.serve({
+		hostname: "127.0.0.1",
+		port: 0,
+		async fetch(request) {
+			const path = new URL(request.url).pathname;
+			requests.push(path);
+			if (path === "/docs/index.md") return markdownPage("Docs");
+			if (path === "/docs/a.md") {
+				await Bun.sleep(5);
+				return new Response("missing", { status: 404 });
+			}
+			if (path === "/docs/b.md") {
+				await Bun.sleep(25);
+				return markdownPage("Beta");
+			}
+			if (path === "/docs/c.md") return markdownPage("Gamma");
+			return htmlPage(path);
+		},
+	});
+	onTestFinished(() => server.stop(true));
+	const origin = server.url.origin;
+	allowTestOrigin(origin);
+	const config = testConfig("unused", {
+		seedUrl: `${origin}/docs/`,
+		pageOnly: false,
+		max: 4,
+		concurrency: 2,
+		perOrigin: 2,
+	});
+	await fetchCandidate({ url: `${origin}/docs/`, source: "seed" }, config);
+	await Promise.all(
+		["a", "b"].map((page) =>
+			fetchCandidate(
+				{ url: `${origin}/docs/${page}`, source: "crawl" },
+				config,
+			),
+		),
+	);
+	await fetchCandidate({ url: `${origin}/docs/c`, source: "crawl" }, config);
+	expect(requests).not.toContain("/docs/c.md");
+});
+
 test("keeps the explicit page but lets robots.txt veto its alternate", async () => {
 	const { origin, requests } = serve((path) => {
 		if (path === "/guide") return htmlPage("Guide");
@@ -137,5 +184,65 @@ test("keeps the explicit page but lets robots.txt veto its alternate", async () 
 	expect(requests).not.toContain("/guide.md");
 	expect(await readFile(`${outDir}/index.md`, "utf8")).toContain(
 		"Guide rendered as HTML",
+	);
+});
+
+test("repairs a corrupted conditional page from its Markdown alternate", async () => {
+	const requests: string[] = [];
+	const server = Bun.serve({
+		hostname: "127.0.0.1",
+		port: 0,
+		fetch(request) {
+			const path = new URL(request.url).pathname;
+			requests.push(path);
+			if (path === "/robots.txt")
+				return new Response("User-agent: *\nAllow: /");
+			if (path === "/docs/index.md") {
+				if (request.headers.get("if-none-match") === '"index"') {
+					return new Response(null, {
+						status: 304,
+						headers: { etag: '"index"' },
+					});
+				}
+				const response = markdownPage("Docs", "[Alpha](/docs/a)");
+				response.headers.set("etag", '"index"');
+				return response;
+			}
+			if (path === "/docs/a.md") {
+				if (request.headers.get("if-none-match") === '"alpha"') {
+					return new Response(null, {
+						status: 304,
+						headers: { etag: '"alpha"' },
+					});
+				}
+				const response = markdownPage("Alpha");
+				response.headers.set("etag", '"alpha"');
+				return response;
+			}
+			if (path === "/docs/" || path === "/docs/a")
+				return htmlPage("Wrong source");
+			return new Response("missing", { status: 404 });
+		},
+	});
+	onTestFinished(() => server.stop(true));
+	const origin = server.url.origin;
+	allowTestOrigin(origin);
+	const outDir = await tempDir("alternate-repair");
+	const config = buildPipelineConfig({
+		seedUrl: `${origin}/docs/`,
+		outDir,
+		max: 2,
+	});
+	await runPipeline(config);
+	const alpha = (await manifest(outDir)).find((record) =>
+		record.url.endsWith("/a"),
+	);
+	expect(alpha).toBeDefined();
+	await writeFile(`${outDir}/${alpha.outputPath}`, "corrupted\n");
+	requests.length = 0;
+	await runPipeline(config);
+	expect(requests).not.toContain("/docs/a");
+	expect(await readFile(`${outDir}/${alpha.outputPath}`, "utf8")).toContain(
+		"Alpha served as Markdown",
 	);
 });

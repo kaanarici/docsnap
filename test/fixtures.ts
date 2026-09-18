@@ -20,6 +20,7 @@ import {
 	stagePages,
 } from "../src/output/writer.ts";
 import { buildSummary } from "../src/report/summary.ts";
+import { setTestOriginForTests } from "../src/security/url.ts";
 
 type OkFetchResult = Extract<FetchResult, { ok: true; notModified?: false }>;
 
@@ -29,13 +30,9 @@ export async function tempDir(label: string): Promise<string> {
 	return root;
 }
 
-export function setTestEnv(name: string, value: string) {
-	const prior = process.env[name];
-	process.env[name] = value;
-	onTestFinished(() => {
-		if (prior === undefined) delete process.env[name];
-		else process.env[name] = prior;
-	});
+export function allowTestOrigin(origin: string) {
+	setTestOriginForTests(origin);
+	onTestFinished(() => setTestOriginForTests(undefined));
 }
 
 export function testConfig(
@@ -46,6 +43,7 @@ export function testConfig(
 		seedUrl: "https://docs.example.com/guide",
 		outDir,
 		max: 1,
+		maxExplicit: true,
 		concurrency: 1,
 		perOrigin: 1,
 		clean: false,
@@ -96,7 +94,7 @@ export function testPage(
 		sourceHash: hashContent(`<html>${markdown}</html>`),
 		contentHash: hashContent(markdown),
 		extractor: "markdown" as const,
-		extractorVersion: "docsnap@test",
+		extractorVersion: "docsnap@1.0.0",
 		qualityReasons: [],
 		outputPath: "guide.md",
 	};

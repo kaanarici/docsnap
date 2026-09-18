@@ -105,11 +105,8 @@ export async function openChromiumRenderer(
 	let view: Bun.WebView | undefined;
 	let renderer: ChromiumRenderer | undefined;
 	try {
-		const path = process.env["DOCSNAP_CHROME_PATH"];
 		view = new Bun.WebView({
-			backend: path
-				? { type: "chrome", url: false, path, argv: chromeFlags }
-				: { type: "chrome", url: false, argv: chromeFlags },
+			backend: { type: "chrome", url: false, argv: chromeFlags },
 			dataStore: "ephemeral",
 		});
 		await view.navigate("about:blank");

@@ -2,7 +2,8 @@ import { describe, expect, onTestFinished, test } from "bun:test";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { rejectFilteredFinal, runPipeline } from "../src/core/pipeline.ts";
+import { rejectFilteredFinal } from "../src/core/capture.ts";
+import { runPipeline } from "../src/core/pipeline.ts";
 import {
 	type Cookie,
 	cookieHeader,
@@ -10,9 +11,7 @@ import {
 } from "../src/fetch/cookies.ts";
 import { fetchText } from "../src/fetch/fetcher.ts";
 import { requestPublicHttp } from "../src/fetch/transport.ts";
-import { okFetch, setTestEnv, tempDir, testConfig } from "./fixtures.ts";
-
-const allowHostEnv = "DOCSNAP_ALLOW_TEST_HOST";
+import { allowTestOrigin, okFetch, tempDir, testConfig } from "./fixtures.ts";
 
 test("keeps response cookies on the exact host", () => {
 	const cookies: Cookie[] = [];
@@ -105,7 +104,7 @@ describe("redirect target safety", () => {
 		});
 		onTestFinished(() => server.stop(true));
 		const origin = server.url.origin;
-		setTestEnv(allowHostEnv, origin);
+		allowTestOrigin(origin);
 		const result = await runPipeline(
 			testConfig(await tempDir("redirect-filter"), {
 				seedUrl: `${origin}/docs/`,
@@ -150,7 +149,7 @@ describe("redirect target safety", () => {
 						),
 		});
 		const origin = `http://127.0.0.1:${server.port}`;
-		setTestEnv(allowHostEnv, origin);
+		allowTestOrigin(origin);
 		try {
 			const result = await fetchText(
 				`${origin}/start`,
@@ -185,7 +184,7 @@ describe("redirect target safety", () => {
 			throw new Error("missing test server address");
 		const { port } = address;
 		const origin = `http://127.0.0.1:${port}`;
-		setTestEnv(allowHostEnv, origin);
+		allowTestOrigin(origin);
 		try {
 			const response = await requestPublicHttp(
 				`${origin}/redirect`,
@@ -222,7 +221,7 @@ describe("redirect target safety", () => {
 						),
 		});
 		const origin = `http://127.0.0.1:${server.port}`;
-		setTestEnv(allowHostEnv, origin);
+		allowTestOrigin(origin);
 		try {
 			for (const path of ["/http", "/refresh"]) {
 				const result = await fetchText(

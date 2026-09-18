@@ -5,25 +5,14 @@ import { join } from "node:path";
 const cli = Bun.argv[2];
 if (!cli) throw new Error("packed CLI path is required");
 
-const padding = "x".repeat(9 * 1024 * 1024);
-const server = Bun.serve({
-	hostname: "127.0.0.1",
-	port: 0,
-	fetch() {
-		return new Response(
-			`<!doctype html><html><head><title>Packed smoke</title><style>${padding}</style></head><body><main><h1>Packed smoke</h1><p>The installed command can fetch, extract, and write a large HTML page from the packed build without relying on source files from the repository.</p></main></body></html>`,
-			{ headers: { "content-type": "text/html; charset=utf-8" } },
-		);
-	},
-});
-const origin = new URL(server.url).origin;
+const target = "https://example.com/";
 const outputDir = await mkdtemp(join(tmpdir(), "docsnap-packed-smoke-"));
 
 try {
 	const child = Bun.spawn(
-		[cli, origin, "--page", "--out", outputDir, "--clean"],
+		[cli, target, "--page", "--out", outputDir, "--clean"],
 		{
-			env: { ...process.env, DOCSNAP_ALLOW_TEST_HOST: origin },
+			env: process.env,
 			stdout: "pipe",
 			stderr: "pipe",
 		},
@@ -45,10 +34,9 @@ try {
 	]);
 	if (!JSON.parse(summary).ok) throw new Error("invalid summary");
 	if (!manifest.includes('"ok":true')) throw new Error("invalid manifest");
-	if (!page.includes("installed command can fetch")) {
+	if (!page.includes("Example Domain")) {
 		throw new Error("captured page is missing expected content");
 	}
 } finally {
-	server.stop(true);
 	await rm(outputDir, { recursive: true, force: true });
 }

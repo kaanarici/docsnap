@@ -14,3 +14,12 @@ export function extractorVersion(engine?: ExtractionEngine): string {
 	const own = `docsnap@${packageJson.version}`;
 	return engine ? `${own} ${engine}@${engines[engine]}` : own;
 }
+
+export function isCurrentExtractorVersion(version: string | undefined) {
+	if (!version) return false;
+	for (const engine of Object.keys(engines) as ExtractionEngine[]) {
+		if (version.includes(` ${engine}@`))
+			return version === extractorVersion(engine);
+	}
+	return version === extractorVersion();
+}

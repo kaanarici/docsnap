@@ -94,6 +94,7 @@ export type PipelineConfig = {
 	seedUrl: string;
 	outDir: string;
 	max: number;
+	maxExplicit: boolean;
 	concurrency: number;
 	perOrigin: number;
 	clean: boolean;
@@ -199,6 +200,7 @@ export type PageSuccess = PageBase & {
 	title?: string;
 	markdown: string;
 	links: string[];
+	linksTruncated?: true;
 	sourceHash: string;
 	// Hash of the extracted Markdown before local links are rewritten.
 	contentHash: string;
@@ -252,11 +254,14 @@ export type RunSummary = {
 	seed: SeedSummary;
 	outDir: string;
 	captureMode: "page" | "site";
+	renderRequested?: true;
 	userAgent: string;
 	include?: string[];
 	exclude?: string[];
 	generatedAt: string;
+	contentTrust: "unverified_web";
 	max: number;
+	maxExplicit?: true;
 	maxReached: boolean;
 	discoveryTruncated?: boolean;
 	stopReason?: "rate_limited";

@@ -1,6 +1,11 @@
 import type { FailureKind } from "../core/types.ts";
 import { UnsafeUrlError } from "../security/url.ts";
-import { FetchTimeoutError, ResponseTooLargeError } from "./errors.ts";
+import {
+	FetchTimeoutError,
+	InvalidResponseError,
+	RequestLimitError,
+	ResponseTooLargeError,
+} from "./errors.ts";
 
 export function retryDelayMs(
 	attempt: number,
@@ -48,6 +53,8 @@ export function shouldRetryThrown(cause: unknown, attempt: number): boolean {
 		attempt < 2 &&
 		cause instanceof Error &&
 		!(cause instanceof ResponseTooLargeError) &&
+		!(cause instanceof InvalidResponseError) &&
+		!(cause instanceof RequestLimitError) &&
 		!(cause instanceof UnsafeUrlError) &&
 		!("code" in cause && cause.code === "ECONNREFUSED")
 	);

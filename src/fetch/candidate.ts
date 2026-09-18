@@ -1,4 +1,4 @@
-import { runBounded } from "../core/parallel.ts";
+import { awaitWithSignal } from "../core/parallel.ts";
 import { hasMarkdownBody } from "../core/text.ts";
 import type {
 	ConditionalRequest,
@@ -20,7 +20,7 @@ type AlternateSupport = "supported" | "unsupported";
 
 const supportByConfig = new WeakMap<
 	PipelineConfig,
-	Map<string, AlternateSupport>
+	Map<string, AlternateSupport | Promise<void>>
 >();
 const markdownContentType = /markdown|mdx|text\/plain/i;
 
@@ -60,29 +60,52 @@ export async function fetchCandidate(
 	if (alternate) {
 		const origin = new URL(item.url).origin;
 		const support = supportFor(config);
-		if (
-			support.get(origin) !== "unsupported" &&
-			(await allowed(alternate, alternateAllowed))
-		) {
-			const probe = await fetchText(
-				alternate,
+		const pending = support.get(origin);
+		if (pending instanceof Promise) {
+			await awaitWithSignal(pending, config.signal);
+			return fetchCandidate(
+				item,
 				config,
-				preferredMarkdownAccept,
 				conditional,
 				allowUrl,
-				{ followRouteFallbacks: false },
+				alternateAllowed,
 			);
-			if (usableAlternate(probe)) {
-				support.set(origin, "supported");
-				return {
-					...probe,
-					url: item.url,
-					finalUrl: item.url,
-					sourceUrl: probe.finalUrl,
-				};
+		}
+		if (pending !== "unsupported") {
+			let release = () => {};
+			if (pending === undefined) {
+				support.set(
+					origin,
+					new Promise<void>((resolve) => {
+						release = resolve;
+					}),
+				);
 			}
-			if (probe.ok || probe.failureKind !== "timeout") {
-				support.set(origin, "unsupported");
+			try {
+				if (await allowed(alternate, alternateAllowed)) {
+					const probe = await fetchText(
+						alternate,
+						config,
+						preferredMarkdownAccept,
+						conditional,
+						allowUrl,
+						{ followRouteFallbacks: false },
+					);
+					if (usableAlternate(probe)) {
+						if (support.get(origin) !== "unsupported")
+							support.set(origin, "supported");
+						return {
+							...probe,
+							url: item.url,
+							finalUrl: item.url,
+							sourceUrl: probe.finalUrl,
+						};
+					}
+					support.set(origin, "unsupported");
+				}
+			} finally {
+				if (support.get(origin) instanceof Promise) support.delete(origin);
+				release();
 			}
 		}
 	}
@@ -111,24 +134,7 @@ export async function fetchCandidate(
 	return result;
 }
 
-export function fetchMany(
-	urls: DiscoveredUrl[],
-	config: PipelineConfig,
-	conditionalFor?: (item: DiscoveredUrl) => ConditionalRequest | undefined,
-	allowUrl?: FetchUrlGate,
-): Promise<FetchedUrl[]> {
-	return runBounded(
-		urls,
-		{
-			concurrency: config.concurrency,
-			perOrigin: config.perOrigin,
-			key: (item) => new URL(item.url).origin,
-		},
-		(item) => fetchDiscovered(item, config, conditionalFor, allowUrl),
-	);
-}
-
-async function fetchDiscovered(
+export async function fetchDiscovered(
 	item: DiscoveredUrl,
 	config: PipelineConfig,
 	conditionalFor?: (item: DiscoveredUrl) => ConditionalRequest | undefined,

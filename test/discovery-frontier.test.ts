@@ -4,7 +4,7 @@ import { runSucceeded } from "../src/core/types.ts";
 import { createDiscoveryFrontier } from "../src/discover/frontier.ts";
 import { parseRobots } from "../src/discover/robots.ts";
 import { discoverSitemaps } from "../src/discover/sitemap.ts";
-import { okFetch, setTestEnv, tempDir, testConfig } from "./fixtures.ts";
+import { allowTestOrigin, okFetch, tempDir, testConfig } from "./fixtures.ts";
 
 const origin = "https://docs.example.com";
 
@@ -89,7 +89,7 @@ describe("discovery frontier", () => {
 		});
 		onTestFinished(() => server.stop(true));
 		const localOrigin = server.url.origin;
-		setTestEnv("DOCSNAP_ALLOW_TEST_HOST", localOrigin);
+		allowTestOrigin(localOrigin);
 		const seed = `${localOrigin}/guide`;
 		const next = `${localOrigin}/next`;
 		const config = testConfig("unused", {
@@ -121,7 +121,7 @@ describe("discovery frontier", () => {
 		expect(requests).toBe(0);
 	});
 
-	test("stops after a full batch is rate limited", async () => {
+	test("stops queued requests when an origin is rate limited", async () => {
 		const rateLimited = new Set<string>();
 		const server = Bun.serve({
 			port: 0,
@@ -144,7 +144,7 @@ describe("discovery frontier", () => {
 		});
 		onTestFinished(() => server.stop(true));
 		const localOrigin = server.url.origin;
-		setTestEnv("DOCSNAP_ALLOW_TEST_HOST", localOrigin);
+		allowTestOrigin(localOrigin);
 		const outputDir = await tempDir("rate-limit");
 		const result = await runPipeline(
 			testConfig(outputDir, {
@@ -210,7 +210,7 @@ describe("discovery frontier", () => {
 		});
 		onTestFinished(() => server.stop(true));
 		const localOrigin = server.url.origin;
-		setTestEnv("DOCSNAP_ALLOW_TEST_HOST", localOrigin);
+		allowTestOrigin(localOrigin);
 		const config = testConfig("unused", {
 			seedUrl: `${localOrigin}/guide`,
 			pageOnly: false,

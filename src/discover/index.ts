@@ -1,3 +1,4 @@
+import { maxGeneratedCapturePages } from "../core/config.ts";
 import type {
 	ConditionalRequest,
 	DiscoveredUrl,
@@ -43,6 +44,7 @@ import {
 
 export type DiscoverySession = {
 	frontier: DiscoveryFrontier;
+	llmsCorpus?: true;
 	seedResource?: DiscoveryResourceSeed;
 };
 
@@ -54,17 +56,19 @@ export async function startDiscovery(
 	attemptLimit = config.max,
 ): Promise<DiscoverySession> {
 	const inputSeed = seedInputUrl(config.seedUrl);
-	const seedRobots = await loadRobots(new URL(inputSeed).origin, config);
-
 	if (config.pageOnly) {
 		return {
 			frontier: staticDiscoveryFrontier(
-				await pageOnlyDiscovery(config, inputSeed, seedRobots, pageConditional),
+				await pageOnlyDiscovery(config, inputSeed, pageConditional),
 			),
 		};
 	}
+	const seedRobots = await loadRobots(new URL(inputSeed).origin, config);
 
 	const llmsOptions: LlmsCorpusOptions = { cache: new Map() };
+	const llmsLimit = config.maxExplicit
+		? attemptLimit
+		: maxGeneratedCapturePages;
 
 	if (classifyDiscoveryResource(inputSeed)?.source === "llms") {
 		llmsOptions.cache?.set(
@@ -77,7 +81,7 @@ export async function startDiscovery(
 			"/",
 			config,
 			llmsOptions,
-			attemptLimit,
+			llmsLimit,
 		);
 		const done = listed.map((item) =>
 			item.url === inputSeed ? { ...item, wasSeed: true as const } : item,
@@ -92,6 +96,7 @@ export async function startDiscovery(
 		}
 		return {
 			frontier: staticDiscoveryFrontier(done),
+			llmsCorpus: true,
 			seedResource: {
 				url: inputSeed,
 				finalUrl:
@@ -120,14 +125,16 @@ export async function startDiscovery(
 			scopeFromSeed(inputSeed),
 			config,
 			llmsOptions,
-			attemptLimit,
+			llmsLimit,
 		);
+		const corpus = isCorpus(listed, config);
 		return {
 			frontier: staticDiscoveryFrontier(
-				isCorpus(listed, config)
-					? seedFirstCorpus(failedSeed, listed, config, attemptLimit)
+				corpus
+					? seedFirstCorpus(failedSeed, listed, config, llmsLimit)
 					: [failedSeed],
 			),
+			...(corpus ? { llmsCorpus: true as const } : {}),
 		};
 	}
 
@@ -182,6 +189,9 @@ async function resolveHtmlSeed(
 		: chooseScope(inputScope, seed, seedResources.links);
 	const robots = await loadRobots(new URL(seed).origin, config);
 	const seedPage = seedEntry(seed, "seed", seedResponse);
+	const llmsLimit = config.maxExplicit
+		? attemptLimit
+		: maxGeneratedCapturePages;
 
 	let llmsOut: DiscoveredUrl[] = [];
 	if (!looksLikeSpecificContentUrl(inputSeed)) {
@@ -191,13 +201,14 @@ async function resolveHtmlSeed(
 			scope,
 			config,
 			llmsOptions,
-			attemptLimit,
+			llmsLimit,
 		);
 		if (isCorpus(llmsOut, config)) {
 			return {
 				frontier: staticDiscoveryFrontier(
-					seedFirstCorpus(seedPage, llmsOut, config, attemptLimit),
+					seedFirstCorpus(seedPage, llmsOut, config, llmsLimit),
 				),
+				llmsCorpus: true,
 			};
 		}
 	}

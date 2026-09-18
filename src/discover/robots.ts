@@ -27,6 +27,10 @@ type Rule = {
 	matches: (path: string) => boolean;
 };
 
+export function loadedRobots(origin: string, config: PipelineConfig) {
+	return robotsByConfig.get(config)?.get(origin);
+}
+
 export function loadRobots(
 	origin: string,
 	config: PipelineConfig,

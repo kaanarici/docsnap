@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { chmod, mkdir, readdir } from "node:fs/promises";
+import { chmod, mkdir, readdir, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { assertSafeRoot } from "../src/core/fs-safety.ts";
 import { prepareOutput } from "../src/output/writer.ts";
-import { tempDir, testConfig } from "./fixtures.ts";
+import { tempDir, testConfig, writeValidCorpus } from "./fixtures.ts";
 
 describe("output root guards", () => {
 	test.each(["/", homedir(), tmpdir(), join(homedir(), "Documents")])(
@@ -33,6 +33,43 @@ describe("output root guards", () => {
 		await expect(
 			prepareOutput(testConfig(process.cwd(), { clean: true })),
 		).rejects.toThrow("clean unsafe output directory");
+	});
+
+	test("refuses --clean on a non-corpus directory", async () => {
+		const root = await tempDir("clean-non-corpus");
+		const output = join(root, "project");
+		await mkdir(output);
+		await writeFile(join(output, "keep.txt"), "unrelated data");
+		await expect(
+			prepareOutput(testConfig(output, { clean: true })),
+		).rejects.toThrow("not a valid DocSnap corpus");
+		expect(await readdir(output)).toEqual(["keep.txt"]);
+	});
+
+	test("allows --clean on a valid DocSnap corpus", async () => {
+		const output = await tempDir("clean-corpus");
+		await writeValidCorpus(output);
+		await expect(
+			prepareOutput(testConfig(output, { clean: true })),
+		).resolves.toBeUndefined();
+		await expect(
+			prepareOutput(
+				testConfig(output, {
+					clean: true,
+					seedUrl: "https://docs.example.com/other",
+				}),
+			),
+		).resolves.toBeUndefined();
+	});
+
+	test("refuses --clean when an otherwise valid corpus contains an unrelated file", async () => {
+		const output = await tempDir("clean-corpus-extra");
+		await writeValidCorpus(output);
+		await writeFile(join(output, "notes.txt"), "keep this");
+		await expect(
+			prepareOutput(testConfig(output, { clean: true })),
+		).rejects.toThrow("files not recorded in its manifest");
+		expect(await readdir(output)).toContain("notes.txt");
 	});
 
 	test("rejects output beneath a directory writable by other users", async () => {

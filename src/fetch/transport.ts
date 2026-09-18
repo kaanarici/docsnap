@@ -9,9 +9,15 @@ import {
 	type PublicHttpAddress,
 	resolvePublicHttpUrl,
 } from "../security/url.ts";
-import { FetchTimeoutError, ResponseTooLargeError } from "./errors.ts";
+import {
+	FetchTimeoutError,
+	InvalidResponseError,
+	RequestLimitError,
+	ResponseTooLargeError,
+} from "./errors.ts";
 
 export type { HttpResponse };
+export type RequestBudget = { remaining: number };
 
 const httpAgent = new HttpAgent({ keepAlive: true, maxSockets: 64 });
 const httpsAgent = new HttpsAgent({ keepAlive: true, maxSockets: 64 });
@@ -23,7 +29,11 @@ export async function requestPublicHttp(
 	raw: string,
 	headers: Record<string, string>,
 	config: PipelineConfig,
-	options: { signal?: AbortSignal; maxBytes?: number } = {},
+	options: {
+		signal?: AbortSignal;
+		maxBytes?: number;
+		budget?: RequestBudget;
+	} = {},
 ): Promise<HttpResponse> {
 	options.signal?.throwIfAborted();
 	const resolved = await resolvePublicHttpUrl(raw, options.signal);
@@ -34,6 +44,8 @@ export async function requestPublicHttp(
 	);
 	let lastError: unknown;
 	for (const address of resolved.addresses) {
+		if (options.budget && options.budget.remaining-- <= 0)
+			throw new RequestLimitError("request attempt limit reached");
 		options.signal?.throwIfAborted();
 		try {
 			return await requestAddress(
@@ -46,10 +58,21 @@ export async function requestPublicHttp(
 				options.signal,
 			);
 		} catch (error) {
+			if (!isConnectionFailure(error)) throw error;
 			lastError = error;
 		}
 	}
 	throw lastError instanceof Error ? lastError : new Error(String(lastError));
+}
+
+function isConnectionFailure(error: unknown): boolean {
+	return (
+		error instanceof Error &&
+		"code" in error &&
+		["ECONNREFUSED", "ENETUNREACH", "EHOSTUNREACH", "ETIMEDOUT"].includes(
+			String(error.code),
+		)
+	);
 }
 
 export function bodyDeadlineMs(idleMs: number, bytes: number): number {
@@ -107,7 +130,7 @@ function requestAddress(
 				headersReceived = true;
 				const status = res.statusCode ?? 0;
 				const headers = responseHeaders(res);
-				if (status >= 300 && status <= 399) {
+				if (status >= 300 && status <= 399 && status !== 304) {
 					if (res.socket) res.socket.destroy();
 					else res.destroy();
 					resolveOnce({ url: raw, status, headers, body: new Uint8Array() });
@@ -119,11 +142,14 @@ function requestAddress(
 							url: raw,
 							status,
 							headers,
-							body: decodeContent(
-								body,
-								res.headers["content-encoding"]?.toString(),
-								maxBytes,
-							),
+							body:
+								status === 304
+									? body
+									: decodeContent(
+											body,
+											res.headers["content-encoding"]?.toString(),
+											maxBytes,
+										),
 						}),
 					)
 					.catch(rejectOnce);
@@ -202,7 +228,9 @@ export function decodeContent(
 		}
 	} catch (error) {
 		if (isOutputLimit(error)) throw new ResponseTooLargeError(maxBytes);
-		throw error;
+		throw new InvalidResponseError(
+			error instanceof Error ? error.message : String(error),
+		);
 	}
 	return decoded;
 }

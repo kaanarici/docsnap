@@ -1,12 +1,10 @@
 import type {
 	FetchedUrl,
-	FetchResult,
 	PageFailure,
 	PageRecord,
 	PipelineConfig,
 	PipelineResult,
 } from "../core/types.ts";
-import { isRecoverableAppShell } from "../extract/app-shell.ts";
 import {
 	type ChromiumRenderer,
 	type ChromiumRenderResult,
@@ -71,15 +69,6 @@ export function skipChrome(
 
 export function needsChrome(record: PageRecord): record is PageFailure {
 	return !record.ok && record.failureKind === "app_shell";
-}
-
-export function needsChromeFetch(result: FetchResult) {
-	return (
-		result.ok &&
-		!result.notModified &&
-		Boolean(result.body) &&
-		isRecoverableAppShell(result.body)
-	);
 }
 
 export async function closeChromeSession(session: ChromeSession) {

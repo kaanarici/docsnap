@@ -5,7 +5,7 @@ import type {
 } from "../core/types.ts";
 import { classifyDiscoveryResource } from "../core/url.ts";
 import { fetchCandidate } from "../fetch/candidate.ts";
-import type { Robots } from "./robots.ts";
+import { loadRobots } from "./robots.ts";
 import { normalizeDiscoveryResourceUrl, normalizeUrl } from "./url.ts";
 
 export function seedInputUrl(raw: string) {
@@ -20,7 +20,6 @@ export function seedInputUrl(raw: string) {
 export async function pageOnlyDiscovery(
 	config: PipelineConfig,
 	inputSeed: string,
-	seedRobots: Robots,
 	pageConditional?: ConditionalRequest,
 ): Promise<DiscoveredUrl[]> {
 	const pageSeed = withRequestedSearch(config.seedUrl, inputSeed);
@@ -30,7 +29,7 @@ export async function pageOnlyDiscovery(
 		config,
 		pageConditional,
 		undefined,
-		(url) => seedRobots.allowed(url),
+		async (url) => (await loadRobots(new URL(url).origin, config)).allowed(url),
 	);
 	return [{ ...item, fetched }];
 }

@@ -7,3 +7,7 @@ export class ResponseTooLargeError extends Error {
 		super(`response exceeds ${maxBytes} bytes`);
 	}
 }
+
+export class InvalidResponseError extends Error {}
+
+export class RequestLimitError extends Error {}

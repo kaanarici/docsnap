@@ -90,6 +90,7 @@ export function buildSummary(
 		captureMode: config.pageOnly ? "page" : "site",
 		userAgent: config.userAgent,
 		generatedAt: new Date().toISOString(),
+		contentTrust: "unverified_web",
 		max: config.max,
 		maxReached: reached,
 		discoveryTruncated,
@@ -100,6 +101,8 @@ export function buildSummary(
 		byFailureKind,
 		errors,
 	};
+	if (config.render) summary.renderRequested = true;
+	if (config.maxExplicit) summary.maxExplicit = true;
 	if (config.include.length) summary.include = config.include;
 	if (config.exclude.length) summary.exclude = config.exclude;
 	if (refresh?.enabled) summary.refresh = refresh;
@@ -244,10 +247,12 @@ function summaryWarnings(summary: RunSummary): string[] {
 const refreshSummarySchema = z.object({
 	seedUrl: z.string(),
 	max: z.number().int().min(1).max(maxGeneratedCapturePages),
+	maxExplicit: z.literal(true).optional(),
 	captureMode: z.enum(["page", "site"]),
 	userAgent: z.string(),
 	include: z.array(z.string()).default([]),
 	exclude: z.array(z.string()).default([]),
+	renderRequested: z.literal(true).optional(),
 });
 
 export async function readRefreshSummary(outputDir: string) {

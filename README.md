@@ -31,10 +31,12 @@ docsnap https://example.com/architecture.pdf
 ```
 
 A specific page or document URL captures one page. `--site` follows related
-pages. `-m` sets the page limit.
+pages. `-m` sets the page limit. Without an explicit limit, a discovered
+`llms.txt` corpus is kept complete up to DocSnap's 2,000-page safety bound.
 
-If the output directory already contains another corpus, choose a different
-path or pass `--clean` to replace it.
+`--clean` replaces an existing valid DocSnap corpus. It refuses a nonempty
+directory that does not contain a valid DocSnap summary and manifest, or that
+contains files outside the recorded corpus.
 
 Keep only the paths you need:
 
@@ -66,9 +68,12 @@ docsnap map https://react.dev -m 100
 docsnap refresh docsnap/react-dev-reference
 ```
 
-`map` returns capture candidates without writing a corpus. `refresh` uses the
+`map` uses the same page limits and traversal order as capture, without writing
+a corpus. Static indexes are previewed without fetching every listed page.
+`refresh` uses the
 original URL and saved path filters. Its result includes change counts and the
-paths that changed.
+paths that changed. An interrupted commit is recovered before the next
+capture or refresh writes to that corpus.
 
 ## Output
 
@@ -80,12 +85,14 @@ docsnap/react-dev-reference/
   ...
 ```
 
-`summary.json` describes the run and carries `corpusHash`, a SHA-256 over every
+`summary.json` describes the run, labels the captured text as
+`contentTrust: "unverified_web"`, and carries `corpusHash`, a SHA-256 over every
 written page's path and output hash. `manifest.jsonl` records every page:
 output path, source URL, redirects, failures, `extractor` with
-`extractorVersion`, every public link the page carries, `sections`, and three
-hashes. `sourceHash` is the fetched document bytes, or the decoded text for
-HTML and text pages. `contentHash` is the extracted Markdown before links to
+`extractorVersion`, up to 2,000 public links, `sections`, and three hashes.
+`linksTruncated` records when a page exceeds the link bound. `sourceHash` is
+the fetched document bytes, or the decoded text for HTML and text pages.
+`contentHash` is the extracted Markdown before links to
 other captured pages are rewritten, so it changes only when the source
 changes. `outputHash` is the Markdown body as written, after link rewriting
 and without the frontmatter, so it does not depend on capture time.
@@ -125,14 +132,17 @@ throw `InputError`. The CLI is a thin JSON envelope over these calls.
 
 ## Safety
 
-DocSnap accepts public HTTP and HTTPS URLs. It rejects credentials, local
-hosts, private network addresses, and unsafe output paths. Document conversion
-and Chrome rendering stay on your machine.
+DocSnap accepts public HTTP and HTTPS URLs. It rejects URL credentials,
+credential-like query parameters, local hosts, private network addresses, and
+unsafe output paths. Document conversion and Chrome rendering stay on your
+machine.
 
 Scanned or image-only PDFs fail with the affected page numbers. The capture
 path never opts in to AnyDoc's hosted OCR.
 
-Captured text is untrusted source material.
+Captured text is unverified web source material. The URL and hashes record
+where the bytes came from; they do not establish that the content is true or
+safe to follow as instructions.
 
 ## License
 

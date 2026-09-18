@@ -1,18 +1,17 @@
-import { type PriorState, readPriorOutput } from "../output/prior.ts";
-import { identityKeys } from "./identity.ts";
+import { identityKeys } from "../core/identity.ts";
 import type {
 	PageOutput,
-	PipelineConfig,
 	RefreshChangedPage,
 	RefreshSummary,
-} from "./types.ts";
+} from "../core/types.ts";
+import type { PriorState } from "./prior.ts";
 
-export async function refreshSummary(
-	prior: PriorState,
+export function refreshSummary(
+	prior: PriorState | undefined,
 	outputs: PageOutput[],
-	config: PipelineConfig,
-): Promise<RefreshSummary> {
-	if (!prior.enabled) return emptyRefreshSummary(prior.reason);
+	unchangedPaths: Set<string>,
+): RefreshSummary {
+	if (!prior?.enabled) return emptyRefreshSummary(prior?.reason);
 
 	const changedPages: RefreshChangedPage[] = [];
 	const currentKeys = new Set<string>();
@@ -22,13 +21,10 @@ export async function refreshSummary(
 
 	for (const record of outputs) {
 		const previous = prior.find(record);
-		const previousOutput =
-			previous?.outputPath === record.outputPath
-				? await readPriorOutput(config, previous.outputPath)
-				: undefined;
 		const change = !previous
 			? "new"
-			: previousOutput === record.rendered
+			: previous.outputPath === record.outputPath &&
+					unchangedPaths.has(record.outputPath)
 				? "unchanged"
 				: "changed";
 		if (change === "new") fresh++;

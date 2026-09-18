@@ -17,6 +17,7 @@ export type ConfigInput = {
 	seedUrl: string;
 	outDir?: string;
 	max?: number;
+	maxExplicit?: boolean;
 	concurrency?: number;
 	clean?: boolean;
 	pageOnly?: boolean;
@@ -71,6 +72,7 @@ export function buildPipelineConfig(input: ConfigInput): PipelineConfig {
 		seedUrl,
 		outDir: input.outDir ?? defaultOutDir(seedUrl),
 		max,
+		maxExplicit: input.maxExplicit ?? input.max !== undefined,
 		concurrency,
 		perOrigin: Math.min(concurrency, defaultPerOrigin),
 		clean: input.clean ?? false,
@@ -88,7 +90,14 @@ export function buildPipelineConfig(input: ConfigInput): PipelineConfig {
 export function buildRefreshConfig(
 	prior: Pick<
 		RunSummary,
-		"seedUrl" | "max" | "captureMode" | "userAgent" | "include" | "exclude"
+		| "seedUrl"
+		| "max"
+		| "maxExplicit"
+		| "captureMode"
+		| "userAgent"
+		| "include"
+		| "exclude"
+		| "renderRequested"
 	>,
 	input: {
 		outDir: string;
@@ -102,14 +111,15 @@ export function buildRefreshConfig(
 		seedUrl: prior.seedUrl,
 		outDir: input.outDir,
 		max: input.max ?? prior.max,
+		maxExplicit: input.max !== undefined || prior.maxExplicit === true,
 		pageOnly: prior.captureMode === "page",
 		userAgent: prior.userAgent,
 		include: prior.include ?? [],
 		exclude: prior.exclude ?? [],
+		render: input.render ?? prior.renderRequested ?? false,
 	};
 	if (input.concurrency !== undefined) config.concurrency = input.concurrency;
 	if (input.timeoutMs !== undefined) config.timeoutMs = input.timeoutMs;
-	if (input.render) config.render = true;
 	return buildPipelineConfig(config);
 }
 
@@ -192,7 +202,9 @@ function autoPageOnly(seedUrl: string, input: ConfigInput) {
 function querySlug(url: URL) {
 	const query = canonicalUrlSearch(url);
 	if (!query) return "";
-	const label = slug(query.slice(1)).slice(0, 48).replace(/-+$/g, "");
+	const label = slug([...url.searchParams.keys()].sort().join("-"))
+		.slice(0, 48)
+		.replace(/-+$/g, "");
 	return `q-${label || "params"}-${shortHash(query)}`;
 }
 

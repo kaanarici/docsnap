@@ -30,17 +30,27 @@ import type {
 	PageOutput,
 	PipelineConfig,
 	RedirectHop,
+	RefreshSummary,
 	RunRecord,
 	RunSummary,
 } from "../core/types.ts";
 import { validatePublicHttpUrl } from "../security/url.ts";
+import { refreshSummary } from "./changes.ts";
 import { runFiles } from "./files.ts";
-import { type PriorState, readPriorOutput } from "./prior.ts";
-import { corpusLimits } from "./read.ts";
+import { loadPrior, type PriorState, readPriorOutput } from "./prior.ts";
+import { type CorpusSnapshot, corpusLimits } from "./read.ts";
+import {
+	commitMoves,
+	type Move,
+	recoverOutput,
+	transactionPath,
+} from "./transaction.ts";
 
 export type StagedPages = {
 	outputs: PageOutput[];
 	skippedWrites: number;
+	refresh: RefreshSummary;
+	unchanged: CorpusSnapshot[];
 	writes: StagedWrite[];
 	cleanStage?: string;
 	outDir: string;
@@ -62,7 +72,7 @@ export async function prepareOutput(config: PipelineConfig): Promise<void> {
 		if (!isNotFound(error)) throw error;
 	}
 	await assertSafeOutputRoot(outDir, config.outDir);
-	if (config.clean) assertSafeCleanDir(outDir, config.outDir);
+	if (config.clean) await assertSafeCleanDir(outDir, config);
 	const mutationError = `Refusing externally writable output path: ${config.outDir}`;
 	try {
 		await assertTrustedMutationPath(outDir, mutationError);
@@ -104,7 +114,7 @@ export function assertOutputRootSafe(config: PipelineConfig): void {
 }
 
 export async function acquireOutputLock(
-	config: PipelineConfig,
+	config: Pick<PipelineConfig, "outDir">,
 ): Promise<DirLock | undefined> {
 	const outDir = resolve(config.outDir);
 	return acquireDirLock({
@@ -120,40 +130,47 @@ export const releaseOutputLock = releaseDirLock;
 export async function stagePages(
 	outputs: PageOutput[],
 	config: PipelineConfig,
+	prior?: PriorState,
 ): Promise<StagedPages> {
 	assertPageOutputs(outputs, config);
 	const cleanStage = config.clean ? await createCleanStage(config) : undefined;
 	const writes: StagedWrite[] = [];
-	const stagedOutputs: PageOutput[] = [];
-	let skippedWrites = 0;
+	const unchanged = new Set<string>();
+	const snapshots = prior?.outputs ?? new Map<string, CorpusSnapshot>();
 	try {
-		for (const output of outputs) {
-			const existing = config.clean
-				? undefined
-				: await readPriorOutput(config, output.outputPath);
-			const wrote = existing !== output.rendered;
-			if (!wrote) skippedWrites++;
-			if (cleanStage) {
-				await atomicWrite(
-					join(cleanStage, output.outputPath),
-					output.rendered,
-					cleanStage,
-				);
-			} else if (wrote) {
-				writes.push(
-					await stageAtomicWrite(
+		const stagedWrites = await runBounded(
+			outputs,
+			{ concurrency: 4, perOrigin: 4, key: () => "" },
+			async (output) => {
+				const existing = config.clean
+					? undefined
+					: await readPriorOutput(config, output.outputPath, snapshots);
+				const wrote = existing !== output.rendered;
+				if (!wrote) unchanged.add(output.outputPath);
+				if (cleanStage) {
+					await atomicWrite(
+						join(cleanStage, output.outputPath),
+						output.rendered,
+						cleanStage,
+					);
+				} else if (wrote) {
+					const write = await stageAtomicWrite(
 						join(config.outDir, output.outputPath),
 						output.rendered,
 						config.outDir,
-					),
-				);
-			}
-			stagedOutputs.push(output);
-		}
+					);
+					writes.push(write);
+					return write;
+				}
+				return undefined;
+			},
+		);
 		const staged: StagedPages = {
-			outputs: stagedOutputs,
-			skippedWrites,
-			writes,
+			outputs,
+			skippedWrites: unchanged.size,
+			refresh: refreshSummary(prior, outputs, unchanged),
+			unchanged: [...unchanged].map((path) => snapshots.get(path)!),
+			writes: stagedWrites.filter((write) => write !== undefined),
 			outDir: config.outDir,
 		};
 		if (cleanStage) staged.cleanStage = cleanStage;
@@ -174,6 +191,14 @@ export async function commitStagedOutput(
 	if (resolve(staged.outDir) !== resolve(config.outDir)) {
 		throw new Error("Staged output directory changed before commit");
 	}
+	await runBounded(
+		staged.unchanged,
+		{ concurrency: 4, perOrigin: 4, key: () => "" },
+		async (snapshot) => {
+			if (!(await snapshot.isCurrent()))
+				throw new Error("Corpus changed before commit; retry the capture.");
+		},
+	);
 	const manifest = boundedRunFile(
 		runFiles.manifest,
 		`${records.map((record) => JSON.stringify(manifestRecord(record))).join("\n")}\n`,
@@ -270,6 +295,7 @@ const manifestKeyOrder = [
 	"lastModified",
 	"byteSource",
 	"qualityReasons",
+	"linksTruncated",
 	"redirects",
 	"sections",
 	"links",
@@ -300,8 +326,8 @@ type ManifestCollections = {
 	qualityReasons: string[];
 };
 
-// Every public link a page carries is kept, so manifest.jsonl doubles as
-// the corpus link graph.
+// The bounded public link set makes manifest.jsonl usable as a corpus graph;
+// linksTruncated records when the source exceeded that bound.
 function compactManifestFields<T extends ManifestCollections>(record: T) {
 	const { links, aliases = [], redirects, qualityReasons, ...fields } = record;
 	return {
@@ -433,71 +459,66 @@ async function commitCleanOutput(
 	await atomicWrite(join(stage, runFiles.summary), summary, stage);
 	const outDir = resolve(config.outDir);
 	const backup = `${outDir}.backup-${process.pid}-${randomUUID()}`;
-	let movedExisting = false;
-	try {
-		try {
-			await rename(outDir, backup);
-			movedExisting = true;
-		} catch (error) {
-			if (!isNotFound(error)) throw error;
-		}
-		await rename(stage, outDir);
-	} catch (error) {
-		if (movedExisting) await rename(backup, outDir).catch(() => {});
-		throw error;
-	}
-	if (movedExisting)
-		await rm(backup, { recursive: true, force: true }).catch(() => {});
+	await commitMoves(outDir, "directory", [
+		{ from: outDir, to: backup },
+		{ from: stage, to: outDir },
+	]);
 }
 
 async function commitWrites(writes: StagedWrite[], root: string) {
-	const committed: Array<StagedWrite & { backup?: string }> = [];
-	const resolvedRoot = resolve(root);
-	try {
-		for (const write of writes) {
-			await assertSafeParent(dirname(write.target), resolvedRoot, write.target);
-			const backup = `${write.target}.${process.pid}.${randomUUID()}.backup`;
-			let info: Awaited<ReturnType<typeof lstat>> | undefined;
-			try {
-				info = await lstat(write.target);
-			} catch (error) {
-				if (!isNotFound(error)) throw error;
-			}
-			if (info && !info.isFile() && !info.isSymbolicLink()) {
-				throw new Error(`Refusing to replace non-file output: ${write.target}`);
-			}
-			if (info) await rename(write.target, backup);
-			try {
-				if (write.temp) await rename(write.temp, write.target);
-			} catch (error) {
-				if (info) await rename(backup, write.target).catch(() => {});
-				throw error;
-			}
-			committed.push(info ? { ...write, backup } : write);
+	const moves: Move[] = [];
+	for (const write of writes) {
+		await assertSafeParent(dirname(write.target), resolve(root), write.target);
+		let info: Awaited<ReturnType<typeof lstat>> | undefined;
+		try {
+			info = await lstat(write.target);
+		} catch (error) {
+			if (!isNotFound(error)) throw error;
 		}
-	} catch (error) {
-		for (const write of committed.reverse()) {
-			if (write.temp) await rm(write.target, { force: true }).catch(() => {});
-			if (write.backup) {
-				await rename(write.backup, write.target).catch(() => {});
-			}
-		}
-		throw error;
+		if (info && !info.isFile() && !info.isSymbolicLink())
+			throw new Error(`Refusing to replace non-file output: ${write.target}`);
+		if (info)
+			moves.push({
+				from: write.target,
+				to: `${write.target}.${process.pid}.${randomUUID()}.backup`,
+			});
+		if (write.temp) moves.push({ from: write.temp, to: write.target });
 	}
+	await commitMoves(root, "files", moves);
 	await Promise.all(
-		committed.map((write) =>
-			write.backup
-				? rm(write.backup, { force: true }).catch(() => {})
-				: undefined,
-		),
+		writes
+			.filter((write) => !write.temp)
+			.map((write) => pruneEmptyParents(dirname(write.target), resolve(root))),
 	);
-	await Promise.all(
-		committed.map((write) =>
-			write.temp
-				? undefined
-				: pruneEmptyParents(dirname(write.target), resolvedRoot),
-		),
+}
+
+export async function recoverInterruptedOutput(outDir: string) {
+	const path = transactionPath(outDir);
+	try {
+		await lstat(path);
+	} catch (error) {
+		if (!isNotFound(error)) throw error;
+		try {
+			await lstat(`${path}.next`);
+		} catch (nextError) {
+			if (isNotFound(nextError)) return;
+			throw nextError;
+		}
+	}
+	assertSafeRoot(
+		resolve(outDir),
+		`Refusing to recover unsafe output directory: ${outDir}`,
 	);
+	await assertTrustedMutationPath(
+		dirname(resolve(outDir)),
+		"Refusing untrusted output recovery path",
+	);
+	const lock = await acquireOutputLock({ outDir });
+	try {
+		await recoverOutput(outDir);
+	} finally {
+		await releaseOutputLock(lock);
+	}
 }
 
 async function pruneEmptyParents(start: string, root: string) {
@@ -537,9 +558,67 @@ async function assertSafeParent(parent: string, root: string, raw: string) {
 	);
 }
 
-function assertSafeCleanDir(outDir: string, raw: string) {
-	if (!isInsideOrSame(outDir, resolve(process.cwd()))) return;
-	throw new Error(`Refusing to clean unsafe output directory: ${raw}`);
+async function assertSafeCleanDir(outDir: string, config: PipelineConfig) {
+	if (isInsideOrSame(outDir, resolve(process.cwd()))) {
+		throw new Error(
+			`Refusing to clean unsafe output directory: ${config.outDir}`,
+		);
+	}
+	if (!(await outputDirHasContent(outDir))) return;
+	const prior = await loadPrior({ ...config, clean: false });
+	const owned =
+		prior.reason === "seed_mismatch" && prior.seedUrl
+			? await loadPrior({ ...config, clean: false, seedUrl: prior.seedUrl })
+			: prior;
+	if (owned.enabled) {
+		const files = new Set([
+			runFiles.summary,
+			runFiles.manifest,
+			...owned.records.map((record) => record.outputPath),
+		]);
+		const directories = new Set<string>();
+		for (const file of files) {
+			const parts = file.split("/");
+			for (let index = 1; index < parts.length; index++) {
+				directories.add(parts.slice(0, index).join("/"));
+			}
+		}
+		if (await containsUnownedFiles(outDir, "", files, directories)) {
+			throw new InputError(
+				`Refusing to clean a DocSnap corpus with files not recorded in its manifest: ${config.outDir}`,
+				"Move unrelated files yourself before replacing this corpus.",
+			);
+		}
+		return;
+	}
+	throw new InputError(
+		`Refusing to clean a directory that is not a valid DocSnap corpus: ${config.outDir}`,
+		"Choose a new output directory. Move unrelated files yourself before replacing this directory.",
+	);
+}
+
+async function containsUnownedFiles(
+	root: string,
+	parent: string,
+	files: Set<string>,
+	directories: Set<string>,
+): Promise<boolean> {
+	for (const entry of await readdir(join(root, parent), {
+		withFileTypes: true,
+	})) {
+		const path = parent ? `${parent}/${entry.name}` : entry.name;
+		if (entry.isFile() && entry.name === ".DS_Store") continue;
+		if (entry.isDirectory()) {
+			if (
+				!directories.has(path) ||
+				(await containsUnownedFiles(root, path, files, directories))
+			)
+				return true;
+		} else if (!entry.isFile() || !files.has(path)) {
+			return true;
+		}
+	}
+	return false;
 }
 
 function isNotFound(cause: unknown) {

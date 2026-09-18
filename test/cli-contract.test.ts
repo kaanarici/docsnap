@@ -5,9 +5,16 @@ import { parseArgs } from "../src/cli/args.ts";
 import { tempDir } from "./fixtures.ts";
 
 const entry = new URL("../src/entry.ts", import.meta.url).pathname;
+const allowLocal = new URL("./allow-local.ts", import.meta.url).pathname;
+
+function cliArgv(args: string[], env: Record<string, string | undefined>) {
+	return env["DOCSNAP_TEST_ORIGIN"]
+		? [process.execPath, "--preload", allowLocal, entry, ...args]
+		: [process.execPath, entry, ...args];
+}
 
 async function runCli(args: string[], env = process.env, stdin?: string) {
-	const child = Bun.spawn([process.execPath, entry, ...args], {
+	const child = Bun.spawn(cliArgv(args, env), {
 		env,
 		stdin: stdin === undefined ? "ignore" : "pipe",
 		stdout: "pipe",
@@ -88,8 +95,8 @@ test("returns version as one JSON result", async () => {
 	expect(stderr).toBe("");
 	expect(JSON.parse(stdout)).toMatchObject({
 		ok: true,
-		message: "DocSnap 2.0.0.",
-		data: { version: "2.0.0" },
+		message: "DocSnap 1.0.0.",
+		data: { version: "1.0.0" },
 		error: null,
 		warnings: [],
 	});
@@ -105,6 +112,16 @@ test("returns a structured usage error on stderr for an unsafe URL", async () =>
 		error: { code: "INVALID_ARGUMENT", retryable: false },
 		warnings: [],
 	});
+});
+
+test("does not let an ambient variable enable private-network capture", async () => {
+	const { exitCode, stdout, stderr } = await runCli(["http://127.0.0.1"], {
+		...process.env,
+		DOCSNAP_ALLOW_TEST_HOST: "http://127.0.0.1",
+	});
+	expect(exitCode).toBe(2);
+	expect(stdout).toBe("");
+	expect(JSON.parse(stderr).message).toContain("private or internal IP");
 });
 
 test("explains when --out names a file", async () => {
@@ -140,13 +157,13 @@ test("capture returns one structured result", async () => {
 	try {
 		const { exitCode, stdout, stderr } = await runCli(
 			["capture", origin, "--page", "--out", outputDir],
-			{ ...process.env, DOCSNAP_ALLOW_TEST_HOST: origin },
+			{ ...process.env, DOCSNAP_TEST_ORIGIN: origin },
 		);
 		expect(exitCode).toBe(0);
 		expect(JSON.parse(stdout)).toMatchObject({
 			ok: true,
 			message: "Captured 1 page.",
-			data: { written: 1 },
+			data: { written: 1, contentTrust: "unverified_web" },
 			error: null,
 			warnings: [],
 		});
@@ -181,9 +198,12 @@ test("cancels a capture with one structured failure and releases its lock", asyn
 	const origin = new URL(server.url).origin;
 	const outputDir = await tempDir("cli-cancel");
 	const child = Bun.spawn(
-		[process.execPath, entry, origin, "--page", "--out", outputDir],
+		cliArgv([origin, "--page", "--out", outputDir], {
+			...process.env,
+			DOCSNAP_TEST_ORIGIN: origin,
+		}),
 		{
-			env: { ...process.env, DOCSNAP_ALLOW_TEST_HOST: origin },
+			env: { ...process.env, DOCSNAP_TEST_ORIGIN: origin },
 			stdout: "pipe",
 			stderr: "pipe",
 		},
@@ -239,7 +259,7 @@ test("reports an all-429 page capture as retryable rate limited", async () => {
 	try {
 		const result = await runCli([url, "--page", "--out", outputDir], {
 			...process.env,
-			DOCSNAP_ALLOW_TEST_HOST: origin,
+			DOCSNAP_TEST_ORIGIN: origin,
 		});
 		expect(result.exitCode).toBe(1);
 		expect(result.stdout).toBe("");
@@ -274,7 +294,7 @@ test("refresh updates a corpus using its stored URL", async () => {
 	});
 	const origin = new URL(server.url).origin;
 	const outputDir = await tempDir("cli-refresh");
-	const env = { ...process.env, DOCSNAP_ALLOW_TEST_HOST: origin };
+	const env = { ...process.env, DOCSNAP_TEST_ORIGIN: origin };
 	try {
 		expect(
 			(await runCli([origin, "--page", "--out", outputDir], env)).exitCode,
@@ -330,7 +350,7 @@ test("regenerates a generator-less corpus without changing its page path", async
 	const outputDir = await tempDir("cli-generator-refresh");
 	const env = {
 		...process.env,
-		DOCSNAP_ALLOW_TEST_HOST: new URL(server.url).origin,
+		DOCSNAP_TEST_ORIGIN: new URL(server.url).origin,
 	};
 	try {
 		expect(
@@ -338,7 +358,7 @@ test("regenerates a generator-less corpus without changing its page path", async
 		).toBe(0);
 		const summaryPath = join(outputDir, "summary.json");
 		const firstSummary = JSON.parse(await Bun.file(summaryPath).text());
-		expect(firstSummary.generator).toBe("docsnap@2.0.0");
+		expect(firstSummary.generator).toBe("docsnap@1.0.0");
 		delete firstSummary.generator;
 		await Bun.write(summaryPath, `${JSON.stringify(firstSummary, null, 2)}\n`);
 		const firstManifest = JSON.parse(

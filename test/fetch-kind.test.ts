@@ -15,11 +15,55 @@ import { fetchText } from "../src/fetch/fetcher.ts";
 import { failed, failureKind } from "../src/fetch/result.ts";
 import { retryAtFromHeader, thrownFetchKind } from "../src/fetch/retry.ts";
 import { UnsafeUrlError } from "../src/security/url.ts";
-import { setTestEnv, testConfig } from "./fixtures.ts";
-
-const allowHostEnv = "DOCSNAP_ALLOW_TEST_HOST";
+import { allowTestOrigin, testConfig } from "./fixtures.ts";
 
 describe("FailureKind assignment", () => {
+	test("does not retry a malformed compressed response", async () => {
+		let requests = 0;
+		const origin = serve(() => {
+			requests++;
+			return new Response("not gzip", {
+				headers: { "content-type": "text/plain", "content-encoding": "gzip" },
+			});
+		});
+		const result = await fetchText(
+			origin,
+			testConfig("unused", { seedUrl: origin }),
+		);
+		expect(result).toMatchObject({ ok: false, failureKind: "fetch" });
+		expect(requests).toBe(1);
+	});
+
+	test("shares one request budget across HTTP and meta refresh redirects", async () => {
+		let requests = 0;
+		const origin = serve((request) => {
+			requests++;
+			const [stage, hop] = new URL(request.url).pathname
+				.slice(1)
+				.split("/")
+				.map(Number);
+			return hop! < 4
+				? new Response(null, {
+						status: 302,
+						headers: { location: `/${stage}/${hop! + 1}` },
+					})
+				: new Response(
+						`<html><head><meta http-equiv="refresh" content="0;url=/${stage! + 1}/0"></head><body>Redirecting</body></html>`,
+						{ headers: { "content-type": "text/html" } },
+					);
+		});
+		const result = await fetchText(
+			`${origin}/0/0`,
+			testConfig("unused", { seedUrl: `${origin}/0/0` }),
+		);
+		expect(result).toMatchObject({
+			ok: false,
+			failureKind: "fetch",
+			error: "request attempt limit reached",
+		});
+		expect(requests).toBe(16);
+	});
+
 	test.each([
 		[404, "not_found"],
 		[410, "not_found"],
@@ -255,7 +299,7 @@ function serve(fetch: (request: Request) => Response | Promise<Response>) {
 	const server = Bun.serve({ port: 0, fetch });
 	onTestFinished(() => server.stop(true));
 	const origin = `http://127.0.0.1:${server.port}`;
-	setTestEnv(allowHostEnv, origin);
+	allowTestOrigin(origin);
 	return origin;
 }
 
@@ -266,7 +310,7 @@ function closedOrigin() {
 	});
 	const origin = `http://127.0.0.1:${server.port}`;
 	server.stop(true);
-	setTestEnv(allowHostEnv, origin);
+	allowTestOrigin(origin);
 	return origin;
 }
 
@@ -287,7 +331,7 @@ async function serveHttp(
 		throw new Error("missing test server address");
 	}
 	const origin = `http://127.0.0.1:${address.port}`;
-	setTestEnv(allowHostEnv, origin);
+	allowTestOrigin(origin);
 	return origin;
 }
 

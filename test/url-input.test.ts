@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { buildPipelineConfig } from "../src/core/config.ts";
+import { buildPipelineConfig, defaultOutDir } from "../src/core/config.ts";
 import {
 	markdownLinkHrefs,
 	replaceMarkdownLinks,
@@ -20,6 +20,10 @@ describe("public URL syntax", () => {
 		["https://intranet", "single-label"],
 		["https://printer", "single-label"],
 		["https://user:secret@example.com/docs", "credentials"],
+		["https://example.com/docs?token=secret", "query parameters"],
+		["https://example.com/docs?X-Amz-Signature=secret", "query parameters"],
+		["https://example.com/docs?client_secret=secret", "query parameters"],
+		["https://example.com/docs?X-Goog-Signature=secret", "query parameters"],
 	])("rejects invalid public URL: %s", (url, error) =>
 		expect(validatePublicHttpUrl(url)).toContain(error),
 	);
@@ -45,6 +49,15 @@ test("bounds user-controlled header values", () => {
 			buildPipelineConfig({ seedUrl: "https://docs.example.com", userAgent }),
 		).toThrow("--user-agent");
 	}
+});
+
+test("keeps query values out of generated output directory names", () => {
+	const output = defaultOutDir(
+		"https://docs.example.com/guide?locale=en-US&view=reference",
+	);
+	expect(output).toContain("locale-view");
+	expect(output).not.toContain("en-US");
+	expect(output).not.toContain("reference");
 });
 
 test("parses balanced and escaped Markdown destinations", () => {

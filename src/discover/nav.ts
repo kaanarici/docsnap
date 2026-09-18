@@ -15,8 +15,6 @@ const selectors = [
 	'[class*="toc" i] a[href]',
 	'[role="navigation"] a[href]',
 ];
-const maxDiscoveryHtmlChars = 1_000_000;
-
 export type PageResources = {
 	links: string[];
 	next?: string;
@@ -30,15 +28,18 @@ export function discoverPageResources(
 	seed = false,
 	parsedDocument?: Document,
 ): PageResources {
-	const truncated = !parsedDocument && html.length > maxDiscoveryHtmlChars;
-	const source = truncated ? html.slice(0, maxDiscoveryHtmlChars) : html;
-	const document = parsedDocument ?? parseHTML(source).document;
+	let truncated = false;
+	const document = parsedDocument ?? parseHTML(html).document;
 	const links = new Set<string>();
 	for (const link of document.querySelectorAll("a[href]")) {
-		if (links.size >= maxGeneratedCapturePages) break;
 		if (isControlLink(link)) continue;
 		const url = normalizeUrl(link.getAttribute("href") ?? "", base);
-		if (url) links.add(url);
+		if (!url) continue;
+		if (links.size >= maxGeneratedCapturePages && !links.has(url)) {
+			truncated = true;
+			break;
+		}
+		links.add(url);
 	}
 	let next: string | undefined;
 	for (const link of document.querySelectorAll("link[rel][href]")) {

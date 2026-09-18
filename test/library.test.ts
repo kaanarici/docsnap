@@ -1,7 +1,7 @@
 import { expect, onTestFinished, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { capture, InputError, map, refresh } from "../src/index.ts";
-import { setTestEnv, tempDir } from "./fixtures.ts";
+import { allowTestOrigin, tempDir } from "./fixtures.ts";
 
 const page = (title: string, links = "") =>
 	new Response(
@@ -25,7 +25,7 @@ test("captures, maps, and refreshes in-process with typed results", async () => 
 	});
 	onTestFinished(() => server.stop(true));
 	const origin = server.url.origin;
-	setTestEnv("DOCSNAP_ALLOW_TEST_HOST", origin);
+	allowTestOrigin(origin);
 	const outDir = await tempDir("library");
 
 	const captured = await capture({

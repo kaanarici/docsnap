@@ -2,7 +2,7 @@ import { expect, onTestFinished, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { buildPipelineConfig } from "../src/core/config.ts";
 import { runPipeline } from "../src/core/pipeline.ts";
-import { setTestEnv, tempDir } from "./fixtures.ts";
+import { allowTestOrigin, tempDir } from "./fixtures.ts";
 
 const page = (title: string, links = "") =>
 	new Response(
@@ -13,6 +13,7 @@ const page = (title: string, links = "") =>
 test("refresh removes pages that are no longer linked", async () => {
 	let mode: "baseline" | "removed" = "baseline";
 	const server = Bun.serve({
+		hostname: "127.0.0.1",
 		port: 0,
 		fetch(request) {
 			const path = new URL(request.url).pathname;
@@ -35,7 +36,7 @@ test("refresh removes pages that are no longer linked", async () => {
 	});
 	onTestFinished(() => server.stop(true));
 	const origin = `http://127.0.0.1:${server.port}`;
-	setTestEnv("DOCSNAP_ALLOW_TEST_HOST", origin);
+	allowTestOrigin(origin);
 	const config = (outDir: string) =>
 		buildPipelineConfig({
 			seedUrl: `${origin}/docs/`,
@@ -59,6 +60,42 @@ test("refresh removes pages that are no longer linked", async () => {
 		`${origin}/docs/a`,
 		`${origin}/docs/c`,
 	]);
+});
+
+test("leaves a corpus untouched when refresh discovery is incomplete", async () => {
+	let unavailable = false;
+	const server = Bun.serve({
+		port: 0,
+		fetch(request) {
+			const path = new URL(request.url).pathname;
+			if (path === "/robots.txt")
+				return new Response("User-agent: *\nAllow: /");
+			if (path === "/docs/") return page("Docs", '<a href="/docs/hub">Hub</a>');
+			if (path === "/docs/hub") {
+				return unavailable
+					? new Response("unavailable", { status: 503 })
+					: page("Hub", '<a href="/docs/a">A</a><a href="/docs/b">B</a>');
+			}
+			if (path === "/docs/a") return page("Alpha");
+			if (path === "/docs/b") return page("Beta");
+			return new Response("missing", { status: 404 });
+		},
+	});
+	onTestFinished(() => server.stop(true));
+	const origin = `http://127.0.0.1:${server.port}`;
+	allowTestOrigin(origin);
+	const outDir = await tempDir("refresh-incomplete");
+	const config = buildPipelineConfig({
+		seedUrl: `${origin}/docs/`,
+		outDir,
+		max: 4,
+		concurrency: 2,
+	});
+	await runPipeline(config);
+	const before = await readFile(`${outDir}/manifest.jsonl`, "utf8");
+	unavailable = true;
+	await expect(runPipeline(config)).rejects.toThrow("Refresh was incomplete");
+	expect(await readFile(`${outDir}/manifest.jsonl`, "utf8")).toBe(before);
 });
 
 test("captures the same corpus regardless of response timing", async () => {
@@ -96,7 +133,7 @@ test("captures the same corpus regardless of response timing", async () => {
 	});
 	onTestFinished(() => server.stop(true));
 	const origin = `http://127.0.0.1:${server.port}`;
-	setTestEnv("DOCSNAP_ALLOW_TEST_HOST", origin);
+	allowTestOrigin(origin);
 	const config = (outDir: string) =>
 		buildPipelineConfig({
 			seedUrl: `${origin}/docs/`,
@@ -131,4 +168,42 @@ test("captures the same corpus regardless of response timing", async () => {
 		removed: 0,
 	});
 	expect(await readFile(`${first}/manifest.jsonl`, "utf8")).toBe(rawBefore);
+});
+
+test("fetches each crawl child once while expanding the corpus", async () => {
+	const requests = new Map<string, number>();
+	const server = Bun.serve({
+		hostname: "127.0.0.1",
+		port: 0,
+		fetch(request) {
+			const path = new URL(request.url).pathname;
+			requests.set(path, (requests.get(path) ?? 0) + 1);
+			if (path === "/robots.txt")
+				return new Response("User-agent: *\nAllow: /");
+			if (path === "/docs/") {
+				const links = Array.from(
+					{ length: 15 },
+					(_, index) => `<a href="/docs/${index}">Page ${index}</a>`,
+				).join("");
+				return page("Docs", links);
+			}
+			if (/^\/docs\/\d+$/.test(path)) return page(path);
+			return new Response("missing", { status: 404 });
+		},
+	});
+	onTestFinished(() => server.stop(true));
+	const origin = server.url.origin;
+	allowTestOrigin(origin);
+	const result = await runPipeline(
+		buildPipelineConfig({
+			seedUrl: `${origin}/docs/`,
+			outDir: await tempDir("crawl-once"),
+			max: 16,
+			concurrency: 8,
+		}),
+	);
+	expect(result.summary.written).toBe(16);
+	for (let index = 0; index < 15; index++) {
+		expect(requests.get(`/docs/${index}`)).toBe(1);
+	}
 });

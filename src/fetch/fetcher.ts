@@ -22,7 +22,11 @@ import {
 	shouldRetryThrown,
 	thrownFetchKind,
 } from "./retry.ts";
-import { type HttpResponse, requestPublicHttp } from "./transport.ts";
+import {
+	type HttpResponse,
+	type RequestBudget,
+	requestPublicHttp,
+} from "./transport.ts";
 import { applyWriterside } from "./writerside.ts";
 export type FetchUrlGate = (url: string) => boolean | Promise<boolean>;
 export const preferredMarkdownAccept = "text/markdown, text/plain, */*;q=0.8";
@@ -66,6 +70,7 @@ export async function fetchText(
 		config.maxBytes,
 		options.maxBytes ?? config.maxBytes,
 	);
+	const budget = { remaining: 16 };
 	let currentUrl = url;
 	let redirects: RedirectHop[] = [];
 	const triedRouteFallbacks = new Set<string>();
@@ -81,6 +86,7 @@ export async function fetchText(
 			allowUrl,
 			signal,
 			maxBytes,
+			budget,
 		);
 		const fallback =
 			options.followRouteFallbacks !== false
@@ -136,6 +142,7 @@ async function fetchOnce(
 	allowUrl: FetchUrlGate | undefined,
 	signal: AbortSignal | undefined,
 	maxBytes: number,
+	budget: RequestBudget,
 ): Promise<FetchResult> {
 	let requestUrl = currentUrl;
 	const redirects = [...redirectsSoFar];
@@ -159,7 +166,9 @@ async function fetchOnce(
 			Object.assign(headers, sentConditional);
 			const cookie = cookieHeader(cookies, requestUrl);
 			if (cookie) headers.cookie = cookie;
-			const requestOptions = signal ? { signal, maxBytes } : { maxBytes };
+			const requestOptions = signal
+				? { signal, maxBytes, budget }
+				: { maxBytes, budget };
 			const response = await requestPublicHttp(
 				requestUrl,
 				headers,

@@ -63,8 +63,13 @@ export function recordFromExtracted(
 	if (extracted.truncated) {
 		quality.push("truncated extraction");
 	}
+	const extractedLinks = markdownLinkHrefs(
+		markdown,
+		maxGeneratedCapturePages + 1,
+	);
+	const linksTruncated = extractedLinks.length > maxGeneratedCapturePages;
 	const links = publicHrefs(
-		markdownLinkHrefs(markdown, maxGeneratedCapturePages),
+		extractedLinks.slice(0, maxGeneratedCapturePages),
 		result.finalUrl,
 		maxGeneratedCapturePages,
 	);
@@ -103,6 +108,7 @@ export function recordFromExtracted(
 	if (extracted.canonicalUrl) page.canonicalUrl = extracted.canonicalUrl;
 	if (title) page.title = title;
 	if (wasSeed) page.wasSeed = true;
+	if (linksTruncated) page.linksTruncated = true;
 	page.kind = kind;
 	return page;
 }

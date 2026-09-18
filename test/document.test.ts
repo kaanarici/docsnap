@@ -11,8 +11,26 @@ import {
 	malformedDocx,
 	resourceLimitDocx,
 	scannedPdf,
+	shortTextPdf,
 } from "./document-binaries.ts";
-import { setTestEnv, tempDir } from "./fixtures.ts";
+import { allowTestOrigin, tempDir } from "./fixtures.ts";
+
+test("ignores ambient native-library overrides", async () => {
+	const prior = process.env["NAPI_RS_NATIVE_LIBRARY_PATH"];
+	process.env["NAPI_RS_NATIVE_LIBRARY_PATH"] =
+		"/untrusted/missing-native-library.node";
+	try {
+		const fixture = documentFixtures.find((item) => item.path.endsWith(".csv"));
+		if (!fixture) throw new Error("CSV fixture is missing");
+		const record = await extractDocument(
+			fetchedDocument(fixture.bytes, fixture.path, fixture.mediaType),
+		);
+		expect(record).toMatchObject({ ok: true });
+	} finally {
+		if (prior === undefined) delete process.env["NAPI_RS_NATIVE_LIBRARY_PATH"];
+		else process.env["NAPI_RS_NATIVE_LIBRARY_PATH"] = prior;
+	}
+});
 
 test("converts real PDF, Office, CSV, and structured document bytes locally", async () => {
 	for (const fixture of documentFixtures) {
@@ -36,6 +54,14 @@ test("converts real PDF, Office, CSV, and structured document bytes locally", as
 		}
 	}
 }, 10_000);
+
+test("accepts short native PDF text without requiring OCR", async () => {
+	const record = await extractDocument(
+		fetchedDocument(shortTextPdf, "short.pdf", "application/pdf"),
+	);
+	expect(record.ok).toBe(true);
+	if (record.ok) expect(record.markdown).toContain("Short PDF text.");
+});
 
 test("keeps PDF inspection local and rejects scanned pages", async () => {
 	const originalFetch = globalThis.fetch;
@@ -126,7 +152,7 @@ test("captures a document URL through the normal corpus contract", async () => {
 	});
 	onTestFinished(() => server.stop(true));
 	const origin = `http://127.0.0.1:${server.port}`;
-	setTestEnv("DOCSNAP_ALLOW_TEST_HOST", origin);
+	allowTestOrigin(origin);
 	const result = await runPipeline(
 		buildPipelineConfig({
 			seedUrl: `${origin}/download`,

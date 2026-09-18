@@ -28,8 +28,14 @@ import {
 	redirectHopSchema,
 	siteAdapterNames,
 } from "../core/types.ts";
+import { isCurrentExtractorVersion } from "../extract/versions.ts";
 import { corpusGenerator, runFiles } from "./files.ts";
-import { corpusLimits, readBoundedCorpusFile } from "./read.ts";
+import {
+	type CorpusSnapshot,
+	corpusLimits,
+	readBoundedCorpusFile,
+	readCorpusSnapshot,
+} from "./read.ts";
 
 // A successful manifest record with everything the next run needs to reuse
 // or revalidate the page instead of extracting it again.
@@ -57,6 +63,7 @@ const priorPageSchema = z.object({
 	adapter: z.enum(siteAdapterNames).optional(),
 	aliases: z.array(z.string()).optional(),
 	links: z.array(z.string()).optional(),
+	linksTruncated: z.literal(true).optional(),
 	kind: z.enum(pageKinds).optional(),
 	byteSource: z.enum(byteSources).optional(),
 });
@@ -69,6 +76,7 @@ export type PriorState = {
 	reason?: "clean" | "missing_manifest" | "invalid_manifest" | "seed_mismatch";
 	seedUrl?: string;
 	records: PriorPage[];
+	outputs: Map<string, CorpusSnapshot>;
 	find(input: Parameters<typeof identityKeys>[0]): PriorPage | undefined;
 };
 
@@ -102,11 +110,11 @@ export async function loadPrior(config: PipelineConfig): Promise<PriorState> {
 			isJsonObject(summary) && isJsonString(summary["seedUrl"])
 				? summary["seedUrl"]
 				: undefined;
+		if (!priorMatchesSummary(summary, manifest.records, summarySeed)) {
+			throw new Error("manifest and summary disagree");
+		}
 		if (summarySeed && summarySeed !== config.seedUrl) {
 			return disabled("seed_mismatch", summarySeed);
-		}
-		if (!priorMatchesSummary(summary, manifest.records, config.seedUrl)) {
-			throw new Error("manifest and summary disagree");
 		}
 		return enabled(
 			manifest.records,
@@ -132,6 +140,7 @@ export function conditionalRequestForPrior(
 	const record = prior.find(input);
 	if (
 		!record ||
+		!isCurrentExtractorVersion(record.extractorVersion) ||
 		record.byteSource === "chrome" ||
 		(!record.etag && !record.lastModified)
 	) {
@@ -156,12 +165,18 @@ export async function recoverPriorPage(
 		lastModified?: string;
 		fetchedAt?: string;
 	},
+	outputs: Map<string, CorpusSnapshot>,
 ): Promise<PageSuccess | undefined> {
 	// The file holds Markdown after link rewriting, so only outputHash can
 	// verify it; contentHash and sourceHash are carried from the manifest.
 	const { outputHash, sourceHash, extractorVersion } = prior;
-	if (!outputHash || !sourceHash || !extractorVersion) return undefined;
-	const rendered = await readPriorOutput(config, prior.outputPath);
+	if (
+		!outputHash ||
+		!sourceHash ||
+		!isCurrentExtractorVersion(extractorVersion)
+	)
+		return undefined;
+	const rendered = await readPriorOutput(config, prior.outputPath, outputs);
 	if (!rendered) return undefined;
 	const markdown = markdownFromRendered(rendered);
 	if (hashContent(markdown) !== outputHash) return undefined;
@@ -174,7 +189,7 @@ export async function recoverPriorPage(
 	const recovered: PageSuccess = {
 		...record,
 		sourceHash,
-		extractorVersion,
+		extractorVersion: extractorVersion!,
 		links: record.links ?? [],
 		markdown,
 		fetchedAt:
@@ -188,13 +203,19 @@ export async function recoverPriorPage(
 export async function readPriorOutput(
 	config: OutputRoot,
 	outputPath: string,
+	outputs?: Map<string, CorpusSnapshot>,
 ): Promise<string | undefined> {
 	try {
-		return await readBoundedCorpusFile(
+		const existing = outputs?.get(outputPath);
+		if (existing && (await existing.isCurrent())) return existing.text;
+		outputs?.delete(outputPath);
+		const snapshot = await readCorpusSnapshot(
 			config.outDir,
 			outputPath,
 			corpusLimits.pageBytes,
 		);
+		outputs?.set(outputPath, snapshot);
+		return snapshot.text;
 	} catch {
 		return undefined;
 	}
@@ -206,6 +227,7 @@ function enabled(records: PriorPage[], reuseGenerated: boolean): PriorState {
 		enabled: true,
 		reuseGenerated,
 		records,
+		outputs: new Map(),
 		find: (input) => findPrior(index, input),
 	};
 }
@@ -219,6 +241,7 @@ function disabled(
 		reuseGenerated: false,
 		reason,
 		records: [],
+		outputs: new Map(),
 		find: () => undefined,
 	};
 	if (seedUrl) prior.seedUrl = seedUrl;
@@ -245,12 +268,13 @@ function parsePriorManifest(text: string, config: PipelineConfig) {
 function priorMatchesSummary(
 	summary: JsonValue,
 	records: PriorPage[],
-	seedUrl: string,
+	seedUrl: string | undefined,
 ): boolean {
 	if (
 		!isJsonObject(summary) ||
 		!isJsonNumber(summary["written"]) ||
 		summary["written"] !== records.length ||
+		!seedUrl ||
 		summary["seedUrl"] !== seedUrl
 	)
 		return false;
