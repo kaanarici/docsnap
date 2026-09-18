@@ -1,5 +1,6 @@
 import { maxGeneratedCapturePages } from "../core/config.ts";
 import { InputError } from "../core/input-error.ts";
+import type { ReadOptions } from "../core/read.ts";
 import type { CaptureOptions, MapOptions, RefreshOptions } from "../index.ts";
 
 const timeoutFlagHelp =
@@ -10,6 +11,7 @@ const renderFlagHelp =
 const usage = `Usage:
   docsnap <url> [flags]
   docsnap capture <url> [flags]
+  docsnap read <url> [flags]
   docsnap map <url> [flags]
   docsnap refresh <corpus-dir> [flags]
 
@@ -28,7 +30,19 @@ Flags:
   -v, --version             show version
   -h, --help                show help
 
-Run "docsnap map --help" or "docsnap refresh --help" for subcommand flags.`;
+Run "docsnap read --help", "docsnap map --help", or "docsnap refresh --help" for subcommand flags.`;
+
+const readUsage = `Usage:
+  docsnap read <url> [flags]
+
+Returns Markdown on stdout without saving a corpus. Source and warnings go to stderr.
+
+Flags:
+  --json                    return content, source metadata, sections, links, and images as JSON
+  --section <id>            read one heading and its subsections; IDs appear in --json
+  ${timeoutFlagHelp}
+  ${renderFlagHelp}
+  --user-agent <value>      custom User-Agent`;
 
 const mapUsage = `Usage:
   docsnap map <url> [flags]
@@ -55,12 +69,14 @@ Flags:
 
 type ParsedArgs =
 	| { kind: "run"; run: CaptureOptions }
+	| { kind: "read"; read: ReadOptions; json: boolean }
 	| { kind: "map"; map: MapOptions }
 	| { kind: "refresh"; refresh: RefreshOptions }
 	| { kind: "help"; help: string }
 	| { kind: "version"; version: true };
 
 export function parseArgs(argv: string[]): ParsedArgs {
+	if (argv[0] === "read") return parseReadArgs(argv.slice(1));
 	if (argv[0] === "map") return parseMapArgs(argv.slice(1));
 	if (argv[0] === "refresh") return parseRefreshArgs(argv.slice(1));
 	if (argv.length === 0 || argv.includes("-h") || argv.includes("--help"))
@@ -105,6 +121,30 @@ export function parseArgs(argv: string[]): ParsedArgs {
 	if (run.page && (run.include?.length || run.exclude?.length))
 		throw new InputError("--page cannot be combined with path filters");
 	return { kind: "run", run };
+}
+
+function parseReadArgs(argv: string[]): ParsedArgs {
+	if (argv.includes("-h") || argv.includes("--help"))
+		return { kind: "help", help: readUsage };
+	const read: ReadOptions = { url: "" };
+	let json = false;
+	for (let i = 0; i < argv.length; i++) {
+		const arg = argv[i]!;
+		if (arg === "--json") json = true;
+		else if (arg === "--section") read.section = readValue(argv, ++i, arg);
+		else if (arg === "--timeout")
+			read.timeoutMs = readTimeoutMs(argv, ++i, arg);
+		else if (arg === "--user-agent") read.userAgent = readValue(argv, ++i, arg);
+		else if (arg === "--render") read.render = true;
+		else if (!arg.startsWith("-") && !read.url) read.url = arg;
+		else throw new InputError(`Unknown read argument: ${arg}`);
+	}
+	if (!read.url)
+		throw new InputError(
+			"Missing URL",
+			"Pass a public URL, for example: docsnap read https://react.dev/reference",
+		);
+	return { kind: "read", read, json };
 }
 
 function parseMapArgs(argv: string[]): ParsedArgs {

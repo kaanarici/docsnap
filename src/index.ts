@@ -23,6 +23,7 @@ import {
 	summaryOutcome,
 } from "./report/summary.ts";
 
+export { type ReadOptions, type ReadResult, readPage } from "./core/read.ts";
 export type {
 	DiscoverySource,
 	FailureKind,

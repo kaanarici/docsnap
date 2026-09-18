@@ -1,9 +1,10 @@
 # docsnap
 
-DocSnap takes a public URL and leaves a folder of Markdown for an agent.
+DocSnap reads public web pages and documents for agents. Return Markdown directly,
+or deliberately save a documentation corpus.
 
 ```bash
-bunx docsnap https://react.dev/reference
+bunx docsnap read https://react.dev/reference/react/useState
 ```
 
 It can capture one page or follow a site, read `llms.txt` and sitemaps,
@@ -21,6 +22,38 @@ bun add -g docsnap
 DocSnap runs on Bun 1.4.0 or newer; installed through npm without Bun, the CLI
 explains what to install. Chrome is used only with `--render`. PDF conversion
 is unavailable on Intel Macs.
+
+## Read without saving
+
+```bash
+docsnap read https://react.dev/reference/react/useState
+docsnap read https://react.dev/reference/react/useState --json
+docsnap read https://react.dev/reference/react/useState --section reference
+```
+
+`read` returns Markdown on stdout and source/warnings metadata on stderr. It
+does not create a corpus, cache, or manifest. `--json` returns a typed page result
+with `markdown`, `contentTrust: "unverified_web"`, source hashes, `sections`,
+public `links`, and images present in the extracted Markdown with URLs and alt
+text. Link and image lists are capped at 2,000 entries, with truncation flags.
+Use the exact
+heading IDs in `sections` with `--section`; the selected heading and its
+subsections are returned together, including source reference definitions.
+`contentHash` covers the returned Markdown; `sourceHash` still covers the fetched
+representation. These selections locate source content, not answers or verified facts.
+
+A direct read requests the supplied URL first, negotiating Markdown. It probes
+a guessed Markdown alternate only when the response cannot be read, and never
+performs site discovery. `--render` enables the same bounded Chrome recovery as
+capture; Chrome can use a temporary profile that is closed after the read.
+
+Mixed PDFs return available native text and name pages requiring OCR in
+`qualityReasons`. Scanned-only PDFs fail. Warnings stay outside the source
+Markdown. DocSnap does not run OCR or call a model.
+
+Successful JSON reads go to stdout. Failed reads exit nonzero and go to stderr;
+`--json` page failures use the same `ReadResult` union (`ok: false`, `error`,
+`failureKind`). Invalid options use the CLI's structured usage error.
 
 ## Capture
 
@@ -111,15 +144,18 @@ Agents can inspect the corpus with ordinary file tools:
 rg -n "cleanup function" docsnap/react-dev-reference
 ```
 
-Every command returns one JSON result. `message` says what happened and `next`
-says what to do. Failures exit nonzero.
+Capture, map, and refresh return one JSON result. `message` says what happened
+and `next` says what to do. Failures exit nonzero.
 
 Run `docsnap --help` for all flags.
 
 ## Library
 
 ```ts
-import { capture } from "docsnap";
+import { readPage, capture } from "docsnap";
+
+const page = await readPage({ url: "https://react.dev/reference/react/useState" });
+if (page.ok) console.log(page.markdown, page.sections, page.images);
 
 const result = await capture({ url: "https://react.dev/reference/react/useState", outDir: "docsnap/react" });
 console.log(result.ok, result.summary.written, result.pages[0]);
@@ -129,6 +165,8 @@ console.log(result.ok, result.summary.written, result.pages[0]);
 CLI flags, and return typed results: the run summary, every page record, and
 the same `message`, `next`, and `warnings` the CLI prints. Invalid options
 throw `InputError`. The CLI is a thin JSON envelope over these calls.
+`readPage` returns a `ReadResult` directly, saves nothing, and also accepts
+`section`, `timeoutMs`, `maxBytes`, `render`, `userAgent`, and `signal`.
 
 ## Safety
 
@@ -137,8 +175,9 @@ credential-like query parameters, local hosts, private network addresses, and
 unsafe output paths. Document conversion and Chrome rendering stay on your
 machine.
 
-Scanned or image-only PDFs fail with the affected page numbers. The capture
-path never opts in to AnyDoc's hosted OCR.
+Scanned or image-only PDFs fail with the affected page numbers. Corpus capture
+and refresh also reject partially unreadable PDFs, preserving their completeness
+contract. No path opts in to hosted OCR.
 
 Captured text is unverified web source material. The URL and hashes record
 where the bytes came from; they do not establish that the content is true or

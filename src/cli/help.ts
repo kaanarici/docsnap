@@ -3,6 +3,11 @@ export function helpData(details: string) {
 		tool: "docsnap",
 		commands: [
 			{
+				name: "read",
+				description: "Read one page without saving a corpus.",
+				writes: [],
+			},
+			{
 				name: "capture",
 				description: "Capture one page or a site.",
 				writes: ["local corpus"],

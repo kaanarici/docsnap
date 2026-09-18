@@ -5,11 +5,7 @@ import type {
 	PipelineConfig,
 	PipelineResult,
 } from "../core/types.ts";
-import {
-	type ChromiumRenderer,
-	type ChromiumRenderResult,
-	openChromiumRenderer,
-} from "./chromium.ts";
+import type { ChromiumRenderer, ChromiumRenderResult } from "./chromium.ts";
 
 export const maxConsecutiveRenderMisses = 3;
 
@@ -124,6 +120,7 @@ export function chromeRunSummary(
 async function ensureChrome(session: ChromeSession, config: PipelineConfig) {
 	if (session.unavailable || session.stopReason) return false;
 	if (session.browser) return true;
+	const { openChromiumRenderer } = await import("./chromium.ts");
 	const opened = await openChromiumRenderer(config);
 	if (!opened.ok) {
 		session.attempted++;

@@ -2,7 +2,7 @@ import { describe, expect, onTestFinished, test } from "bun:test";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { rejectFilteredFinal } from "../src/core/capture.ts";
+import { rejectFilteredFinal } from "../src/core/page.ts";
 import { runPipeline } from "../src/core/pipeline.ts";
 import {
 	type Cookie,

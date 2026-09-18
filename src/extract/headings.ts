@@ -1,3 +1,4 @@
+import { markdownReferenceDefinitions } from "../core/markdown.ts";
 import type { PageSection } from "../core/types.ts";
 
 // Heading ids make fragment links resolvable inside the corpus. An id comes
@@ -107,7 +108,40 @@ export function annotateHeadings(
 }
 
 export function sectionsOf(markdown: string): PageSection[] {
-	const sections: PageSection[] = [];
+	return sectionBlocks(markdown).map((block) => block.section);
+}
+
+export function sectionMarkdown(
+	markdown: string,
+	id: string,
+): string | undefined {
+	const blocks = sectionBlocks(markdown);
+	const start = blocks.findIndex((block) => block.section.id === id);
+	if (start < 0) return undefined;
+	const level = blocks[start]!.section.level;
+	let end = start + 1;
+	while (end < blocks.length && blocks[end]!.section.level > level) end++;
+	const selected = blocks
+		.slice(start, end)
+		.map((block) => block.markdown)
+		.join("\n")
+		.trimEnd();
+	const content: string[] = [];
+	let cursor = 0;
+	for (const definition of markdownReferenceDefinitions(selected)) {
+		content.push(selected.slice(cursor, definition.start));
+		cursor = definition.end;
+	}
+	content.push(selected.slice(cursor));
+	const definitions = markdownReferenceDefinitions(markdown);
+	return [
+		content.join("").trimEnd(),
+		...definitions.map((definition) => definition.text),
+	].join("\n\n");
+}
+
+function sectionBlocks(markdown: string) {
+	const sections: Array<{ section: PageSection; markdown: string }> = [];
 	let current: PageSection | undefined;
 	let buffer: string[] = [];
 	let fence: { marker: string; length: number } | undefined;
@@ -115,13 +149,16 @@ export function sectionsOf(markdown: string): PageSection[] {
 		const text = buffer.join("\n");
 		if (current) {
 			current.tokens = estimateTokens(text);
-			sections.push(current);
+			sections.push({ section: current, markdown: text });
 		} else if (text.trim()) {
 			sections.push({
-				heading: "",
-				id: "",
-				level: 0,
-				tokens: estimateTokens(text),
+				section: {
+					heading: "",
+					id: "",
+					level: 0,
+					tokens: estimateTokens(text),
+				},
+				markdown: text,
 			});
 		}
 		buffer = [];

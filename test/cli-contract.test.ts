@@ -82,6 +82,7 @@ test("describes every command in one JSON help response", async () => {
 		},
 	});
 	expect(result.data.commands).toMatchObject([
+		{ name: "read", writes: [] },
 		{ name: "capture" },
 		{ name: "map", writes: [] },
 		{ name: "refresh" },

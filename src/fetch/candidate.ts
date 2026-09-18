@@ -109,8 +109,17 @@ export async function fetchCandidate(
 			}
 		}
 	}
+	return fetchNegotiated(item.url, config, conditional, allowUrl);
+}
+
+export async function fetchNegotiated(
+	url: string,
+	config: PipelineConfig,
+	conditional?: ConditionalRequest,
+	allowUrl?: FetchUrlGate,
+): Promise<FetchResult> {
 	let result = await fetchText(
-		item.url,
+		url,
 		config,
 		preferredMarkdownAccept,
 		conditional,
@@ -123,13 +132,7 @@ export async function fetchCandidate(
 		isMarkdownLike(result) &&
 		!hasMarkdownBody(result.body)
 	) {
-		result = await fetchText(
-			item.url,
-			config,
-			undefined,
-			conditional,
-			allowUrl,
-		);
+		result = await fetchText(url, config, undefined, conditional, allowUrl);
 	}
 	return result;
 }

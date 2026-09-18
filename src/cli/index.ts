@@ -42,6 +42,11 @@ export async function runCli(argv: string[]): Promise<void> {
 			await runMap(parsed.map, cancellation.signal);
 			return;
 		}
+		if (parsed.kind === "read") {
+			const { runRead } = await import("./read.ts");
+			await runRead(parsed.read, parsed.json, cancellation.signal);
+			return;
+		}
 		const { runCapture, runRefresh } = await import("./capture.ts");
 		if (parsed.kind === "refresh") {
 			await runRefresh(parsed.refresh, cancellation.signal);

@@ -27,6 +27,77 @@ export function markdownLinkHrefs(markdown: string, limit?: number): string[] {
 	return hrefs;
 }
 
+export function markdownImages(
+	markdown: string,
+	limit?: number,
+): Array<{ url: string; alt: string }> {
+	const images: Array<{ url: string; alt: string }> = [];
+	if (limit !== undefined && limit <= 0) return images;
+	const references = new Map<string, string>();
+	for (const { text: block } of markdownReferenceDefinitions(markdown)) {
+		const match = block.match(/^ {0,3}\[([^\]\n]+)\]:\s*([\s\S]*)$/);
+		if (!match || match[1]!.startsWith("^")) continue;
+		const value = `${match[2]!.trim()})`;
+		const destination = markdownDestination(value, 0);
+		const label = referenceLabel(match[1]!);
+		if (destination && !references.has(label))
+			references.set(
+				label,
+				parsedDestination(value.slice(0, destination.hrefEnd)),
+			);
+	}
+	for (const link of markdownLinkSpans(markdown, references)) {
+		if (!isImage(markdown, link.start)) continue;
+		images.push({ url: link.href, alt: link.text });
+		if (limit !== undefined && images.length >= limit) break;
+	}
+	return images;
+}
+
+export function markdownReferenceDefinitions(markdown: string) {
+	const definitions: Array<{ text: string; start: number; end: number }> = [];
+	const code = codeRegions(markdown);
+	let codeIndex = 0;
+	let consumed = 0;
+	for (const match of markdown.matchAll(/^ {0,3}\[[^\]\n]+\]:[^\n]*/gm)) {
+		const start = match.index;
+		if (start < consumed) continue;
+		while (codeIndex < code.length && code[codeIndex]!.end <= start)
+			codeIndex++;
+		if (code[codeIndex] && code[codeIndex]!.start <= start) continue;
+		let end = start + match[0].length;
+		let next = end + 1;
+		const footnote = /^ {0,3}\[\^/.test(match[0]);
+		let needsDestination = /^ {0,3}\[[^\]]+\]:\s*$/.test(match[0]);
+		while (next < markdown.length) {
+			const lineEnd = markdown.indexOf("\n", next);
+			const boundary = lineEnd < 0 ? markdown.length : lineEnd;
+			const line = markdown.slice(next, boundary);
+			if (!line.trim()) {
+				next = boundary + 1;
+				continue;
+			}
+			if (
+				footnote
+					? !/^(?: {4}|\t)/.test(line)
+					: !/^[\t ]+\S/.test(line) ||
+						(!needsDestination && !/^[\t ]+["'(]/.test(line))
+			)
+				break;
+			end = boundary;
+			next = boundary + 1;
+			needsDestination = false;
+		}
+		definitions.push({ text: markdown.slice(start, end), start, end });
+		consumed = end;
+	}
+	return definitions;
+}
+
+function referenceLabel(value: string) {
+	return value.trim().replace(/\s+/g, " ").toLowerCase();
+}
+
 export function markdownLinkCount(markdown: string): number {
 	let count = 0;
 	for (const link of markdownLinkSpans(markdown)) {
@@ -49,7 +120,10 @@ export function replaceMarkdownLinks(
 	return cursor === 0 ? markdown : out + markdown.slice(cursor);
 }
 
-function* markdownLinkSpans(markdown: string): Generator<MarkdownLink> {
+function* markdownLinkSpans(
+	markdown: string,
+	references?: ReadonlyMap<string, string>,
+): Generator<MarkdownLink> {
 	const code = codeRegions(markdown);
 	let index = 0;
 	let regionIndex = 0;
@@ -68,7 +142,28 @@ function* markdownLinkSpans(markdown: string): Generator<MarkdownLink> {
 		const textEnd = findUnescaped(markdown, "]", start + 1);
 		if (textEnd === -1) break;
 		if (markdown[textEnd + 1] !== "(") {
-			index = textEnd + 1;
+			let end = textEnd + 1;
+			let label = markdown.slice(start + 1, textEnd);
+			if (markdown[end] === "[") {
+				const labelEnd = findUnescaped(markdown, "]", end + 1);
+				if (labelEnd === -1) {
+					index = end + 1;
+					continue;
+				}
+				label = markdown.slice(end + 1, labelEnd) || label;
+				end = labelEnd + 1;
+			}
+			const href = references?.get(referenceLabel(label));
+			if (href && isImage(markdown, start))
+				yield {
+					text: markdown.slice(start + 1, textEnd),
+					href,
+					suffix: "",
+					start,
+					end,
+					full: markdown.slice(start, end),
+				};
+			index = end;
 			continue;
 		}
 		const hrefStart = textEnd + 2;
@@ -77,7 +172,10 @@ function* markdownLinkSpans(markdown: string): Generator<MarkdownLink> {
 			continue;
 		}
 		const destination = markdownDestination(markdown, hrefStart);
-		if (!destination) break;
+		if (!destination) {
+			index = textEnd + 1;
+			continue;
+		}
 		const { hrefEnd, end } = destination;
 		yield {
 			text: markdown.slice(start + 1, textEnd),
@@ -113,6 +211,14 @@ function markdownDestination(markdown: string, start: number) {
 	let backslashes = 0;
 	for (let index = start; index < markdown.length; index++) {
 		const char = markdown[index]!;
+		if (index === start && char === "<") {
+			const close = markdown.indexOf(">", index + 1);
+			if (close < 0 || /[\r\n<]/.test(markdown.slice(index + 1, close)))
+				return undefined;
+			hrefEnd = close + 1;
+			index = close;
+			continue;
+		}
 		if (char === "\\") {
 			backslashes++;
 			continue;
@@ -140,6 +246,10 @@ function markdownDestination(markdown: string, start: number) {
 }
 
 function parsedDestination(value: string) {
+	if (value.startsWith("<") && value.endsWith(">"))
+		value = value
+			.slice(1, -1)
+			.replace(/\s/g, (char) => encodeURIComponent(char));
 	let out = "";
 	for (let index = 0; index < value.length; index++) {
 		let char = value[index]!;
@@ -193,6 +303,9 @@ function codeRegions(markdown: string): CodeRegion[] {
 				index = span;
 				continue;
 			}
+			do index++;
+			while (markdown[index] === "`");
+			continue;
 		}
 		if (char === "\n") lineStart = index + 1;
 		index++;
@@ -256,7 +369,6 @@ function inlineCodeSpan(markdown: string, start: number) {
 	while (markdown[start + openLength] === "`") openLength++;
 	let cursor = start + openLength;
 	while (cursor < markdown.length) {
-		if (markdown[cursor] === "\n") return undefined;
 		if (markdown[cursor] === "`") {
 			let run = 0;
 			while (markdown[cursor + run] === "`") run++;

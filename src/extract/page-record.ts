@@ -8,6 +8,7 @@ import type {
 	FetchedUrl,
 	FetchResult,
 	PageExtractor,
+	PageFailure,
 	PageKind,
 	PageRecord,
 } from "../core/types.ts";
@@ -157,7 +158,7 @@ export function failedRecord(
 	error: string,
 	failureKind: FailureKind = "extract",
 	wasSeed?: true,
-): PageRecord {
+): PageFailure {
 	const page: Extract<PageRecord, { ok: false }> = {
 		ok: false,
 		url: result.url,
@@ -181,7 +182,7 @@ export function failedRecord(
 	return page;
 }
 
-function publicHrefs(hrefs: string[], base: string, limit: number) {
+export function publicHrefs(hrefs: string[], base: string, limit: number) {
 	const links = new Set<string>();
 	for (const href of hrefs) {
 		try {

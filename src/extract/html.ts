@@ -54,9 +54,12 @@ type HtmlClass =
 	| { kind: "empty"; error: string }
 	| { kind: "blocked"; error: string };
 
+export type ExtractionOptions = { allowPartialDocuments?: boolean };
+
 export async function extractPage(
 	input: FetchedUrl,
 	observe?: (resources: PageResources) => void,
+	options?: ExtractionOptions,
 ): Promise<PageRecord> {
 	const { result, source, wasSeed } = input;
 	try {
@@ -68,7 +71,11 @@ export async function extractPage(
 				result.failureKind,
 				wasSeed,
 			);
-		if (result.document) return await extractDocument(input);
+		if (result.document)
+			return await extractDocument(
+				input,
+				options?.allowPartialDocuments === true,
+			);
 		if (shouldCheckFeedResponse(result) && isFeedResponse(result)) {
 			return failedRecord(
 				result,

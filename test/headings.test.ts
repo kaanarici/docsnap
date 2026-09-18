@@ -2,11 +2,16 @@ import { expect, onTestFinished, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { parseHTML } from "linkedom";
 import { buildPipelineConfig } from "../src/core/config.ts";
+import {
+	markdownImages,
+	markdownReferenceDefinitions,
+} from "../src/core/markdown.ts";
 import { runPipeline } from "../src/core/pipeline.ts";
 import {
 	annotateHeadings,
 	estimateTokens,
 	headingIdFor,
+	sectionMarkdown,
 	sectionsOf,
 	slugify,
 } from "../src/extract/headings.ts";
@@ -73,6 +78,23 @@ test("splits pages into sections with token estimates", () => {
 	expect(estimateTokens("Hello world.")).toBe(3);
 	expect(estimateTokens("configuration")).toBe(3);
 	expect(estimateTokens("a.b(c)")).toBe(6);
+});
+
+test("section reads preserve source reference precedence and literal code", () => {
+	const markdown =
+		"# First\n\n[Fig One]: ./correct.svg\n\n[^rule]: The original exception.\n\n# Second\n\n![Diagram][fig one] and text[^rule].\n\n```md\n[fig one]: ./wrong.svg\n```\n\n[fig one]: ./wrong.svg\n\n[^rule]: A conflicting exception.\n";
+	const selected = sectionMarkdown(markdown, "second")!;
+	expect(selected).toStartWith("# Second");
+	expect(selected).toContain("```md\n[fig one]: ./wrong.svg\n```");
+	expect(markdownImages(selected)).toEqual(markdownImages(markdown));
+	expect(markdownImages(selected)).toEqual([
+		{ url: "./correct.svg", alt: "Diagram" },
+	]);
+	expect(
+		markdownReferenceDefinitions(selected).map((definition) => definition.text),
+	).toEqual(
+		markdownReferenceDefinitions(markdown).map((definition) => definition.text),
+	);
 });
 
 test("takes heading ids from the element, its anchor, or its section", () => {
