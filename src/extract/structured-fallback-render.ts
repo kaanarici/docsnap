@@ -7,6 +7,7 @@ import {
 	isElement,
 	isLinkDominatedContainer,
 	linkText,
+	markTruncated,
 	maxBacktickRun,
 	maxCodeChars,
 	maxDirectChildScan,
@@ -48,6 +49,17 @@ export function inlineMarkdown(
 	let chars = 0;
 	const stack: Frame[] = [{ node: root }];
 	const atomicCheckpoints: InlineCheckpoint[] = [];
+	const appendInline = (
+		parts: string[],
+		value: string,
+		count: number,
+		atomic = false,
+	) => {
+		const next = pushInline(parts, value, count, atomic);
+		if (value && (next - count < value.length || next >= maxInlineChars))
+			markTruncated(budget);
+		return next;
+	};
 
 	while (
 		stack.length > 0 &&
@@ -59,20 +71,21 @@ export function inlineMarkdown(
 			if (frame.checkpoint) {
 				atomicCheckpoints.pop();
 				if (chars + frame.close.length > maxInlineChars) {
+					markTruncated(budget);
 					chunks.length = frame.checkpoint.chunks;
 					chars = frame.checkpoint.chars;
 					continue;
 				}
-				chars = pushInline(chunks, frame.close, chars, true);
+				chars = appendInline(chunks, frame.close, chars, true);
 				continue;
 			}
-			chars = pushInline(chunks, frame.close, chars);
+			chars = appendInline(chunks, frame.close, chars);
 			continue;
 		}
 		const node = frame.node;
 		if (!node) continue;
 		if (node.nodeType === textNode) {
-			chars = pushInline(
+			chars = appendInline(
 				chunks,
 				sanitizeText(collapseInlineWhitespace(node.textContent ?? "")),
 				chars,
@@ -82,7 +95,8 @@ export function inlineMarkdown(
 		if (!isElement(node)) continue;
 		if (
 			node !== root &&
-			(shouldSkipElement(node) || isLinkDominatedContainer(node))
+			(shouldSkipElement(node) ||
+				(!budget.strict && isLinkDominatedContainer(node)))
 		) {
 			continue;
 		}
@@ -90,14 +104,14 @@ export function inlineMarkdown(
 		if (options.skipDefinitionLists && tag === "dl") continue;
 		if (options.skipNestedLists && (tag === "ul" || tag === "ol")) continue;
 		if (tag === "br") {
-			chars = pushInline(chunks, "\n", chars);
+			chars = appendInline(chunks, "\n", chars);
 			continue;
 		}
 		const parent = node.parentNode;
 		if (tag === "code" && (!isElement(parent) || tagName(parent) !== "pre")) {
-			chars = pushInline(
+			chars = appendInline(
 				chunks,
-				inlineCode(collectText(node, maxInlineChars)),
+				inlineCode(collectText(node, maxInlineChars, {}, budget), budget),
 				chars,
 				true,
 			);
@@ -105,10 +119,10 @@ export function inlineMarkdown(
 		}
 		if (tag === "a") {
 			const text = linkText(
-				collectText(node, maxInlineChars, { spaceBlocks: true }),
+				collectText(node, maxInlineChars, { spaceBlocks: true }, budget),
 			);
 			const href = safeHref(node.getAttribute("href"), baseUrl);
-			chars = pushInline(
+			chars = appendInline(
 				chunks,
 				text && href ? `[${text}](${href})` : text,
 				chars,
@@ -122,24 +136,32 @@ export function inlineMarkdown(
 					? "*"
 					: "";
 		if (emphasis) {
-			if (chars + emphasis.length * 2 > maxInlineChars) continue;
+			if (chars + emphasis.length * 2 > maxInlineChars) {
+				markTruncated(budget);
+				continue;
+			}
 			const checkpoint = { chunks: chunks.length, chars };
 			atomicCheckpoints.push(checkpoint);
 			stack.push({ node, close: emphasis, checkpoint });
 			pushFrameChildren(stack, node, budget.maxVisits - budget.visits);
-			chars = pushInline(chunks, emphasis, chars, true);
+			chars = appendInline(chunks, emphasis, chars, true);
 			continue;
 		}
 		if (tag === "hr") {
-			chars = pushInline(chunks, "\n---\n", chars);
+			chars = appendInline(chunks, "\n---\n", chars);
 			continue;
 		}
 		if (tag === "pre") {
-			chars = pushInline(chunks, `\n${codeBlock(node)}\n`, chars, true);
+			chars = appendInline(
+				chunks,
+				`\n${codeBlock(node, budget)}\n`,
+				chars,
+				true,
+			);
 			continue;
 		}
 		if (tag === "img") {
-			chars = pushInline(chunks, imageMarkdown(node, baseUrl), chars, true);
+			chars = appendInline(chunks, imageMarkdown(node, baseUrl), chars, true);
 			continue;
 		}
 		if (voidTags.has(tag)) continue;
@@ -147,9 +169,10 @@ export function inlineMarkdown(
 	}
 	if (atomicCheckpoints.length > 0)
 		chunks.length = atomicCheckpoints[0]!.chunks;
+	if (stack.length || atomicCheckpoints.length) markTruncated(budget);
 	return tidyInline(chunks.join(""));
 }
-export function codeBlock(element: Element) {
+export function codeBlock(element: Element, budget?: VisitBudget) {
 	const source =
 		Array.from(element.children).find((child) => tagName(child) === "code") ??
 		element;
@@ -158,12 +181,18 @@ export function codeBlock(element: Element) {
 		languageToken(element) ||
 		adjacentCodeLanguage(element);
 	return codeBlockFromText(
-		collectText(source, maxCodeChars, { codeLines: true }),
+		collectText(source, maxCodeChars, { codeLines: true }, budget),
 		language,
+		budget,
 	);
 }
 
-export function codeBlockFromText(value: string, language = "") {
+export function codeBlockFromText(
+	value: string,
+	language = "",
+	budget?: VisitBudget,
+) {
+	if (value.length >= maxCodeChars) markTruncated(budget);
 	let body = stripLineNumberGutter(value.slice(0, maxCodeChars));
 	const stripPresentation =
 		!/^(?:html?|xml|svg|jsx|tsx|vue|svelte|astro)$/i.test(language.trim()) &&
@@ -228,10 +257,10 @@ export function renderTable(
 	].join("\n");
 }
 
-function inlineCode(value: string) {
+function inlineCode(value: string, budget: VisitBudget) {
 	const source = value.replace(/\r\n?/g, "\n").trim();
 	if (!source) return "";
-	const block = inlineCodeBlock(source);
+	const block = inlineCodeBlock(source, budget);
 	if (block) return `\n${block}\n`;
 	const code = source.replaceAll("\n", " ");
 	const fence = "`".repeat(Math.max(1, maxBacktickRun(code) + 1));
@@ -239,11 +268,11 @@ function inlineCode(value: string) {
 	return `${fence}${pad}${code}${pad}${fence}`;
 }
 
-function inlineCodeBlock(value: string) {
+function inlineCodeBlock(value: string, budget: VisitBudget) {
 	if (/^(?:\{|\[)\s/.test(value)) {
 		try {
 			const json = JSON.stringify(JSON.parse(value), null, 2);
-			return codeBlockFromText(json, "json");
+			return codeBlockFromText(json, "json", budget);
 		} catch {
 			return "";
 		}
@@ -251,7 +280,7 @@ function inlineCodeBlock(value: string) {
 	if (!/^(?:curl|gh|npm|yarn|pnpm|bun)\b/.test(value)) return "";
 	const code = value.replace(/ \\ (?=\S)/g, " \\\n  ");
 	return code.length >= 120 || code.includes("\n")
-		? codeBlockFromText(code, "bash")
+		? codeBlockFromText(code, "bash", budget)
 		: "";
 }
 
@@ -259,6 +288,7 @@ function collectText(
 	root: Element,
 	maxChars: number,
 	options: { codeLines?: boolean; spaceBlocks?: boolean } = {},
+	budget?: VisitBudget,
 ) {
 	const chunks: string[] = [];
 	let chars = 0;
@@ -297,6 +327,8 @@ function collectText(
 		}
 		pushFrameChildren(stack, node, 4_000 - visits);
 	}
+	if (stack.length || chars >= maxChars || visits >= 4_000)
+		markTruncated(budget);
 	return chunks.join("");
 }
 
@@ -371,7 +403,7 @@ function collectTableRows(table: Element, budget: VisitBudget) {
 		}
 		const inHead = frame.inHead || tag === "thead";
 		if (tag === "tr") {
-			const cells = directTableCells(element);
+			const cells = directTableCells(element, budget);
 			if (cells.invalid) invalid = true;
 			if (cells.cells.length > 0) {
 				rows.push({
@@ -385,6 +417,7 @@ function collectTableRows(table: Element, budget: VisitBudget) {
 		for (let index = children.length - 1; index >= 0; index--) {
 			if (frames >= maxTableFrames) {
 				invalid = true;
+				markTruncated(budget);
 				break;
 			}
 			const child = children[index];
@@ -395,14 +428,19 @@ function collectTableRows(table: Element, budget: VisitBudget) {
 		}
 	}
 
+	if (stack.length) markTruncated(budget);
 	return { invalid, rows };
 }
 
-function directTableCells(row: Element) {
+function directTableCells(row: Element, budget: VisitBudget) {
 	const cells: Element[] = [];
 	let invalid = false;
+	if (row.children.length > maxDirectChildScan) markTruncated(budget);
 	for (const child of Array.from(row.children).slice(0, maxDirectChildScan)) {
-		if (cells.length >= maxTableCells) return { cells, invalid: true };
+		if (cells.length >= maxTableCells) {
+			markTruncated(budget);
+			return { cells, invalid: true };
+		}
 		const tag = tagName(child);
 		if (tag !== "td" && tag !== "th") continue;
 		if (

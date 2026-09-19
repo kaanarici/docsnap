@@ -80,7 +80,7 @@ export function annotateHeadings(
 	markdown: string,
 	explicit?: ReadonlyMap<string, string>,
 ): string {
-	const used = new Set<string>();
+	const used = new Map<string, number>();
 	let fence: { marker: string; length: number } | undefined;
 	return markdown
 		.split("\n")
@@ -216,10 +216,12 @@ function closesFence(
 	);
 }
 
-function uniqueId(wanted: string, used: Set<string>) {
+function uniqueId(wanted: string, used: Map<string, number>) {
 	let id = wanted;
-	for (let suffix = 2; used.has(id); suffix++) id = `${wanted}-${suffix}`;
-	used.add(id);
+	let suffix = used.get(wanted) ?? 1;
+	while (used.has(id)) id = `${wanted}-${++suffix}`;
+	used.set(wanted, suffix);
+	used.set(id, 1);
 	return id;
 }
 

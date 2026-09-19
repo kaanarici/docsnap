@@ -17,7 +17,12 @@ export type VisitBudget = {
 	visits: number;
 	maxVisits: number;
 	truncated?: boolean;
+	strict?: boolean;
 };
+
+export function markTruncated(budget?: VisitBudget) {
+	if (budget?.strict) budget.truncated = true;
+}
 
 export function takeVisit(budget: VisitBudget) {
 	if (budget.visits >= budget.maxVisits) {
@@ -186,12 +191,10 @@ export function pushNodeChildren(
 ) {
 	let pushed = 0;
 	for (
-		let index = element.childNodes.length - 1;
-		index >= 0 && pushed < limit;
-		index--
+		let child = element.lastChild;
+		child && pushed < limit;
+		child = child.previousSibling
 	) {
-		const child = element.childNodes[index];
-		if (!child) continue;
 		stack.push(child);
 		pushed++;
 	}

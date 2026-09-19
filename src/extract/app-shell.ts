@@ -56,31 +56,32 @@ export function isRecoverableAppShell(html: string, dom?: Document): boolean {
 			document.querySelector(appShellDom.mount) ??
 			document.querySelector(appShellDom.primary) ??
 			document.body;
-		const text = shellText(primary);
+		if (hasShellText(primary, 500)) return false;
 		const meaningful = Array.from(
 			primary?.querySelectorAll(appShellDom.meaningful) ?? [],
-		).some((node) => shellText(node).length > 0);
-		return text.length < 500 && !meaningful;
+		).some((node) => hasShellText(node, 1));
+		return !meaningful;
 	} catch {
 		return false;
 	}
 }
 
-function shellText(root: Node | undefined | null) {
-	if (!root) return "";
-	const chunks: string[] = [];
+function hasShellText(root: Node | undefined | null, minLength: number) {
+	if (!root) return false;
+	let text = "";
 	const stack: Node[] = [root];
 	while (stack.length > 0) {
 		const node = stack.pop()!;
-		if (node.nodeType === 3) chunks.push(node.textContent ?? "");
-		else if (!/^(?:script|style|noscript)$/i.test(node.nodeName)) {
-			for (let index = node.childNodes.length - 1; index >= 0; index--) {
-				const child = node.childNodes[index];
-				if (child) stack.push(child);
+		if (node.nodeType === 3) {
+			text = (text + (node.textContent ?? "")).replace(/\s+/g, " ").trimStart();
+			if (text.trimEnd().length >= minLength) return true;
+		} else if (!/^(?:script|style|noscript)$/i.test(node.nodeName)) {
+			for (let child = node.lastChild; child; child = child.previousSibling) {
+				stack.push(child);
 			}
 		}
 	}
-	return whitespaceKey(chunks.join(""));
+	return false;
 }
 
 export function blockedAccessError(

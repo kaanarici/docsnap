@@ -40,6 +40,7 @@ Returns Markdown on stdout without saving a corpus. Source and warnings go to st
 Flags:
   --json                    return content, source metadata, sections, links, and images as JSON
   --section <id>            read one heading and its subsections; IDs appear in --json
+  --fragment <id>           read an exact HTML definition, list item, heading, or section
   ${timeoutFlagHelp}
   ${renderFlagHelp}
   --user-agent <value>      custom User-Agent`;
@@ -132,6 +133,7 @@ function parseReadArgs(argv: string[]): ParsedArgs {
 		const arg = argv[i]!;
 		if (arg === "--json") json = true;
 		else if (arg === "--section") read.section = readValue(argv, ++i, arg);
+		else if (arg === "--fragment") read.fragment = readValue(argv, ++i, arg);
 		else if (arg === "--timeout")
 			read.timeoutMs = readTimeoutMs(argv, ++i, arg);
 		else if (arg === "--user-agent") read.userAgent = readValue(argv, ++i, arg);
@@ -144,6 +146,8 @@ function parseReadArgs(argv: string[]): ParsedArgs {
 			"Missing URL",
 			"Pass a public URL, for example: docsnap read https://react.dev/reference",
 		);
+	if (read.section !== undefined && read.fragment !== undefined)
+		throw new InputError("--section and --fragment are mutually exclusive");
 	return { kind: "read", read, json };
 }
 

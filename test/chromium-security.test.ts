@@ -1,6 +1,11 @@
 import { expect, test } from "bun:test";
 import type { JsonObject } from "../src/core/json.ts";
+import { inspectPage, recoverShell } from "../src/core/page.ts";
 import { type BrowserView, ChromiumRenderer } from "../src/render/chromium.ts";
+import {
+	closeChromeSession,
+	createChromeSession,
+} from "../src/render/session.ts";
 import { allowTestOrigin, okFetch, testConfig } from "./fixtures.ts";
 
 type Call = {
@@ -51,6 +56,37 @@ test("does not install process signal handlers", async () => {
 		expect(process.listeners("SIGTERM")).toEqual([...before]);
 	} finally {
 		await renderer.close();
+	}
+});
+
+test("rendered fragment failures replace the original app-shell error", async () => {
+	const url = "https://docs.example.com/guide";
+	const config = testConfig("unused", { seedUrl: url, render: true });
+	const options = { fragment: "missing" };
+	const inspection = await inspectPage(
+		{
+			source: "seed",
+			wasSeed: true,
+			result: okFetch(
+				url,
+				'<html><body><div id="app"></div><script>load()</script></body></html>',
+			),
+		},
+		config,
+		options,
+	);
+	expect(inspection.shell).toBeDefined();
+	const session = createChromeSession();
+	session.browser = new ChromiumRenderer(new FakeView(url), config);
+	try {
+		await recoverShell(inspection, config, session, options);
+		expect(inspection.record).toMatchObject({
+			ok: false,
+			failureKind: "extract",
+			error: "Fragment not found: missing",
+		});
+	} finally {
+		await closeChromeSession(session);
 	}
 });
 

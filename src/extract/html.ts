@@ -28,6 +28,7 @@ import {
 } from "./content.ts";
 import { parseWithDefuddle } from "./defuddle.ts";
 import { extractDocument } from "./document.ts";
+import { extractFragment } from "./fragment.ts";
 import { headingIdMap } from "./headings.ts";
 import {
 	type ExtractedBody,
@@ -54,7 +55,10 @@ type HtmlClass =
 	| { kind: "empty"; error: string }
 	| { kind: "blocked"; error: string };
 
-export type ExtractionOptions = { allowPartialDocuments?: boolean };
+export type ExtractionOptions = {
+	allowPartialDocuments?: boolean;
+	fragment?: string;
+};
 
 export async function extractPage(
 	input: FetchedUrl,
@@ -71,6 +75,8 @@ export async function extractPage(
 				result.failureKind,
 				wasSeed,
 			);
+		if (options?.fragment !== undefined && result.document)
+			throw new Error("Fragment selection requires source HTML");
 		if (result.document)
 			return await extractDocument(
 				input,
@@ -88,9 +94,16 @@ export async function extractPage(
 
 		const textAsset = isStructuredTextAsset(result) || isCodeTextAsset(result);
 		const markdownLike = isMarkdownLike(result);
+		if (options?.fragment !== undefined && (textAsset || markdownLike))
+			throw new Error(
+				"Fragment selection requires source HTML; Markdown heading IDs are not source fragments",
+			);
 		const document =
 			textAsset || markdownLike ? undefined : parseHTML(result.body).document;
-		const resources = discoverFetchedResources(result, document);
+		const resources: PageResources =
+			options?.fragment === undefined
+				? discoverFetchedResources(result, document)
+				: { links: [] };
 		observe?.(resources);
 		const { links } = resources;
 		const withLinks = (record: PageRecord): PageRecord => {
@@ -121,6 +134,25 @@ export async function extractPage(
 		}
 		if (classified.kind === "empty") {
 			return failedRecord(result, source, classified.error, "empty", wasSeed);
+		}
+		if (options?.fragment !== undefined && classified.kind !== "app-shell") {
+			const fragment = extractFragment(
+				document,
+				options.fragment,
+				result.finalUrl,
+			);
+			const extracted: ExtractedBody = {
+				...fragment,
+				extractor: "structured",
+			};
+			const title = documentTitle(document);
+			if (title) extracted.title = title;
+			const canonical = resolveCanonical(
+				document.querySelector('link[rel="canonical"]')?.getAttribute("href"),
+				result.finalUrl,
+			);
+			if (canonical) extracted.canonicalUrl = canonical;
+			return recordFromExtracted(input, extracted, classified.kind);
 		}
 
 		const extracted = await extractBody(result, document, classified.kind);

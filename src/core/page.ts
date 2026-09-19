@@ -102,7 +102,8 @@ export async function recoverShell(
 	);
 	if (!record.ok) {
 		session.misses++;
-		if (!page.result.ok) inspection.record = record;
+		if (!page.result.ok || options?.fragment !== undefined)
+			inspection.record = record;
 		return;
 	}
 	session.recovered++;

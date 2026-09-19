@@ -47,6 +47,32 @@ a guessed Markdown alternate only when the response cannot be read, and never
 performs site discovery. `--render` enables the same bounded Chrome recovery as
 capture; Chrome can use a temporary profile that is closed after the read.
 
+When you already have a source link with an HTML fragment, `--fragment` reads
+that exact item without saving a page:
+
+```bash
+docsnap read https://www.postgresql.org/docs/current/sql-createtable.html \
+  --fragment SQL-CREATETABLE-PARMS-ON-COMMIT
+docsnap read https://www.sqlite.org/limits.html --fragment max_variable_number --json
+```
+
+Use the exact source ID, without `#`. This requests HTML and supports definition
+terms with all following descriptions, list items (including an empty anchor
+immediately before one), sibling heading sections, and `section`/`article`
+containers. Nested options stay together. The JSON `selection` metadata names
+the fragment, boundary kind, and enclosing heading/term labels. Text output puts
+that metadata on stderr. `sourceHash` covers the complete fetched representation;
+`contentHash`, links, and images describe the selected output.
+
+This is source navigation, not an answer or a completeness claim about a topic.
+Surrounding qualifiers, related sections, and linked footnotes may be outside
+the selected item; follow those links or read the full page when needed. Unknown,
+duplicate, hidden, or unsupported targets (including IDs inside tables) fail
+explicitly. Markdown and document responses do not support source fragments.
+URL hashes are not interpreted as selections. `--fragment` and `--section` are
+mutually exclusive. This first version expects an ID from an existing source
+link; it does not discover or rank fragment choices.
+
 Mixed PDFs return available native text and name pages requiring OCR in
 `qualityReasons`. Scanned-only PDFs fail. Warnings stay outside the source
 Markdown. DocSnap does not run OCR or call a model.

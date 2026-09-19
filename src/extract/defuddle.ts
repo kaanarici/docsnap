@@ -1,5 +1,3 @@
-import { Defuddle } from "defuddle/node";
-
 export type DefuddleParse = {
 	content: string;
 	title: string;
@@ -18,6 +16,7 @@ export async function parseWithDefuddle(
 		}
 	});
 	try {
+		const { Defuddle } = await import("defuddle/node");
 		const parsed = await Defuddle(document, url, {
 			markdown: true,
 			useAsync: false,

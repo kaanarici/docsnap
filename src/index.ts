@@ -27,6 +27,7 @@ export { type ReadOptions, type ReadResult, readPage } from "./core/read.ts";
 export type {
 	DiscoverySource,
 	FailureKind,
+	FragmentSelection,
 	PageExtractor,
 	PageFailure,
 	PageKind,

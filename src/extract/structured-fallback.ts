@@ -14,6 +14,7 @@ import {
 	isHeading,
 	isLinkDominatedContainer,
 	isThemeImageTwin,
+	markTruncated,
 	maxDirectChildScan,
 	maxListDepth,
 	maxListItems,
@@ -100,10 +101,14 @@ function markdownStats(markdown: string) {
 	return { linked, text: countTextChars(text) };
 }
 
-function serializeRoot(root: Element, baseUrl: string) {
+export function serializeRoot(root: Element, baseUrl: string, strict = false) {
 	const blocks: string[] = [];
 	const output: OutputState = { chars: 0, truncated: false };
-	const budget: VisitBudget = { visits: 0, maxVisits: maxSerializeVisits };
+	const budget: VisitBudget = {
+		visits: 0,
+		maxVisits: maxSerializeVisits,
+		strict,
+	};
 	const stack: Node[] = [root];
 
 	while (stack.length > 0 && takeVisit(budget)) {
@@ -119,7 +124,8 @@ function serializeRoot(root: Element, baseUrl: string) {
 		if (!isElement(node)) continue;
 		if (
 			node !== root &&
-			(shouldSkipElement(node) || isLinkDominatedContainer(node))
+			(shouldSkipElement(node) ||
+				(!budget.strict && isLinkDominatedContainer(node)))
 		) {
 			continue;
 		}
@@ -139,7 +145,9 @@ function serializeRoot(root: Element, baseUrl: string) {
 	}
 
 	return {
-		markdown: dropStandaloneChromeBlocks(blocks).join("\n\n"),
+		markdown: (strict ? blocks : dropStandaloneChromeBlocks(blocks)).join(
+			"\n\n",
+		),
 		truncated:
 			output.truncated ||
 			budget.truncated === true ||
@@ -185,7 +193,7 @@ function commonBlock(
 	budget: VisitBudget,
 ) {
 	if (tag === "p") return inlineMarkdown(element, baseUrl, budget);
-	if (tag === "pre") return codeBlock(element);
+	if (tag === "pre") return codeBlock(element, budget);
 	if (tag === "table") return renderTable(element, baseUrl, budget);
 	if (tag === "blockquote")
 		return quoteBlock(inlineMarkdown(element, baseUrl, budget));
@@ -201,12 +209,14 @@ function renderDefinitionList(
 	const lines: string[] = [];
 	const stack: Node[] = [];
 	const ddHasTerm = new Map<Element, boolean>();
+	if (list.childNodes.length > maxDirectChildScan) markTruncated(budget);
 	pushNodeChildren(stack, list, maxDirectChildScan);
 	while (stack.length > 0 && lines.length < maxListItems && takeVisit(budget)) {
 		const child = stack.pop()!;
 		if (!isElement(child)) continue;
 		const tag = tagName(child);
 		if (tag !== "dt" && tag !== "dd") {
+			if (child.childNodes.length > maxDirectChildScan) markTruncated(budget);
 			pushNodeChildren(stack, child, maxDirectChildScan);
 			continue;
 		}
@@ -227,6 +237,7 @@ function renderDefinitionList(
 		}
 		pushNestedDefinitionLists(stack, child, budget);
 	}
+	if (stack.length) markTruncated(budget);
 	return lines.join("\n");
 }
 
@@ -242,6 +253,7 @@ function pushNestedDefinitionLists(
 		if (tagName(node) === "dl") found.push(node);
 		else scan.push(...Array.from(node.children).reverse());
 	}
+	if (scan.length) markTruncated(budget);
 	for (const node of found.reverse()) stack.push(node);
 }
 
@@ -253,7 +265,13 @@ function renderList(
 ) {
 	const lines: string[] = [];
 	const stack = [
-		{ items: directListItems(list), ordered, depth: 0, next: 0, indent: "" },
+		{
+			items: directListItems(list, budget),
+			ordered,
+			depth: 0,
+			next: 0,
+			indent: "",
+		},
 	];
 
 	while (stack.length > 0 && takeVisit(budget)) {
@@ -272,9 +290,9 @@ function renderList(
 			renderListItemContent(item, baseUrl, budget) ||
 			inlineMarkdown(item, baseUrl, budget, { skipNestedLists: true }).trim();
 		lines.push(...listItemLines(frame.indent, marker, text));
-		for (const child of directNestedLists(item).reverse()) {
+		for (const child of directNestedLists(item, budget).reverse()) {
 			stack.push({
-				items: directListItems(child),
+				items: directListItems(child, budget),
 				ordered: tagName(child) === "ol",
 				depth: frame.depth + 1,
 				next: 0,
@@ -301,9 +319,11 @@ function renderListItemContent(
 		const clean = value.trim();
 		if (clean) blocks.push(clean);
 	};
-	const limit = Math.min(root.childNodes.length, maxDirectChildScan);
+	const children = root.childNodes;
+	if (children.length > maxDirectChildScan) markTruncated(budget);
+	const limit = Math.min(children.length, maxDirectChildScan);
 	for (let index = 0; index < limit && takeVisit(budget); index++) {
-		const child = root.childNodes[index];
+		const child = children[index];
 		if (!child) continue;
 		if (child.nodeType === textNode) {
 			const text = sanitizeText(collapseWhitespace(child.textContent ?? ""));
@@ -379,21 +399,26 @@ const standaloneChromeBlockPattern =
 const quoteBlock = (value: string) =>
 	value.replace(/^.*$/gm, (line) => (line.trim() ? `> ${line.trim()}` : ">"));
 
-const directListItems = (list: Element) =>
-	Array.from(list.children)
-		.filter((child) => tagName(child) === "li")
-		.slice(0, maxListItems);
+function directListItems(list: Element, budget: VisitBudget) {
+	const items = Array.from(list.children).filter(
+		(child) => tagName(child) === "li",
+	);
+	if (items.length > maxListItems) markTruncated(budget);
+	return items.slice(0, maxListItems);
+}
 
-function directNestedLists(item: Element) {
+function directNestedLists(item: Element, budget: VisitBudget) {
 	const lists: Element[] = [];
 	const scan = Array.from(item.children);
-	for (let scanned = 0; scanned < scan.length; scanned++) {
+	let scanned = 0;
+	for (; scanned < scan.length; scanned++) {
 		if (lists.length >= maxListItems || scanned >= maxDirectChildScan) break;
 		const node = scan[scanned]!;
 		const tag = tagName(node);
 		if (tag === "ul" || tag === "ol") lists.push(node);
 		else if (tag !== "li") scan.push(...Array.from(node.children));
 	}
+	if (scanned < scan.length) markTruncated(budget);
 	return lists;
 }
 

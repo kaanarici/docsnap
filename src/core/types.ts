@@ -193,6 +193,13 @@ type PageBase = {
 	fetchedAt: string;
 };
 
+export type FragmentSelection = {
+	fragment: string;
+	kind: "definition" | "list-item" | "heading" | "section";
+	context: string[];
+	scope: "source-fragment";
+};
+
 export type PageSuccess = PageBase & {
 	ok: true;
 	canonicalUrl?: string;
@@ -211,6 +218,7 @@ export type PageSuccess = PageBase & {
 	kind?: PageKind;
 	byteSource?: ByteSource;
 	qualityReasons: string[];
+	selection?: FragmentSelection;
 };
 
 export type PathedPage = PageSuccess & { outputPath: string };

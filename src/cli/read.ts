@@ -34,7 +34,7 @@ export async function runRead(
 		return;
 	}
 	process.stderr.write(
-		`${JSON.stringify({ contentTrust: result.contentTrust, sourceUrl: result.sourceUrl ?? result.finalUrl, warnings: result.qualityReasons })}\n`,
+		`${JSON.stringify({ contentTrust: result.contentTrust, sourceUrl: result.sourceUrl ?? result.finalUrl, warnings: result.qualityReasons, ...(result.selection ? { selection: result.selection } : {}) })}\n`,
 	);
 	process.stdout.write(`${result.markdown}\n`);
 }

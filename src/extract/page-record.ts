@@ -7,6 +7,7 @@ import type {
 	FailureKind,
 	FetchedUrl,
 	FetchResult,
+	FragmentSelection,
 	PageExtractor,
 	PageFailure,
 	PageKind,
@@ -33,6 +34,7 @@ export type ExtractedBody = {
 	truncated?: boolean;
 	// Source heading ids for extractors that return Markdown without ids.
 	headingIds?: ReadonlyMap<string, string>;
+	selection?: FragmentSelection;
 };
 
 export function recordFromExtracted(
@@ -41,7 +43,9 @@ export function recordFromExtracted(
 	kind: PageKind,
 ): PageRecord {
 	const { result, source, wasSeed } = input;
-	const cleaned = cleanMarkdown(extracted.markdown);
+	const cleaned = extracted.selection
+		? extracted.markdown.trim()
+		: cleanMarkdown(extracted.markdown);
 	const title = titleFromContent(cleaned, extracted.title);
 	const markdown = annotateHeadings(cleaned, extracted.headingIds);
 	const shell = kind === "app-shell";
@@ -103,6 +107,7 @@ export function recordFromExtracted(
 		source,
 	};
 	if (result.etag) page.etag = result.etag;
+	if (extracted.selection) page.selection = extracted.selection;
 	if (result.lastModified) page.lastModified = result.lastModified;
 	if (result.sourceUrl) page.sourceUrl = result.sourceUrl;
 	if (result.adapter) page.adapter = result.adapter;

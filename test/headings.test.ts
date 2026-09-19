@@ -80,6 +80,28 @@ test("splits pages into sections with token estimates", () => {
 	expect(estimateTokens("a.b(c)")).toBe(6);
 });
 
+test("heading collisions preserve explicit ids and source-order suffixes", () => {
+	const ids = [
+		"usage",
+		"usage-2",
+		"usage",
+		"usage-3",
+		"usage",
+		"usage-2",
+		"usage",
+	];
+	const markdown = ids.map((id) => `## Parameters {#${id}}`).join("\n");
+	expect(sectionsOf(annotateHeadings(markdown)).map(({ id }) => id)).toEqual([
+		"usage",
+		"usage-2",
+		"usage-3",
+		"usage-3-2",
+		"usage-4",
+		"usage-2-2",
+		"usage-5",
+	]);
+});
+
 test("section reads preserve source reference precedence and literal code", () => {
 	const markdown =
 		"# First\n\n[Fig One]: ./correct.svg\n\n[^rule]: The original exception.\n\n# Second\n\n![Diagram][fig one] and text[^rule].\n\n```md\n[fig one]: ./wrong.svg\n```\n\n[fig one]: ./wrong.svg\n\n[^rule]: A conflicting exception.\n";

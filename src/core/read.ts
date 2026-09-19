@@ -5,6 +5,7 @@ import {
 	fetchNegotiated,
 	markdownAlternateUrl,
 } from "../fetch/candidate.ts";
+import { fetchText } from "../fetch/fetcher.ts";
 import { closeChromeSession, createChromeSession } from "../render/session.ts";
 import { buildPipelineConfig, maxGeneratedCapturePages } from "./config.ts";
 import { hashContent } from "./hash.ts";
@@ -16,6 +17,7 @@ import type { PageFailure, PageSection, PageSuccess } from "./types.ts";
 export type ReadOptions = {
 	url: string;
 	section?: string;
+	fragment?: string;
 	userAgent?: string;
 	timeoutMs?: number;
 	maxBytes?: number;
@@ -35,7 +37,16 @@ export type ReadResult = { contentTrust: "unverified_web" } & (
 
 export async function readPage(options: ReadOptions): Promise<ReadResult> {
 	options.signal?.throwIfAborted();
-	const { url, section, signal, ...rest } = options;
+	const { url, section, fragment, signal, ...rest } = options;
+	if (section !== undefined && fragment !== undefined)
+		throw new InputError("--section and --fragment are mutually exclusive");
+	if (
+		fragment !== undefined &&
+		(!fragment || fragment.length > 1024 || /[\s{}#<>"']/.test(fragment))
+	)
+		throw new InputError(
+			"fragment must be an exact source ID without #, whitespace, quotes, or markup",
+		);
 	if (
 		section !== undefined &&
 		(!section || section.length > 1024 || /[\s{}#]/.test(section))
@@ -56,11 +67,22 @@ export async function readPage(options: ReadOptions): Promise<ReadResult> {
 		const input = {
 			source: "seed" as const,
 			wasSeed: true as const,
-			result: await fetchNegotiated(config.seedUrl, config),
+			result:
+				fragment === undefined
+					? await fetchNegotiated(config.seedUrl, config)
+					: await fetchText(
+							config.seedUrl,
+							config,
+							"text/html,application/xhtml+xml;q=0.9",
+						),
 		};
-		const extraction = { allowPartialDocuments: true };
+		const extraction = {
+			allowPartialDocuments: true,
+			...(fragment === undefined ? {} : { fragment }),
+		};
 		let inspection = await inspectPage(input, config, extraction);
 		if (
+			fragment === undefined &&
 			!inspection.record.ok &&
 			["app_shell", "empty"].includes(inspection.record.failureKind) &&
 			markdownAlternateUrl(config.seedUrl)

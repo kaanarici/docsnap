@@ -276,6 +276,7 @@ type CodeRegion = { start: number; end: number };
 
 function codeRegions(markdown: string): CodeRegion[] {
 	const regions: CodeRegion[] = [];
+	let inlineEnds: Map<number, number> | undefined;
 	const length = markdown.length;
 	let index = 0;
 	let lineStart = 0;
@@ -297,7 +298,8 @@ function codeRegions(markdown: string): CodeRegion[] {
 			}
 		}
 		if (char === "`") {
-			const span = inlineCodeSpan(markdown, index);
+			inlineEnds ??= inlineCodeEnds(markdown, index);
+			const span = inlineEnds.get(index);
 			if (span) {
 				regions.push({ start: index, end: span });
 				index = span;
@@ -364,19 +366,16 @@ function fenceClose(
 	return markdown.length;
 }
 
-function inlineCodeSpan(markdown: string, start: number) {
-	let openLength = 0;
-	while (markdown[start + openLength] === "`") openLength++;
-	let cursor = start + openLength;
-	while (cursor < markdown.length) {
-		if (markdown[cursor] === "`") {
-			let run = 0;
-			while (markdown[cursor + run] === "`") run++;
-			if (run === openLength) return cursor + run;
-			cursor += run;
-			continue;
-		}
-		cursor++;
+function inlineCodeEnds(markdown: string, from: number) {
+	const ends = new Map<number, number>();
+	const previous = new Map<number, number>();
+	const runs = /`+/g;
+	runs.lastIndex = from;
+	for (const run of markdown.matchAll(runs)) {
+		const length = run[0].length;
+		const start = previous.get(length);
+		if (start !== undefined) ends.set(start, run.index + length);
+		previous.set(length, run.index);
 	}
-	return undefined;
+	return ends;
 }
