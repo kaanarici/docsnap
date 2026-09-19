@@ -3,6 +3,7 @@ import { join } from "node:path";
 
 const root = join(import.meta.dir, "..");
 const outdir = join(root, "dist");
+const { dependencies } = await Bun.file(join(root, "package.json")).json();
 
 await rm(outdir, { force: true, recursive: true });
 const result = await Bun.build({
@@ -10,7 +11,12 @@ const result = await Bun.build({
 	minify: true,
 	naming: { chunk: "chunk-[hash].js", entry: "[name].ts" },
 	outdir,
-	packages: "external",
+	packages: "bundle",
+	// Ship the patched selector engine to consumers of every package manager.
+	external: [
+		...Object.keys(dependencies).filter((name) => name !== "linkedom"),
+		"canvas",
+	],
 	splitting: true,
 	target: "bun",
 });

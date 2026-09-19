@@ -44,7 +44,9 @@
 	"files": [
 		"dist",
 		"README.md",
-		"LICENSE"
+		"LICENSE",
+		"patches",
+		"THIRD_PARTY_NOTICES.txt"
 	],
 	"scripts": {
 		"build": "bun scripts/build.ts",
@@ -67,5 +69,11 @@
 		"bun-types": "1.4.2",
 		"oxlint": "1.83.0",
 		"typescript": "^7.0.2"
+	},
+	"patchedDependencies": {
+		"linkedom@0.18.13": "patches/linkedom@0.18.13.patch"
+	},
+	"overrides": {
+		"css-select": "7.0.0"
 	}
 }

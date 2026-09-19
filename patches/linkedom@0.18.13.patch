@@ -1,0 +1,105 @@
+diff --git a/cjs/shared/matches.js b/cjs/shared/matches.js
+index d00b0c50cbaa67f7b752065328f08833c692c500..c3ef6a49dd5a6552c05672c6758a438cffe3b0be 100644
+--- a/cjs/shared/matches.js
++++ b/cjs/shared/matches.js
+@@ -98,24 +98,32 @@ const adapter = {
+   findOne
+ };
+ 
+-const prepareMatch = (element, selectors) => CSSselect.compile(
+-  selectors,
+-  {
++const plansByDocument = new WeakMap();
++const maxPlans = 256;
++const compilePlan = (element, selectors, strict) => {
++  const xmlMode = !ignoreCase(element);
++  const options = {
++    strict,
+     context: selectors.includes(':scope') ? element : void 0,
+-    xmlMode: !ignoreCase(element),
++    xmlMode,
+     adapter
+-  }
+-);
+-exports.prepareMatch = prepareMatch;
++  };
++  // Pseudo selectors can carry scoped or per-query memoization state. Escapes
++  // can spell a pseudo name indirectly. Keep their original compilation path.
++  if (typeof selectors !== 'string' || selectors.length > 4096 || /[:\\]/.test(selectors))
++    return CSSselect.compile(selectors, options);
++  const owner = element.ownerDocument || element;
++  let plans = plansByDocument.get(owner);
++  if (!plans) plansByDocument.set(owner, plans = new Map());
++  const key = `${xmlMode}:${strict}:${selectors}`;
++  if (plans.has(key)) return plans.get(key);
++  const compiled = CSSselect.compile(selectors, { ...options, cacheResults: false });
++  if (plans.size >= maxPlans) plans.delete(plans.keys().next().value);
++  plans.set(key, compiled);
++  return compiled;
++};
++const prepareMatch = (element, selectors) => compilePlan(element, selectors, false);
++const matches = (element, selectors) => compilePlan(element, selectors, true)(element);
+ 
+-const matches = (element, selectors) => CSSselect.is(
+-  element,
+-  selectors,
+-  {
+-    strict: true,
+-    context: selectors.includes(':scope') ? element : void 0,
+-    xmlMode: !ignoreCase(element),
+-    adapter
+-  }
+-);
++exports.prepareMatch = prepareMatch;
+ exports.matches = matches;
+diff --git a/esm/shared/matches.js b/esm/shared/matches.js
+index fb2217efda9e4448781fcf2f2919d83d5932f633..5d704b73789cc57cd352e14e99499844594e640f 100644
+--- a/esm/shared/matches.js
++++ b/esm/shared/matches.js
+@@ -97,22 +97,29 @@ const adapter = {
+   findOne
+ };
+ 
+-export const prepareMatch = (element, selectors) => CSSselect.compile(
+-  selectors,
+-  {
++const plansByDocument = new WeakMap();
++const maxPlans = 256;
++const compilePlan = (element, selectors, strict) => {
++  const xmlMode = !ignoreCase(element);
++  const options = {
++    strict,
+     context: selectors.includes(':scope') ? element : void 0,
+-    xmlMode: !ignoreCase(element),
++    xmlMode,
+     adapter
+-  }
+-);
+-
+-export const matches = (element, selectors) => CSSselect.is(
+-  element,
+-  selectors,
+-  {
+-    strict: true,
+-    context: selectors.includes(':scope') ? element : void 0,
+-    xmlMode: !ignoreCase(element),
+-    adapter
+-  }
+-);
++  };
++  // Pseudo selectors can carry scoped or per-query memoization state. Escapes
++  // can spell a pseudo name indirectly. Keep their original compilation path.
++  if (typeof selectors !== 'string' || selectors.length > 4096 || /[:\\]/.test(selectors))
++    return CSSselect.compile(selectors, options);
++  const owner = element.ownerDocument || element;
++  let plans = plansByDocument.get(owner);
++  if (!plans) plansByDocument.set(owner, plans = new Map());
++  const key = `${xmlMode}:${strict}:${selectors}`;
++  if (plans.has(key)) return plans.get(key);
++  const compiled = CSSselect.compile(selectors, { ...options, cacheResults: false });
++  if (plans.size >= maxPlans) plans.delete(plans.keys().next().value);
++  plans.set(key, compiled);
++  return compiled;
++};
++export const prepareMatch = (element, selectors) => compilePlan(element, selectors, false);
++export const matches = (element, selectors) => compilePlan(element, selectors, true)(element);
