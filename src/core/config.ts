@@ -21,6 +21,7 @@ export type ConfigInput = {
 	concurrency?: number;
 	clean?: boolean;
 	pageOnly?: boolean;
+	preferMarkdown?: boolean;
 	site?: boolean;
 	include?: string[];
 	exclude?: string[];
@@ -77,6 +78,7 @@ export function buildPipelineConfig(input: ConfigInput): PipelineConfig {
 		perOrigin: Math.min(concurrency, defaultPerOrigin),
 		clean: input.clean ?? false,
 		pageOnly: autoPageOnly(seedUrl, input),
+		preferMarkdown: input.preferMarkdown ?? false,
 		include,
 		exclude,
 		userAgent,
@@ -98,6 +100,7 @@ export function buildRefreshConfig(
 		| "include"
 		| "exclude"
 		| "renderRequested"
+		| "preferMarkdown"
 	>,
 	input: {
 		outDir: string;
@@ -117,6 +120,7 @@ export function buildRefreshConfig(
 		include: prior.include ?? [],
 		exclude: prior.exclude ?? [],
 		render: input.render ?? prior.renderRequested ?? false,
+		preferMarkdown: prior.preferMarkdown ?? true,
 	};
 	if (input.concurrency !== undefined) config.concurrency = input.concurrency;
 	if (input.timeoutMs !== undefined) config.timeoutMs = input.timeoutMs;

@@ -193,3 +193,42 @@ test("prior snapshots invalidate when a file changes", async () => {
 	);
 	expect(snapshots.get("guide.md")).not.toBe(old);
 });
+
+test("site seed proceeds while robots is pending, but discovered pages remain gated", async () => {
+	const seedRequested = Promise.withResolvers<void>();
+	let rulesReady = false;
+	let childHits = 0;
+	const server = Bun.serve({
+		hostname: "127.0.0.1",
+		port: 0,
+		async fetch(request) {
+			const path = new URL(request.url).pathname;
+			if (path === "/robots.txt") {
+				await seedRequested.promise;
+				rulesReady = true;
+				return new Response("User-agent: *\nDisallow: /docs/child");
+			}
+			if (path === "/docs/") {
+				seedRequested.resolve();
+				return html("Docs", '<a href="/docs/child">Child</a>');
+			}
+			if (path === "/docs/child") childHits++;
+			return new Response("missing", { status: 404 });
+		},
+	});
+	onTestFinished(() => {
+		seedRequested.resolve();
+		server.stop(true);
+	});
+	allowTestOrigin(server.url.origin);
+	const result = await capture({
+		url: `${server.url.origin}/docs/`,
+		outDir: await tempDir("parallel-seed"),
+		max: 2,
+		timeoutMs: 500,
+	});
+	expect(rulesReady).toBe(true);
+	expect(result.summary.robots?.unavailable).toBeUndefined();
+	expect(result.summary.written).toBe(1);
+	expect(childHits).toBe(0);
+});

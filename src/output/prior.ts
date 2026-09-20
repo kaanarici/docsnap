@@ -147,10 +147,8 @@ export function conditionalRequestForPrior(
 		return undefined;
 	}
 	const request: ConditionalRequest = {
-		urls: [
-			...identityUrls(record),
-			...(record.sourceUrl ? [record.sourceUrl] : []),
-		],
+		// An alternate's validators belong to its source, not the HTML URL.
+		urls: record.sourceUrl ? [record.sourceUrl] : identityUrls(record),
 	};
 	if (record.etag) request.etag = record.etag;
 	if (record.lastModified) request.lastModified = record.lastModified;

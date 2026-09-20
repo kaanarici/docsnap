@@ -235,11 +235,27 @@ describe("corpus integrity", () => {
 			max: summary.max,
 			maxExplicit: true,
 			captureMode: summary.captureMode,
+			preferMarkdown: false,
 			userAgent: summary.userAgent,
 			include: ["/docs/**"],
 			exclude: ["/docs/internal/**"],
 			renderRequested: true,
 		});
+		expect(
+			buildRefreshConfig(prior, { outDir: root, max: undefined })
+				.preferMarkdown,
+		).toBe(false);
+		const { preferMarkdown: _preference, ...legacy } = prior;
+		expect(
+			buildRefreshConfig(legacy, { outDir: root, max: undefined })
+				.preferMarkdown,
+		).toBe(true);
+		expect(
+			buildRefreshConfig(
+				{ ...prior, preferMarkdown: true },
+				{ outDir: root, max: undefined },
+			).preferMarkdown,
+		).toBe(true);
 		expect(
 			buildRefreshConfig(prior, { outDir: root, max: undefined }),
 		).toMatchObject({

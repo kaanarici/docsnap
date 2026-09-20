@@ -143,9 +143,27 @@ export async function captureDiscovered(
 						const recovered = prior
 							? await recoverNotModified(input, config, prior, allowUrl)
 							: undefined;
-						const inspection: Inspection = recovered
+						let inspection: Inspection = recovered
 							? { record: recovered, resources: { links: [] } }
 							: await inspectPage(input, config);
+						if (
+							!config.preferMarkdown &&
+							!recovered &&
+							!inspection.record.ok &&
+							["app_shell", "empty"].includes(inspection.record.failureKind) &&
+							input.result.ok
+						) {
+							const result = await fetchCandidate(
+								item,
+								config,
+								undefined,
+								item.wasSeed ? undefined : allowUrl,
+								allowUrl,
+								input.result,
+							);
+							if (result !== input.result)
+								inspection = await inspectPage({ ...input, result }, config);
+						}
 						ready[index]!.resolve(inspection);
 						if (inspection.shell) await rendered[index];
 						return inspection;

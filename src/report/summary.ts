@@ -88,6 +88,7 @@ export function buildSummary(
 		seed,
 		outDir: config.outDir,
 		captureMode: config.pageOnly ? "page" : "site",
+		preferMarkdown: config.preferMarkdown ?? false,
 		userAgent: config.userAgent,
 		generatedAt: new Date().toISOString(),
 		contentTrust: "unverified_web",
@@ -253,6 +254,7 @@ const refreshSummarySchema = z.object({
 	include: z.array(z.string()).default([]),
 	exclude: z.array(z.string()).default([]),
 	renderRequested: z.literal(true).optional(),
+	preferMarkdown: z.boolean().optional(),
 });
 
 export async function readRefreshSummary(outputDir: string) {

@@ -46,16 +46,19 @@ export function markdownAlternateUrl(raw: string): string | undefined {
 	return normalizeUrl(url.href);
 }
 
-// Fetches one candidate page. A Markdown alternate (<path>.md) is tried
-// first on every origin until that origin misses once; the page itself is
-// then requested with a Markdown-first Accept header.
+// Fetch the requested URL directly unless Markdown preference is explicit.
+// Recovery may probe an alternate while retaining the already-fetched fallback;
+// a failed probe must not download the original response a second time.
 export async function fetchCandidate(
 	item: DiscoveredUrl,
 	config: PipelineConfig,
 	conditional?: ConditionalRequest,
 	allowUrl?: FetchUrlGate,
 	alternateAllowed: FetchUrlGate | undefined = allowUrl,
+	fallback?: FetchResult,
 ): Promise<FetchResult> {
+	if (!config.preferMarkdown && !fallback)
+		return fetchNegotiated(item.url, config, conditional, allowUrl);
 	const alternate = markdownAlternateUrl(item.url);
 	if (alternate) {
 		const origin = new URL(item.url).origin;
@@ -69,6 +72,7 @@ export async function fetchCandidate(
 				conditional,
 				allowUrl,
 				alternateAllowed,
+				fallback,
 			);
 		}
 		if (pending !== "unsupported") {
@@ -109,7 +113,7 @@ export async function fetchCandidate(
 			}
 		}
 	}
-	return fetchNegotiated(item.url, config, conditional, allowUrl);
+	return fallback ?? fetchNegotiated(item.url, config, conditional, allowUrl);
 }
 
 export async function fetchNegotiated(

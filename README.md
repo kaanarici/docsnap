@@ -108,12 +108,16 @@ docsnap https://example.com --site \
 The supplied URL is always attempted. Filters apply to discovered pages, and
 exclude wins.
 
-For every page, DocSnap first tries the Markdown alternate a site may publish
-(`<path>.md`, or `index.md` for a directory) and asks for `text/markdown`
-before HTML. An origin that misses once is not probed again. JetBrains
-Writerside landing pages are read through their topic data. A page that is still an empty JavaScript app shell
-fails with `app_shell`; pass `--render` to let local Chrome load such pages as
-a last resort.
+DocSnap requests the supplied page with a Markdown-first `Accept` header.
+Normal captures do not wait for guesses at other URLs. If a page is an empty
+app shell, DocSnap can try a Markdown alternate before optional Chrome recovery.
+Use `--prefer-markdown` to explicitly try `<path>.md` (or `index.md` for a
+directory) before HTML; this can add requests on sites without Markdown exports.
+The preference is saved with the corpus and retained by `refresh`. Existing
+corpora without a saved preference retain the previous Markdown-first policy.
+JetBrains Writerside landing pages are read through their topic data. A page
+that remains an empty JavaScript app shell fails with `app_shell`; pass
+`--render` to let local Chrome load such pages as a last resort.
 
 `--timeout <seconds>` is an idle timeout per request, default 10. A response
 must start, and keep delivering data, within that window; large bodies get

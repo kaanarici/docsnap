@@ -290,3 +290,32 @@ function extractSeed(
 		result: okFetch(url, body, overrides),
 	});
 }
+
+test("recovers documentation landing prose when structured extraction rejects link density", async () => {
+	const html = await Bun.file(
+		new URL("./fixtures/sqlite-home.html.txt", import.meta.url),
+	).text();
+	const record = await extractSeed("https://www.sqlite.org/index.html", html);
+	expect(record).toMatchObject({
+		ok: true,
+		kind: "docs-html",
+		extractor: "html",
+	});
+	if (!record.ok) throw new Error("landing page extraction failed");
+	expect(record.markdown).toContain("SQLite is a C-language library");
+	expect(record.markdown).toContain("SQL database engine");
+	expect(record.markdown).toContain("public-domain");
+	expect(record.markdown).toContain("Latest Release");
+});
+
+test("documentation recovery does not turn navigation-only markup into content", async () => {
+	const links = Array.from(
+		{ length: 30 },
+		(_, i) => `<a href="/${i}">Navigation link ${i}</a>`,
+	).join("");
+	const record = await extractSeed(
+		"https://example.org/",
+		`<html><body><div class="sphinxsidebar"><h3>One</h3><h3>Two</h3><h3>Three</h3>${links}</div></body></html>`,
+	);
+	expect(record).toMatchObject({ ok: false, failureKind: "empty" });
+});

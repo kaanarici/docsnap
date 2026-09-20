@@ -90,6 +90,10 @@ export async function readPage(options: ReadOptions): Promise<ReadResult> {
 			input.result = await fetchCandidate(
 				{ url: config.seedUrl, source: "seed", wasSeed: true },
 				config,
+				undefined,
+				undefined,
+				undefined,
+				input.result,
 			);
 			inspection = await inspectPage(input, config, extraction);
 		}

@@ -52,6 +52,7 @@ export type CaptureOptions = {
 	// Capture only the supplied page. Site discovery is the default for
 	// section and site roots; specific page URLs are captured alone.
 	page?: boolean;
+	preferMarkdown?: boolean;
 	site?: boolean;
 	include?: string[];
 	exclude?: string[];

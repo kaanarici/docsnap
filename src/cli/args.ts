@@ -22,6 +22,7 @@ Flags:
   ${timeoutFlagHelp}
   ${renderFlagHelp}
   --clean                   remove output dir before writing
+  --prefer-markdown         probe source Markdown before the requested page
   --page                    capture only the supplied page
   --site                    force site discovery for a specific page URL
   --include <path-glob>     keep matching paths; repeatable
@@ -51,6 +52,7 @@ const mapUsage = `Usage:
 Returns bounded site-capture candidates without extracting or writing a corpus.
 
 Flags:
+  --prefer-markdown         probe source Markdown before the requested page
   -m, --max <count>         max URLs; default 50, max ${maxGeneratedCapturePages}
   --concurrency <n>         fetch concurrency
   ${timeoutFlagHelp}
@@ -107,6 +109,7 @@ export function parseArgs(argv: string[]): ParsedArgs {
 			run.exclude = [...(run.exclude ?? []), readValue(argv, ++i, arg)];
 		} else if (arg === "--clean") run.clean = true;
 		else if (arg === "--render") run.render = true;
+		else if (arg === "--prefer-markdown") run.preferMarkdown = true;
 		else if (arg === "--page") run.page = true;
 		else if (arg === "--site") run.site = true;
 		else if (arg === "--user-agent") run.userAgent = readValue(argv, ++i, arg);
@@ -170,6 +173,7 @@ function parseMapArgs(argv: string[]): ParsedArgs {
 		else if (arg === "--exclude")
 			config.exclude = [...(config.exclude ?? []), readValue(argv, ++i, arg)];
 		else if (arg === "--render") config.render = true;
+		else if (arg === "--prefer-markdown") config.preferMarkdown = true;
 		else if (arg === "--user-agent")
 			config.userAgent = readValue(argv, ++i, arg);
 		else if (arg.startsWith("-"))

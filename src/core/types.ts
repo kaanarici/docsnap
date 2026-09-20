@@ -99,6 +99,7 @@ export type PipelineConfig = {
 	perOrigin: number;
 	clean: boolean;
 	pageOnly: boolean;
+	preferMarkdown?: boolean;
 	include: string[];
 	exclude: string[];
 	userAgent: string;
@@ -263,6 +264,7 @@ export type RunSummary = {
 	outDir: string;
 	captureMode: "page" | "site";
 	renderRequested?: true;
+	preferMarkdown?: boolean;
 	userAgent: string;
 	include?: string[];
 	exclude?: string[];

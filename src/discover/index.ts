@@ -63,7 +63,6 @@ export async function startDiscovery(
 			),
 		};
 	}
-	const seedRobots = await loadRobots(new URL(inputSeed).origin, config);
 
 	const llmsOptions: LlmsCorpusOptions = { cache: new Map() };
 	const llmsLimit = config.maxExplicit
@@ -71,6 +70,7 @@ export async function startDiscovery(
 		: maxGeneratedCapturePages;
 
 	if (classifyDiscoveryResource(inputSeed)?.source === "llms") {
+		await loadRobots(new URL(inputSeed).origin, config);
 		llmsOptions.cache?.set(
 			inputSeed,
 			fetchText(inputSeed, config, preferredMarkdownAccept),
@@ -107,13 +107,19 @@ export async function startDiscovery(
 		};
 	}
 
-	const seedResponse = await fetchCandidate(
-		{ url: inputSeed, source: "seed", wasSeed: true },
-		config,
-		undefined,
-		undefined,
-		(url) => seedRobots.allowed(url),
-	);
+	// The explicit seed does not depend on robots. Only speculative alternates
+	// and discovered URLs must wait for that policy.
+	const [seedResponse] = await Promise.all([
+		fetchCandidate(
+			{ url: inputSeed, source: "seed", wasSeed: true },
+			config,
+			undefined,
+			undefined,
+			async (url) =>
+				(await loadRobots(new URL(url).origin, config)).allowed(url),
+		),
+		loadRobots(new URL(inputSeed).origin, config),
+	]);
 	if (!seedResponse.ok) {
 		const failedSeed = seedEntry(inputSeed, "seed", seedResponse);
 		if (looksLikeSpecificContentUrl(inputSeed)) {

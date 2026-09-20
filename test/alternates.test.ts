@@ -71,6 +71,7 @@ test("captures a site through Markdown alternates without fetching the HTML page
 	const outDir = await tempDir("alternates-site");
 	const result = await runPipeline(
 		buildPipelineConfig({
+			preferMarkdown: true,
 			seedUrl: `${origin}/docs/`,
 			outDir,
 			max: 3,
@@ -108,6 +109,7 @@ test("stops probing alternates after the first miss on an origin", async () => {
 	const outDir = await tempDir("alternates-miss");
 	const result = await runPipeline(
 		buildPipelineConfig({
+			preferMarkdown: true,
 			seedUrl: `${origin}/docs/`,
 			outDir,
 			max: 4,
@@ -147,6 +149,7 @@ test("keeps alternate support deterministic when concurrent probes finish out of
 	const origin = server.url.origin;
 	allowTestOrigin(origin);
 	const config = testConfig("unused", {
+		preferMarkdown: true,
 		seedUrl: `${origin}/docs/`,
 		pageOnly: false,
 		max: 4,
@@ -175,6 +178,7 @@ test("keeps the explicit page but lets robots.txt veto its alternate", async () 
 	const outDir = await tempDir("alternates-robots");
 	const result = await runPipeline(
 		buildPipelineConfig({
+			preferMarkdown: true,
 			seedUrl: `${origin}/guide`,
 			outDir,
 			pageOnly: true,
@@ -229,6 +233,7 @@ test("repairs a corrupted conditional page from its Markdown alternate", async (
 	allowTestOrigin(origin);
 	const outDir = await tempDir("alternate-repair");
 	const config = buildPipelineConfig({
+		preferMarkdown: true,
 		seedUrl: `${origin}/docs/`,
 		outDir,
 		max: 2,
@@ -244,5 +249,124 @@ test("repairs a corrupted conditional page from its Markdown alternate", async (
 	expect(requests).not.toContain("/docs/a");
 	expect(await readFile(`${outDir}/${alpha.outputPath}`, "utf8")).toContain(
 		"Alpha served as Markdown",
+	);
+});
+
+test("default page capture fetches the requested page without speculative requests", async () => {
+	const { origin, requests } = serve((path) =>
+		path === "/guide" ? htmlPage("Direct") : undefined,
+	);
+	const outDir = await tempDir("direct-capture");
+	const result = await runPipeline(
+		buildPipelineConfig({ seedUrl: `${origin}/guide`, outDir, pageOnly: true }),
+	);
+	expect(result.summary.written).toBe(1);
+	expect(result.summary.preferMarkdown).toBe(false);
+	expect(requests).toEqual(["/guide"]);
+	expect(await readFile(`${outDir}/index.md`, "utf8")).toContain(
+		"Direct rendered as HTML",
+	);
+});
+
+test("unreadable capture can recover Markdown without refetching the original", async () => {
+	const { origin, requests } = serve((path) => {
+		if (path === "/guide")
+			return new Response('<html><body><div id="root"></div></body></html>', {
+				headers: { "content-type": "text/html" },
+			});
+		if (path === "/guide.md") return markdownPage("Recovered");
+		return undefined;
+	});
+	const outDir = await tempDir("direct-recovery");
+	const result = await runPipeline(
+		buildPipelineConfig({ seedUrl: `${origin}/guide`, outDir, pageOnly: true }),
+	);
+	expect(result.summary.written).toBe(1);
+	expect(requests).toEqual(["/guide", "/robots.txt", "/guide.md"]);
+	expect((await manifest(outDir))[0].sourceUrl).toBe(`${origin}/guide.md`);
+});
+
+test("unreadable capture keeps robots protection for guessed recovery URLs", async () => {
+	const { origin, requests } = serve(
+		(path) =>
+			path === "/guide"
+				? new Response('<html><body><div id="root"></div></body></html>', {
+						headers: { "content-type": "text/html" },
+					})
+				: undefined,
+		"User-agent: *\nDisallow: /guide.md\n",
+	);
+	const result = await runPipeline(
+		buildPipelineConfig({
+			seedUrl: `${origin}/guide`,
+			outDir: await tempDir("direct-blocked-recovery"),
+			pageOnly: true,
+		}),
+	);
+	expect(result.summary.written).toBe(0);
+	expect(requests).toEqual(["/guide", "/robots.txt"]);
+});
+
+test("failed Markdown recovery does not download the original twice", async () => {
+	const { origin, requests } = serve((path) =>
+		path === "/guide"
+			? new Response('<html><body><div id="root"></div></body></html>', {
+					headers: { "content-type": "text/html" },
+				})
+			: undefined,
+	);
+	const result = await runPipeline(
+		buildPipelineConfig({
+			seedUrl: `${origin}/guide`,
+			outDir: await tempDir("failed-recovery"),
+			pageOnly: true,
+		}),
+	);
+	expect(result.summary.written).toBe(0);
+	expect(requests).toEqual(["/guide", "/robots.txt", "/guide.md"]);
+});
+
+test("refresh never sends a Markdown alternate validator to the original page", async () => {
+	let refreshed = false;
+	const validators: Array<string | null> = [];
+	const server = Bun.serve({
+		hostname: "127.0.0.1",
+		port: 0,
+		fetch(request) {
+			const path = new URL(request.url).pathname;
+			if (path === "/robots.txt")
+				return new Response("User-agent: *\nAllow: /");
+			if (path === "/guide.md") {
+				const response = markdownPage("Recovered");
+				response.headers.set("etag", '"shared"');
+				return response;
+			}
+			if (path === "/guide") {
+				validators.push(request.headers.get("if-none-match"));
+				if (request.headers.has("if-none-match"))
+					return new Response(null, { status: 304 });
+				return refreshed
+					? htmlPage("Updated HTML")
+					: new Response('<html><body><div id="root"></div></body></html>', {
+							headers: { "content-type": "text/html" },
+						});
+			}
+			return new Response("missing", { status: 404 });
+		},
+	});
+	onTestFinished(() => server.stop(true));
+	allowTestOrigin(server.url.origin);
+	const outDir = await tempDir("alternate-validator");
+	const options = {
+		seedUrl: `${server.url.origin}/guide`,
+		outDir,
+		pageOnly: true,
+	};
+	await runPipeline(buildPipelineConfig(options));
+	refreshed = true;
+	await runPipeline(buildPipelineConfig(options));
+	expect(validators).toEqual([null, null]);
+	expect(await readFile(`${outDir}/index.md`, "utf8")).toContain(
+		"Updated HTML rendered as HTML",
 	);
 });

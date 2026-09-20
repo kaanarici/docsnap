@@ -262,8 +262,17 @@ async function extractBody(
 	switch (kind) {
 		case "app-shell":
 			return extractedBody("", "fallback", title, canonical);
-		case "docs-html":
-			return htmlFallback(document, result, title, canonical);
+		case "docs-html": {
+			const extracted = htmlFallback(document, result, title, canonical);
+			if (extracted.markdown.trim()) return extracted;
+			const hasProse = Array.from(document.querySelectorAll("p")).some(
+				(paragraph) => wordCount(readableText(paragraph).markdown) >= 20,
+			);
+			if (!hasProse) return extracted;
+			// Documentation detection is a hint. Link-heavy landing pages can
+			// still contain prose that the structured extractor rejects.
+			return extractArticleHtml(document, result, title, canonical);
+		}
 		case "article-html":
 			return extractArticleHtml(document, result, title, canonical);
 		default: {
