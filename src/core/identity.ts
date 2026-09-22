@@ -10,7 +10,7 @@ type IdentityInput = {
 
 export function identityKeys(input: IdentityInput): string[] {
 	const keys = identityKeyGroups(input);
-	return unique([...keys.exact, ...keys.route]);
+	return [...keys.exact, ...keys.route];
 }
 
 export function identityKeyGroups(input: IdentityInput) {
@@ -86,7 +86,7 @@ function routeKey(raw: string) {
 		.replace(/%[0-9a-f]{2}/gi, (value) => value.toUpperCase())
 		.replace(/\/+$/, "");
 	path = path.replace(/\/index(?:\.(?:html?|mdx?|txt))?$/i, "");
-	path = path.replace(/\.(?:html?|mdx?|md|txt)$/i, "");
+	path = path.replace(/\.(?:html?|mdx?|txt)$/i, "");
 	return `route:${url.origin}${path || "/"}${canonicalUrlSearch(url)}`;
 }
 

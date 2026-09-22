@@ -1,4 +1,3 @@
-import { parseHTML } from "linkedom";
 import { whitespaceKey, wordCount } from "../core/text.ts";
 
 const appMountIds = [
@@ -44,10 +43,12 @@ export function reportedNotFoundError(
 		: undefined;
 }
 
-export function isRecoverableAppShell(html: string, dom?: Document): boolean {
+export function isRecoverableAppShell(
+	html: string,
+	document: Document,
+): boolean {
 	if (emptyAppMountMarker.test(html)) return true;
 	try {
-		const document = dom ?? parseHTML(html).document;
 		const scriptCount = document.querySelectorAll(
 			"script,link[rel~='modulepreload'],link[rel~='preload'][as='script']",
 		).length;

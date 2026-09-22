@@ -299,7 +299,7 @@ function materializeOutputs(
 	return records.map((record) => {
 		// A page whose source and extracted content match the prior run keeps
 		// its original capture time, so unchanged pages render identically.
-		const previous = prior.enabled ? prior.find(record) : undefined;
+		const previous = prior.find(record);
 		const unchanged =
 			previous?.fetchedAt !== undefined &&
 			previous.outputPath === record.outputPath &&

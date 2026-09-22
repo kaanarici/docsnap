@@ -59,17 +59,18 @@ export async function startDiscovery(
 		};
 	}
 
-	const llmsOptions: LlmsDiscoveryOptions = { cache: new Map() };
+	const cache = new Map<string, Promise<FetchResult>>();
+	const llmsOptions: LlmsDiscoveryOptions = { cache };
 	const llmsLimit = config.maxExplicit
 		? attemptLimit
 		: maxGeneratedCapturePages;
 
 	if (classifyDiscoveryResource(inputSeed)?.source === "llms") {
 		await loadRobots(new URL(inputSeed).origin, config);
-		llmsOptions.cache?.set(
-			inputSeed,
-			fetchText(inputSeed, config, { accept: preferredMarkdownAccept }),
-		);
+		const seedResponse = fetchText(inputSeed, config, {
+			accept: preferredMarkdownAccept,
+		});
+		cache.set(inputSeed, seedResponse);
 		const listed = await discoverLlmsCorpus(
 			inputSeed,
 			"/",
@@ -80,11 +81,11 @@ export async function startDiscovery(
 		const done = listed.map((item) =>
 			item.url === inputSeed ? { ...item, wasSeed: true as const } : item,
 		);
-		const response = await llmsOptions.cache?.get(inputSeed);
+		const response = await seedResponse;
 		if (done.length === 0) {
 			return {
 				frontier: staticDiscoveryFrontier([
-					await explicitLlmsSeedFailure(config, inputSeed, response),
+					explicitLlmsSeedFailure(inputSeed, response),
 				]),
 			};
 		}
@@ -93,9 +94,7 @@ export async function startDiscovery(
 			llmsCorpus: true,
 			seedResource: {
 				url: inputSeed,
-				finalUrl:
-					(response && normalizeDiscoveryResourceUrl(response.finalUrl)) ??
-					inputSeed,
+				finalUrl: normalizeDiscoveryResourceUrl(response.finalUrl) ?? inputSeed,
 				source: "llms",
 			},
 		};
@@ -136,17 +135,14 @@ export async function startDiscovery(
 		seedResponse,
 		llmsOptions,
 		attemptLimit,
+		llmsLimit,
 	);
 }
 
-async function explicitLlmsSeedFailure(
-	config: PipelineConfig,
+function explicitLlmsSeedFailure(
 	inputSeed: string,
-	seedResponse?: FetchResult,
-): Promise<DiscoveredUrl> {
-	const response =
-		seedResponse ??
-		(await fetchText(inputSeed, config, { accept: preferredMarkdownAccept }));
+	response: FetchResult,
+): DiscoveredUrl {
 	return seedEntry(
 		inputSeed,
 		"llms",
@@ -165,6 +161,7 @@ async function resolveHtmlSeed(
 	seedResponse: FetchResult,
 	llmsOptions: LlmsDiscoveryOptions,
 	attemptLimit: number,
+	llmsLimit: number,
 ): Promise<DiscoverySession> {
 	const inputScope = scopeFromSeed(inputSeed);
 	const finalSeed = normalizeUrl(seedResponse.finalUrl);
@@ -181,10 +178,6 @@ async function resolveHtmlSeed(
 		: chooseScope(inputScope, seed, seedResources.links);
 	const robots = await loadRobots(new URL(seed).origin, config);
 	const seedPage = seedEntry(seed, "seed", seedResponse);
-	const llmsLimit = config.maxExplicit
-		? attemptLimit
-		: maxGeneratedCapturePages;
-
 	let llmsOut: DiscoveredUrl[] = [];
 	if (!looksLikeSpecificContentUrl(inputSeed)) {
 		llmsOut = await discoverLlmsCorpus(
@@ -285,8 +278,7 @@ export async function pageOnlyDiscovery(
 	inputSeed: string,
 	pageConditional?: ConditionalRequest,
 ): Promise<DiscoveredUrl[]> {
-	const pageSeed = withRequestedSearch(config.seedUrl, inputSeed);
-	const item: DiscoveredUrl = { url: pageSeed, source: "seed", wasSeed: true };
+	const item: DiscoveredUrl = { url: inputSeed, source: "seed", wasSeed: true };
 	const fetched = await fetchCandidate(item, config, {
 		conditional: pageConditional,
 		alternateGate: (url) => resourceAllowed(url, config),

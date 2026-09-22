@@ -109,7 +109,7 @@ export function buildSummary(
 	if (refresh?.enabled) summary.refresh = refresh;
 	if (failed > errors.length) summary.errorsOmitted = failed - errors.length;
 	if (stopReason) summary.stopReason = stopReason;
-	if (stopReason === "rate_limited" && retryAt) summary.retryAt = retryAt;
+	if (stopReason && retryAt) summary.retryAt = retryAt;
 	if (render) summary.render = render;
 	if (robots) summary.robots = robots;
 	return summary;
@@ -125,10 +125,11 @@ export function corpusHash(outputs: readonly PageOutput[]): string {
 }
 
 export function summaryOutcome(summary: RunSummary) {
+	const warnings = summaryWarnings(summary);
 	return {
-		message: summaryMessage(summary),
+		message: summaryMessage(summary, warnings),
 		next: summaryNext(summary),
-		warnings: summaryWarnings(summary),
+		warnings,
 	};
 }
 
@@ -148,7 +149,7 @@ export function summaryFailure(summary: RunSummary): {
 	};
 }
 
-function summaryMessage(summary: RunSummary): string {
+function summaryMessage(summary: RunSummary, warnings: string[]): string {
 	const pages = `${summary.written} page${summary.written === 1 ? "" : "s"}`;
 	if (!summary.ok) {
 		if (summary.stopReason === "rate_limited") {
@@ -171,8 +172,7 @@ function summaryMessage(summary: RunSummary): string {
 			? `Refreshed ${pages}. ${changes.join(", ")}.`
 			: `Refreshed ${pages}. Nothing changed.`;
 	}
-	const issues = summaryWarnings(summary);
-	if (issues.length) {
+	if (warnings.length) {
 		return `Captured ${pages}. The corpus is usable.`;
 	}
 	if (summary.maxReached) {

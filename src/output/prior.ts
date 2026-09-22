@@ -136,7 +136,7 @@ export function conditionalRequestForPrior(
 	prior: PriorState,
 	input: Parameters<typeof identityKeys>[0],
 ): ConditionalRequest | undefined {
-	if (!prior.enabled || !prior.reuseGenerated) return undefined;
+	if (!prior.reuseGenerated) return undefined;
 	const record = prior.find(input);
 	if (
 		!record ||
@@ -272,8 +272,7 @@ function priorMatchesSummary(
 		!isJsonObject(summary) ||
 		!isJsonNumber(summary["written"]) ||
 		summary["written"] !== records.length ||
-		!seedUrl ||
-		summary["seedUrl"] !== seedUrl
+		!seedUrl
 	)
 		return false;
 	const seed = summary["seed"];

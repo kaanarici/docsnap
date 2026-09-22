@@ -41,7 +41,6 @@ export function markdownAlternateUrl(raw: string): string | undefined {
 	else if (/\.x?html?$/i.test(url.pathname)) {
 		url.pathname = url.pathname.replace(/\.x?html?$/i, ".md");
 	} else url.pathname = `${url.pathname}.md`;
-	url.hash = "";
 	return normalizeUrl(url.href);
 }
 

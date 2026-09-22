@@ -43,10 +43,10 @@ export function discoverPageResources(
 	}
 	let next: string | undefined;
 	for (const link of document.querySelectorAll("link[rel][href]")) {
-		const rel = relTokens(link);
 		const href = link.getAttribute("href");
-		const url = href ? normalizeDiscoveryResourceUrl(href, base) : undefined;
-		if (!next && rel.includes("next")) next = url;
+		if (!href || !relTokens(link).includes("next")) continue;
+		next = normalizeDiscoveryResourceUrl(href, base);
+		if (next) break;
 	}
 	const resources: PageResources = { links: [...links] };
 	if (next) resources.next = next;

@@ -7,36 +7,24 @@ import { urlWithoutFragment } from "../core/url.ts";
 
 export function assignOutputPaths(records: PageSuccess[]): PathedPage[] {
 	if (records.length === 1) return [{ ...records[0]!, outputPath: "index.md" }];
-	const prefix = commonPrefix(
-		records.map((record) => outputSegments(record.finalUrl)),
+	const segments = records.map((record) => outputSegments(record.finalUrl));
+	const prefix = commonPrefix(segments).length;
+	const bases = segments.map(
+		(parts) => `${parts.slice(prefix).join("/") || "index"}.md`,
 	);
-	const byBase = new Map<string, PageSuccess[]>();
-	for (const record of records) {
-		const parts = stripPrefix(outputSegments(record.finalUrl), prefix);
-		const base = `${parts.join("/") || "index"}.md`;
-		const group = byBase.get(base) ?? [];
-		group.push(record);
-		byBase.set(base, group);
-	}
-
-	const paths = new Map<PageSuccess, string>();
-	for (const [base, group] of byBase) {
-		const sorted = [...group].sort((a, b) =>
-			`${a.finalUrl}\0${a.url}`.localeCompare(`${b.finalUrl}\0${b.url}`),
-		);
-		for (const record of sorted) {
-			paths.set(
-				record,
-				group.length === 1
+	const counts = new Map<string, number>();
+	for (const base of bases) counts.set(base, (counts.get(base) ?? 0) + 1);
+	// Pages that would share a path each get a short hash of their URL.
+	return records.map((record, index) => {
+		const base = bases[index]!;
+		return {
+			...record,
+			outputPath:
+				counts.get(base) === 1
 					? base
 					: base.replace(/\.md$/, `-${shortHash(record.url)}.md`),
-			);
-		}
-	}
-	return records.map((record) => ({
-		...record,
-		outputPath: paths.get(record)!,
-	}));
+		};
+	});
 }
 
 export function pathMap(records: PathedPage[]): Map<string, string> {
@@ -72,10 +60,6 @@ function commonPrefix(paths: string[][]) {
 		while (prefix.length && !startsWith(path, prefix)) prefix.pop();
 	}
 	return prefix;
-}
-
-function stripPrefix(path: string[], prefix: string[]) {
-	return startsWith(path, prefix) ? path.slice(prefix.length) : path;
 }
 
 function startsWith(path: string[], prefix: string[]) {

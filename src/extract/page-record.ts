@@ -141,7 +141,7 @@ function isChromeOnlyContent(
 		return true;
 	}
 	if (links <= Math.max(20, wordCount(markdown) / 8)) return false;
-	if (links < 20 || /^#{1,6}\s+/m.test(markdown)) return false;
+	if (/^#{1,6}\s+/m.test(markdown)) return false;
 	const terms = (title ?? "")
 		.toLowerCase()
 		.split(/[^a-z0-9]+/)

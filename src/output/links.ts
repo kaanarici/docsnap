@@ -8,12 +8,19 @@ import { relativeMarkdownLink } from "./paths.ts";
 // left untouched: it identifies the extracted Markdown, not the corpus layout.
 // priorUrls maps output paths from an earlier run to their source URLs so a
 // reused page whose neighbour left the corpus points back at the web.
+// Every page of a run is rewritten against the same map.
+const outputPathSets = new WeakMap<Map<string, string>, Set<string>>();
+
 export function rewriteLocalLinks(
 	record: PathedPage,
 	map: Map<string, string>,
 	priorUrls: Map<string, string> = new Map(),
 ): PathedPage {
-	const outputPaths = new Set(map.values());
+	let outputPaths = outputPathSets.get(map);
+	if (!outputPaths) {
+		outputPaths = new Set(map.values());
+		outputPathSets.set(map, outputPaths);
+	}
 	const markdown = rewriteMarkdown(record, map, outputPaths, priorUrls).trim();
 	return { ...record, markdown };
 }
@@ -67,7 +74,7 @@ function isHeadingLeadLink(markdown: string, linkStart: number): boolean {
 function localOutputPath(href: string, fromPath: string): string | undefined {
 	if (!isRelativeHref(href)) return undefined;
 	const path = href.split(/[?#]/, 1)[0];
-	if (!path || path.startsWith("#")) return undefined;
+	if (!path) return undefined;
 	const dir = fromPath.includes("/")
 		? fromPath.slice(0, fromPath.lastIndexOf("/") + 1)
 		: "";

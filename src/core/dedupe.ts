@@ -57,7 +57,7 @@ function mergeRecord(target: PageSuccess, duplicate: PageSuccess) {
 	const aliases = new Set(target.aliases ?? []);
 	const primary = new Set(identityUrls(target));
 	for (const value of identityUrls(duplicate)) {
-		if (value && !primary.has(value)) aliases.add(value);
+		if (!primary.has(value)) aliases.add(value);
 	}
 	if (aliases.size) target.aliases = [...aliases].sort();
 	else delete target.aliases;
@@ -76,7 +76,6 @@ function recordScore(record: PageSuccess) {
 	return (
 		extractorScore(record.extractor) * 10_000 +
 		discoverySourceScore(record.source) * 1_000 +
-		(record.wasSeed ? 500 : 0) +
 		Math.min(wordCount(record.markdown), 2_000) / 100
 	);
 }
