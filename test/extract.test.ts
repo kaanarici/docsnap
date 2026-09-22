@@ -94,6 +94,14 @@ test("puts standalone link cards on separate Markdown lines", async () => {
 	expect(cleanMarkdown("###\n\n# Project\n\nUseful content.")).toBe(
 		"# Project\n\nUseful content.",
 	);
+	expect(cleanMarkdown("## Guides[Read more](/guides)")).toBe(
+		"## Guides\n\n[Read more](/guides)",
+	);
+	for (const heading of [
+		"## `dir[Symbol.dispose]()`",
+		"## Comparison to the [glob](glob.html) module",
+	])
+		expect(cleanMarkdown(heading)).toBe(heading);
 });
 
 test("labels an unlabeled code fence from the filename line before it", () => {

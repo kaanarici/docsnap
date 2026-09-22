@@ -135,7 +135,13 @@ function repairSphinxSignatureEmphasis(markdown: string) {
 
 function repairBrokenLinkBlocks(markdown: string) {
 	return markdown
-		.replace(/^(#{1,6}\s+[^\n[]*[^\s[])(\[[^\]]+]\()/gm, "$1\n\n$2")
+		.replace(
+			/^(#{1,6}\s+[^\n[]*[^\s[])(\[[^\]]+]\()/gm,
+			// A bracket inside an open code span, as in `dir[Symbol.dispose]()`,
+			// is not a link.
+			(match, heading: string, link: string) =>
+				heading.split("`").length % 2 ? `${heading}\n\n${link}` : match,
+		)
 		.replace(
 			/\[\n+\s*([^\][][\s\S]{0,500}?[^\][])\s*\n+\]\(([^)\n]+)\)/g,
 			(_, text: string, href: string) =>
