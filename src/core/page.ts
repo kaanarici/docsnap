@@ -1,6 +1,8 @@
 import type { PageResources } from "../discover/nav.ts";
 import { normalizeUrl, pathAllowed } from "../discover/url.ts";
 import { type ExtractionOptions, extractPage } from "../extract/html.ts";
+import { fetchCandidate } from "../fetch/candidate.ts";
+import type { FetchUrlGate } from "../fetch/fetcher.ts";
 import { failed, filteredNonPageResult } from "../fetch/result.ts";
 import {
 	type ChromeSession,
@@ -11,7 +13,12 @@ import {
 	skipChrome,
 } from "../render/session.ts";
 import { maxGeneratedCapturePages } from "./config.ts";
-import type { FetchedUrl, PageRecord, PipelineConfig } from "./types.ts";
+import type {
+	DiscoveredUrl,
+	FetchedUrl,
+	PageRecord,
+	PipelineConfig,
+} from "./types.ts";
 
 export type Inspection = {
 	record: PageRecord;
@@ -36,6 +43,40 @@ export async function inspectPage(
 	if (config.render && needsChrome(record) && input.result.ok)
 		inspection.shell = input;
 	return inspection;
+}
+
+// An app shell or empty page may still publish its content as Markdown.
+// The alternate is probed only after the requested page proved unreadable,
+// and only a different response is inspected again. input.result becomes
+// the response the record describes.
+export async function inspectWithAlternate(
+	item: DiscoveredUrl,
+	input: FetchedUrl,
+	config: PipelineConfig,
+	gates: { page?: FetchUrlGate; alternate?: FetchUrlGate } = {},
+	options?: ExtractionOptions,
+): Promise<Inspection> {
+	const inspection = await inspectPage(input, config, options);
+	const { record } = inspection;
+	if (
+		record.ok ||
+		(record.failureKind !== "app_shell" && record.failureKind !== "empty") ||
+		!input.result.ok ||
+		config.preferMarkdown ||
+		options?.fragment !== undefined
+	)
+		return inspection;
+	const result = await fetchCandidate(
+		item,
+		config,
+		undefined,
+		gates.page,
+		gates.alternate,
+		input.result,
+	);
+	if (result === input.result) return inspection;
+	input.result = result;
+	return inspectPage(input, config, options);
 }
 
 export async function recoverShell(

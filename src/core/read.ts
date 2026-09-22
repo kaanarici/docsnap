@@ -1,17 +1,13 @@
 import { sectionMarkdown, sectionsOf } from "../extract/headings.ts";
 import { failedRecord, publicHrefs } from "../extract/page-record.ts";
-import {
-	fetchCandidate,
-	fetchNegotiated,
-	markdownAlternateUrl,
-} from "../fetch/candidate.ts";
+import { fetchNegotiated } from "../fetch/candidate.ts";
 import { fetchText } from "../fetch/fetcher.ts";
 import { closeChromeSession, createChromeSession } from "../render/session.ts";
 import { buildPipelineConfig, maxGeneratedCapturePages } from "./config.ts";
 import { hashContent } from "./hash.ts";
 import { InputError } from "./input-error.ts";
 import { markdownImages, markdownLinkHrefs } from "./markdown.ts";
-import { inspectPage, recoverShell } from "./page.ts";
+import { inspectWithAlternate, recoverShell } from "./page.ts";
 import type { PageFailure, PageSection, PageSuccess } from "./types.ts";
 
 export type ReadOptions = {
@@ -80,23 +76,13 @@ export async function readPage(options: ReadOptions): Promise<ReadResult> {
 			allowPartialDocuments: true,
 			...(fragment === undefined ? {} : { fragment }),
 		};
-		let inspection = await inspectPage(input, config, extraction);
-		if (
-			fragment === undefined &&
-			!inspection.record.ok &&
-			["app_shell", "empty"].includes(inspection.record.failureKind) &&
-			markdownAlternateUrl(config.seedUrl)
-		) {
-			input.result = await fetchCandidate(
-				{ url: config.seedUrl, source: "seed", wasSeed: true },
-				config,
-				undefined,
-				undefined,
-				undefined,
-				input.result,
-			);
-			inspection = await inspectPage(input, config, extraction);
-		}
+		const inspection = await inspectWithAlternate(
+			{ url: config.seedUrl, source: "seed", wasSeed: true },
+			input,
+			config,
+			{},
+			extraction,
+		);
 		if (inspection.shell)
 			await recoverShell(inspection, config, render, extraction);
 		signal?.throwIfAborted();
