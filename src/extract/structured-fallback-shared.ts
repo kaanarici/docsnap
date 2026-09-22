@@ -68,6 +68,9 @@ function isChromeElement(element: Element, tag: string) {
 	return (
 		chromeTags.has(tag) ||
 		Boolean(elementRole && chromeRoles.has(elementRole)) ||
+		// DocBook labels its Prev/Up/Next tables "Navigation header/footer".
+		(tag === "table" &&
+			/\bnavigation\b/i.test(element.getAttribute("summary") ?? "")) ||
 		isCopyControl(element, tag) ||
 		((tag === "button" || tag === "a" || elementRole === "button") &&
 			controlChromePattern.test(
@@ -319,7 +322,9 @@ export function walkText(
 
 const allowedSchemes = setOf("http: https: mailto:");
 const chromeTags = setOf("nav header footer aside");
-const chromeRoles = setOf("navigation tab tablist");
+const chromeRoles = setOf(
+	"banner complementary contentinfo navigation search tab tablist",
+);
 const contentBlockTags = setOf("code h1 h2 h3 h4 h5 h6 p pre table");
 const interactiveTags = setOf("a button input select textarea");
 const shareCandidateTags = setOf("div section ul ol");

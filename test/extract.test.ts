@@ -260,6 +260,19 @@ test("keeps paragraphs, lists and code inside definition descriptions", async ()
 	expect(record.markdown.match(/Any kind\./g)).toHaveLength(1);
 });
 
+test("drops labeled navigation, search forms and icon-only emphasis", async () => {
+	const record = await extractSeed(
+		"https://docs.example.com/docs/create-table",
+		`<html><head><meta name="generator" content="DocBook XSL"></head><body><div><form role="search"><input name="q"><button type="submit"><i class="fas fa-search"></i></button></form><div class="navheader"><table summary="Navigation header"><tr><th colspan="3">CREATE TABLE</th></tr><tr><td><a href="prev.html">Prev</a></td><td><a href="up.html">Up</a></td><td><a href="next.html">Next</a></td></tr></table></div><h1>CREATE TABLE</h1><p>CREATE TABLE defines a new table in the current database, owned by the user issuing it.</p><p>Use <b>IF NOT EXISTS</b> to skip<i> </i>existing tables.</p><h2>Synopsis</h2><pre>CREATE TABLE name ()</pre></div></body></html>`,
+	);
+	if (!record.ok) throw new Error(record.error);
+	expect(record.markdown).not.toContain("Prev");
+	expect(record.markdown).not.toContain("**\n");
+	expect(record.markdown).toContain(
+		"Use **IF NOT EXISTS** to skip existing tables.",
+	);
+});
+
 test("renders documentation tables as Markdown", async () => {
 	const record = await extractSeed(
 		"https://docs.example.com/errors",

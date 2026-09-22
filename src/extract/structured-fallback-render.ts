@@ -71,10 +71,14 @@ export function inlineMarkdown(
 		if (frame.close !== undefined) {
 			if (frame.checkpoint) {
 				atomicCheckpoints.pop();
-				if (chars + frame.close.length > maxInlineChars) {
-					markTruncated(budget);
+				const overflow = chars + frame.close.length > maxInlineChars;
+				if (overflow) markTruncated(budget);
+				// Emphasis around nothing, such as an <i> icon, is dropped.
+				const inner = chunks.slice(frame.checkpoint.chunks + 1).join("");
+				if (overflow || !inner.trim()) {
 					chunks.length = frame.checkpoint.chunks;
 					chars = frame.checkpoint.chars;
+					if (!overflow && inner) chars = appendInline(chunks, " ", chars);
 					continue;
 				}
 				chars = appendInline(chunks, frame.close, chars, true);
