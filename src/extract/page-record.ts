@@ -68,15 +68,9 @@ export function recordFromExtracted(
 	if (extracted.truncated) {
 		quality.push("truncated extraction");
 	}
-	const extractedLinks = markdownLinkHrefs(
+	const { links, truncated: linksTruncated } = markdownPublicLinks(
 		markdown,
-		maxGeneratedCapturePages + 1,
-	);
-	const linksTruncated = extractedLinks.length > maxGeneratedCapturePages;
-	const links = publicHrefs(
-		extractedLinks.slice(0, maxGeneratedCapturePages),
 		result.finalUrl,
-		maxGeneratedCapturePages,
 	);
 	if (
 		isChromeOnlyContent(
@@ -185,6 +179,19 @@ export function failedRecord(
 	if (result.lastModified) page.lastModified = result.lastModified;
 	if (wasSeed) page.wasSeed = true;
 	return page;
+}
+
+// The public links a page's Markdown carries, up to the manifest bound.
+export function markdownPublicLinks(markdown: string, base: string) {
+	const hrefs = markdownLinkHrefs(markdown, maxGeneratedCapturePages + 1);
+	return {
+		links: publicHrefs(
+			hrefs.slice(0, maxGeneratedCapturePages),
+			base,
+			maxGeneratedCapturePages,
+		),
+		truncated: hrefs.length > maxGeneratedCapturePages,
+	};
 }
 
 export function publicHrefs(hrefs: string[], base: string, limit: number) {

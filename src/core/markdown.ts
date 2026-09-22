@@ -98,14 +98,6 @@ function referenceLabel(value: string) {
 	return value.trim().replace(/\s+/g, " ").toLowerCase();
 }
 
-export function markdownLinkCount(markdown: string): number {
-	let count = 0;
-	for (const link of markdownLinkSpans(markdown)) {
-		if (!isImage(markdown, link.start)) count++;
-	}
-	return count;
-}
-
 export function replaceMarkdownLinks(
 	markdown: string,
 	replace: (link: MarkdownLink) => string | undefined,

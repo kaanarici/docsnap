@@ -24,8 +24,8 @@ import {
 	isCodeTextAsset,
 	isMarkdownLike,
 	isStructuredTextAsset,
+	languageForPath,
 	languageFromContentType,
-	languageFromUrl,
 } from "./content.ts";
 import { parseWithDefuddle } from "./defuddle.ts";
 import { extractDocument } from "./document.ts";
@@ -470,7 +470,9 @@ function renderTextAsset(
 	url: string,
 	contentType: string,
 ) {
-	const language = languageFromUrl(url) || languageFromContentType(contentType);
+	const language =
+		languageForPath(new URL(url).pathname) ||
+		languageFromContentType(contentType);
 	const fence = "`".repeat(Math.max(3, maxBacktickRun(body) + 1));
 	return `# ${title}\n\n${fence}${language}\n${body.trim()}\n${fence}`;
 }

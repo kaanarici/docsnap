@@ -96,6 +96,17 @@ test("puts standalone link cards on separate Markdown lines", async () => {
 	);
 });
 
+test("labels an unlabeled code fence from the filename line before it", () => {
+	for (const [file, language] of [
+		["app.ts", "typescript"],
+		["config.toml", "toml"],
+		["install.sh", "bash"],
+	])
+		expect(cleanMarkdown(`${file}\n\n\`\`\`\nvalue\n\`\`\``)).toBe(
+			`${file}\n\n\`\`\`${language}\nvalue\n\`\`\``,
+		);
+});
+
 test("prefers a substantive article over repository navigation", () => {
 	const navigation = Array.from(
 		{ length: 24 },

@@ -32,21 +32,26 @@ export function isStructuredTextAsset(result: FetchResult): boolean {
 	);
 }
 
-export function languageFromUrl(url: string): string {
-	const extension = new URL(url).pathname
-		.match(
-			/\.(bash|c|cjs|cpp|css|fish|go|h|hpp|java|js|json|jsx|kt|kts|mjs|php|py|rb|rs|sh|sql|swift|toml|ts|tsx|xml|ya?ml|zsh)$/i,
-		)?.[1]
-		?.toLowerCase();
-	if (extension === "yml") return "yaml";
-	if (["bash", "fish", "sh", "zsh"].includes(extension ?? "")) return "bash";
-	if (["cjs", "js", "mjs"].includes(extension ?? "")) return "javascript";
-	if (["kt", "kts"].includes(extension ?? "")) return "kotlin";
-	if (extension === "py") return "python";
-	if (extension === "rb") return "ruby";
-	if (extension === "rs") return "rust";
-	if (extension === "ts") return "typescript";
-	return extension ?? "";
+// Code fence languages by file extension.
+const extensionLanguages = new Map<string, string>([
+	...["bash", "fish", "sh", "zsh"].map((ext) => [ext, "bash"] as const),
+	...["cjs", "js", "mjs"].map((ext) => [ext, "javascript"] as const),
+	...["kt", "kts"].map((ext) => [ext, "kotlin"] as const),
+	...["md", "mdx"].map((ext) => [ext, "markdown"] as const),
+	["htm", "html"],
+	["py", "python"],
+	["rb", "ruby"],
+	["rs", "rust"],
+	["ts", "typescript"],
+	["yml", "yaml"],
+	..."c cpp css go h hpp html java json jsx php sql swift toml tsx xml yaml"
+		.split(" ")
+		.map((ext) => [ext, ext] as const),
+]);
+
+export function languageForPath(path: string): string {
+	const extension = path.match(/\.([a-z0-9]+)$/i)?.[1]?.toLowerCase();
+	return (extension && extensionLanguages.get(extension)) || "";
 }
 
 export function languageFromContentType(contentType: string): string {

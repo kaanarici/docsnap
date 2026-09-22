@@ -1,12 +1,16 @@
 import { sectionMarkdown, sectionsOf } from "../extract/headings.ts";
-import { failedRecord, publicHrefs } from "../extract/page-record.ts";
+import {
+	failedRecord,
+	markdownPublicLinks,
+	publicHrefs,
+} from "../extract/page-record.ts";
 import { fetchCandidate } from "../fetch/candidate.ts";
 import { fetchText } from "../fetch/fetcher.ts";
 import { closeChromeSession, createChromeSession } from "../render/session.ts";
 import { buildPipelineConfig, maxGeneratedCapturePages } from "./config.ts";
 import { InputError } from "./errors.ts";
 import { hashContent } from "./hash.ts";
-import { markdownImages, markdownLinkHrefs } from "./markdown.ts";
+import { markdownImages } from "./markdown.ts";
 import { inspectWithAlternate, recoverShell } from "./page.ts";
 import type { PageFailure, PageSection, PageSuccess } from "./types.ts";
 
@@ -109,14 +113,10 @@ export async function readPage(options: ReadOptions): Promise<ReadResult> {
 				};
 			page.markdown = selected;
 			page.contentHash = hashContent(selected);
-			const links = markdownLinkHrefs(selected, maxGeneratedCapturePages + 1);
-			page.links = publicHrefs(
-				links.slice(0, maxGeneratedCapturePages),
-				page.finalUrl,
-				maxGeneratedCapturePages,
-			);
+			const { links, truncated } = markdownPublicLinks(selected, page.finalUrl);
+			page.links = links;
 			delete page.linksTruncated;
-			if (links.length > maxGeneratedCapturePages) page.linksTruncated = true;
+			if (truncated) page.linksTruncated = true;
 		}
 		const extractedImages = markdownImages(
 			page.markdown,

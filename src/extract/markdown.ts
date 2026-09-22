@@ -5,6 +5,7 @@ import {
 	setOf,
 	wordCount,
 } from "../core/text.ts";
+import { languageForPath } from "./content.ts";
 import {
 	chromeKey,
 	isArticleFooterStart,
@@ -159,18 +160,10 @@ function codeFenceHint(line: string) {
 	return fileLanguage ? { language: fileLanguage, keepLine: true } : "";
 }
 
-const filenameCodeLanguages = new Map<string, string>(
-	"cjs:javascript|css:css|go:go|htm:html|html:html|java:java|js:javascript|json:json|jsx:jsx|kt:kotlin|md:markdown|mdx:markdown|mjs:javascript|php:php|py:python|rb:ruby|rs:rust|sh:bash|sql:sql|swift:swift|ts:typescript|tsx:tsx|yaml:yaml|yml:yaml"
-		.split("|")
-		.map((pair) => {
-			const [extension = "", language = ""] = pair.split(":");
-			return [extension, language] as const;
-		}),
-);
-
 function filenameCodeLanguage(key: string) {
-	const match = key.match(/^[a-z0-9_.-]+\.([a-z0-9]+)$/);
-	return match ? filenameCodeLanguages.get(match[1]!) : undefined;
+	return /^[a-z0-9_.-]+\.[a-z0-9]+$/.test(key)
+		? languageForPath(key) || undefined
+		: undefined;
 }
 
 function nextMeaningfulLineOpensFence(

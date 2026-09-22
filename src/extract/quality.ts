@@ -1,10 +1,10 @@
-import { markdownLinkCount } from "../core/markdown.ts";
+import { markdownLinkHrefs } from "../core/markdown.ts";
 import { wordCount } from "../core/text.ts";
 
 export function qualityReasons(markdown: string, title?: string) {
 	const words = wordCount(markdown);
 	const codeBlocks = fencedBlockCount(markdown);
-	const links = markdownLinkCount(markdown);
+	const links = markdownLinkHrefs(markdown).length;
 	const reasons: string[] = [];
 
 	if (!title) reasons.push("missing title");
