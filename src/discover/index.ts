@@ -15,22 +15,17 @@ import { fetchCandidate } from "../fetch/candidate.ts";
 import { fetchText, preferredMarkdownAccept } from "../fetch/fetcher.ts";
 import { emptyResourceResult } from "../fetch/result.ts";
 import {
-	discoverLlmsCorpus,
-	type LlmsCorpusOptions,
-	resourceAllowed,
-} from "./corpus.ts";
-import {
 	createDiscoveryFrontier,
 	type DiscoveryFrontier,
 	staticDiscoveryFrontier,
 } from "./frontier.ts";
+import { discoverLlmsCorpus, type LlmsDiscoveryOptions } from "./llms.ts";
 import {
 	discoverFetchedResources,
 	discoverPageResources,
 	isHtmlResponse,
 } from "./nav.ts";
-import { loadRobots, type Robots } from "./robots.ts";
-import { pageOnlyDiscovery, seedFirstCorpus, seedInputUrl } from "./seed.ts";
+import { loadRobots, type Robots, resourceAllowed } from "./robots.ts";
 import { discoverSitemaps } from "./sitemap.ts";
 import { candidateWindow, orderByTopic } from "./topic.ts";
 import {
@@ -64,7 +59,7 @@ export async function startDiscovery(
 		};
 	}
 
-	const llmsOptions: LlmsCorpusOptions = { cache: new Map() };
+	const llmsOptions: LlmsDiscoveryOptions = { cache: new Map() };
 	const llmsLimit = config.maxExplicit
 		? attemptLimit
 		: maxGeneratedCapturePages;
@@ -172,7 +167,7 @@ async function resolveHtmlSeed(
 	config: PipelineConfig,
 	inputSeed: string,
 	seedResponse: FetchResult,
-	llmsOptions: LlmsCorpusOptions,
+	llmsOptions: LlmsDiscoveryOptions,
 	attemptLimit: number,
 ): Promise<DiscoverySession> {
 	const inputScope = scopeFromSeed(inputSeed);
@@ -279,4 +274,56 @@ function seedEntry(
 	fetched: FetchResult,
 ): DiscoveredUrl {
 	return { url, source, wasSeed: true, fetched };
+}
+
+export function seedInputUrl(raw: string) {
+	const resource = classifyDiscoveryResource(raw);
+	if (resource) return resource.url;
+	const normalized = normalizeUrl(raw) ?? normalizeDiscoveryResourceUrl(raw);
+	return normalized ? withRequestedSearch(raw, normalized) : raw;
+}
+
+// The supplied page is always attempted; robots.txt only gates the Markdown
+// alternate docsnap chooses on its own.
+export async function pageOnlyDiscovery(
+	config: PipelineConfig,
+	inputSeed: string,
+	pageConditional?: ConditionalRequest,
+): Promise<DiscoveredUrl[]> {
+	const pageSeed = withRequestedSearch(config.seedUrl, inputSeed);
+	const item: DiscoveredUrl = { url: pageSeed, source: "seed", wasSeed: true };
+	const fetched = await fetchCandidate(item, config, {
+		conditional: pageConditional,
+		alternateGate: (url) => resourceAllowed(url, config),
+	});
+	return [{ ...item, fetched }];
+}
+
+export function seedFirstCorpus(
+	seed: DiscoveredUrl,
+	corpus: DiscoveredUrl[],
+	config: PipelineConfig,
+	limit = config.max,
+): DiscoveredUrl[] {
+	const out: DiscoveredUrl[] = [{ ...seed }];
+	const seen = new Set([seed.url]);
+	for (const item of corpus) {
+		if (seen.has(item.url)) continue;
+		if (out.length >= limit) break;
+		seen.add(item.url);
+		out.push(item);
+	}
+	return out;
+}
+
+export function withRequestedSearch(raw: string, normalized: string) {
+	try {
+		const requested = new URL(raw);
+		if (!requested.search) return normalized;
+		const seed = new URL(normalized);
+		seed.search = requested.search;
+		return seed.href;
+	} catch {
+		return normalized;
+	}
 }

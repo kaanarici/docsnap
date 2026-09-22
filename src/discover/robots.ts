@@ -27,6 +27,11 @@ type Rule = {
 	matches: (path: string) => boolean;
 };
 
+// Whether robots.txt lets discovery fetch a URL docsnap chose on its own.
+export async function resourceAllowed(url: string, config: PipelineConfig) {
+	return (await loadRobots(new URL(url).origin, config)).allowed(url);
+}
+
 export function loadedRobots(origin: string, config: PipelineConfig) {
 	return robotsByConfig.get(config)?.get(origin);
 }

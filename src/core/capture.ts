@@ -1,6 +1,6 @@
-import { resourceAllowed } from "../discover/corpus.ts";
 import type { DiscoveryFrontier } from "../discover/frontier.ts";
 import { startDiscovery } from "../discover/index.ts";
+import { resourceAllowed } from "../discover/robots.ts";
 import { extractPage } from "../extract/html.ts";
 import { fetchCandidate } from "../fetch/candidate.ts";
 import {

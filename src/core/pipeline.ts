@@ -1,6 +1,6 @@
 import { dirname, resolve } from "node:path";
+import { seedInputUrl } from "../discover/index.ts";
 import { loadedRobots } from "../discover/robots.ts";
-import { seedInputUrl } from "../discover/seed.ts";
 import { sectionsOf } from "../extract/headings.ts";
 import { runFiles } from "../output/files.ts";
 import { rewriteLocalLinks } from "../output/links.ts";
