@@ -286,6 +286,16 @@ test("renders documentation tables as Markdown", async () => {
 	if (!record.ok) throw new Error("documentation table extract failed");
 	expect(record.markdown).toContain("| Code | Meaning |");
 	expect(record.markdown).not.toContain("<table>");
+
+	const wrapped = await extractSeed(
+		"https://docs.example.com/utilities",
+		"<main><h1>Padding</h1><p>Utilities for controlling padding.</p><table><thead><tr><th>Class</th><th>Styles</th></tr></thead><tbody><tr><td><code>p-px</code></td><td><div><code>padding: 1px;</code></div></td></tr><tr><td><p>p-0</p></td><td><p>No padding.</p></td></tr></tbody></table><table><thead><tr><th>Example</th><th>Output</th></tr></thead><tbody><tr><td><pre>p-4\np-8</pre></td><td>Two lines</td></tr></tbody></table></main>",
+	);
+	if (!wrapped.ok) throw new Error("wrapped table extract failed");
+	expect(wrapped.markdown).toContain(
+		"| Class | Styles |\n| --- | --- |\n| `p-px` | `padding: 1px;` |\n| p-0 | No padding. |",
+	);
+	expect(wrapped.markdown).not.toContain("| Example |");
 });
 
 test("runs Defuddle once for article HTML without swapping console", async () => {

@@ -336,8 +336,10 @@ export const voidTags = setOf(
 const blockTags = setOf(
 	"address article aside blockquote details dialog div dl fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 header hr li main nav ol p pre section table ul",
 );
+// Cell content that cannot share one table row line. Paragraph and div
+// wrappers flatten.
 export const tableBlockTags = setOf(
-	"article blockquote div h1 h2 h3 h4 h5 h6 li ol p pre section table ul",
+	"blockquote h1 h2 h3 h4 h5 h6 li ol pre table ul",
 );
 const whitespacePattern = /[ \n\r\t\f]/;
 const whitespaceRunPattern = /[ \n\r\t\f]+/g;
