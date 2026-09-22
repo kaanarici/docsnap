@@ -36,7 +36,6 @@ type DirLockOptions = {
 	path: string;
 	waitTimeoutMs: number;
 	staleMs?: number;
-	ownerFile?: string;
 	delaysMs?: readonly number[];
 	timeoutMessage?: (path: string) => string;
 };
@@ -52,10 +51,10 @@ export async function acquireDirLock(
 	let waits = 0;
 	for (;;) {
 		try {
-			return await createLock(options.path, options.ownerFile);
+			return await createLock(options.path);
 		} catch (error) {
 			if (!isAlreadyExists(error)) throw error;
-			await reapStaleLock(options.path, staleMs, options.ownerFile);
+			await reapStaleLock(options.path, staleMs);
 		}
 		if (Date.now() - started >= Math.max(0, options.waitTimeoutMs)) {
 			throw new Error(
@@ -68,26 +67,20 @@ export async function acquireDirLock(
 	}
 }
 
-export async function releaseDirLock(
-	lock: DirLock | undefined,
-	ownerFile = dirLockOwnerFile,
-): Promise<void> {
+export async function releaseDirLock(lock: DirLock | undefined): Promise<void> {
 	if (!lock) return;
-	const owner = await readLockOwner(lock.path, ownerFile);
+	const owner = await readLockOwner(lock.path);
 	if (owner?.token !== lock.token) return;
-	await removeLock(lock.path, ownerFile, owner.token);
+	await removeLock(lock.path, owner.token);
 }
 
-async function createLock(
-	path: string,
-	ownerFile = dirLockOwnerFile,
-): Promise<DirLock> {
+async function createLock(path: string): Promise<DirLock> {
 	await mkdir(dirname(path), { recursive: true });
 	await mkdir(path, { mode: 0o700 });
 	const token = randomUUID();
 	try {
 		await writeFile(
-			lockOwnerPath(path, ownerFile),
+			lockOwnerPath(path),
 			`${JSON.stringify({
 				kind: dirLockOwnerKind,
 				pid: process.pid,
@@ -97,22 +90,18 @@ async function createLock(
 			{ flag: "wx", mode: 0o600 },
 		);
 	} catch (error) {
-		await unlink(lockOwnerPath(path, ownerFile)).catch(() => {});
+		await unlink(lockOwnerPath(path)).catch(() => {});
 		await rmdir(path).catch(() => {});
 		throw error;
 	}
 	return { path, token };
 }
 
-async function reapStaleLock(
-	path: string,
-	staleMs: number,
-	ownerFile = dirLockOwnerFile,
-): Promise<void> {
-	const owner = await readLockOwner(path, ownerFile);
+async function reapStaleLock(path: string, staleMs: number): Promise<void> {
+	const owner = await readLockOwner(path);
 	if (owner) {
 		if (!isProcessAlive(owner.pid)) {
-			await removeLock(path, ownerFile, owner.token);
+			await removeLock(path, owner.token);
 		}
 		return;
 	}
@@ -124,13 +113,10 @@ async function reapStaleLock(
 		return;
 	}
 	if (Date.now() - info.mtimeMs < staleMs) return;
-	await removeLock(path, ownerFile);
+	await removeLock(path);
 }
 
-async function readLockOwner(
-	path: string,
-	ownerFile: string,
-): Promise<DirLockOwner | undefined> {
+async function readLockOwner(path: string): Promise<DirLockOwner | undefined> {
 	try {
 		if (!(await lstat(path)).isDirectory()) return undefined;
 	} catch {
@@ -139,7 +125,7 @@ async function readLockOwner(
 	let handle: Awaited<ReturnType<typeof open>>;
 	try {
 		handle = await open(
-			lockOwnerPath(path, ownerFile),
+			lockOwnerPath(path),
 			constants.O_RDONLY | constants.O_NOFOLLOW,
 		);
 	} catch {
@@ -162,11 +148,7 @@ async function readLockOwner(
 	}
 }
 
-async function removeLock(
-	path: string,
-	ownerFile: string,
-	token?: string,
-): Promise<void> {
+async function removeLock(path: string, token?: string): Promise<void> {
 	const removedPath = `${path}.reap-${process.pid}-${randomUUID()}`;
 	try {
 		await rename(path, removedPath);
@@ -179,9 +161,9 @@ async function removeLock(
 		if (!(await lstat(removedPath)).isDirectory()) return;
 		const entries = await readdir(removedPath);
 		if (token) {
-			const movedOwner = await readLockOwner(removedPath, ownerFile);
+			const movedOwner = await readLockOwner(removedPath);
 			if (movedOwner?.token !== token) return;
-			if (entries.length !== 1 || entries[0] !== ownerFile) {
+			if (entries.length !== 1 || entries[0] !== dirLockOwnerFile) {
 				throw new Error(`Directory lock contains unexpected files: ${path}`);
 			}
 		} else if (entries.length === 0) {
@@ -189,11 +171,11 @@ async function removeLock(
 			removed = true;
 			return;
 		} else {
-			if (entries.length !== 1 || entries[0] !== ownerFile) return;
-			const info = await lstat(lockOwnerPath(removedPath, ownerFile));
+			if (entries.length !== 1 || entries[0] !== dirLockOwnerFile) return;
+			const info = await lstat(lockOwnerPath(removedPath));
 			if (!info.isFile() || info.size > maxOwnerBytes) return;
 		}
-		await unlink(lockOwnerPath(removedPath, ownerFile));
+		await unlink(lockOwnerPath(removedPath));
 		await rmdir(removedPath);
 		removed = true;
 	} finally {
@@ -201,8 +183,8 @@ async function removeLock(
 	}
 }
 
-function lockOwnerPath(path: string, ownerFile: string): string {
-	return join(path, ownerFile);
+function lockOwnerPath(path: string): string {
+	return join(path, dirLockOwnerFile);
 }
 
 function isProcessAlive(pid: number): boolean {

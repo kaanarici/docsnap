@@ -6,11 +6,7 @@ import { runFiles } from "../output/files.ts";
 import { rewriteLocalLinks } from "../output/links.ts";
 import { renderPage } from "../output/page.ts";
 import { assignOutputPaths, pathMap } from "../output/paths.ts";
-import {
-	loadPrior,
-	type PriorState,
-	resolvePriorOutputPath,
-} from "../output/prior.ts";
+import { loadPrior, type PriorState } from "../output/prior.ts";
 import { corpusLimits } from "../output/read.ts";
 import { recoverOutput } from "../output/transaction.ts";
 import {
@@ -20,7 +16,6 @@ import {
 	discardStagedOutput,
 	outputDirHasContent,
 	prepareOutput,
-	releaseOutputLock,
 	stagePages,
 	stageStalePages,
 } from "../output/writer.ts";
@@ -32,7 +27,11 @@ import {
 } from "../render/session.ts";
 import { buildSummary } from "../report/summary.ts";
 import { type CaptureOutcome, captureDiscovered } from "./capture.ts";
-import { assertTrustedMutationPath } from "./fs-safety.ts";
+import { releaseDirLock } from "./dir-lock.ts";
+import {
+	assertTrustedMutationPath,
+	resolveSafeRelativePath,
+} from "./fs-safety.ts";
 import { hashContent } from "./hash.ts";
 import { InputError } from "./input-error.ts";
 import type {
@@ -66,7 +65,7 @@ export async function runPipeline(
 		try {
 			await closeChromeSession(render);
 		} finally {
-			await releaseOutputLock(lock);
+			await releaseDirLock(lock);
 		}
 	}
 }
@@ -277,7 +276,8 @@ function preservePriorOutputPaths(
 	const priorCounts = new Map<string, number>();
 	for (const record of records) {
 		const outputPath = prior.find(record)?.outputPath;
-		if (!outputPath || !resolvePriorOutputPath(config, outputPath)) continue;
+		if (!outputPath || !resolveSafeRelativePath(config.outDir, outputPath))
+			continue;
 		priorPaths.set(record, outputPath);
 		priorCounts.set(outputPath, (priorCounts.get(outputPath) ?? 0) + 1);
 	}

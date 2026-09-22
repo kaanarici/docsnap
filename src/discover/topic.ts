@@ -1,10 +1,6 @@
 import { isLlmsResourcePath } from "../core/url.ts";
 import { pathInScope } from "./url.ts";
 
-export function candidateWindow(limit: number): number {
-	return Math.max(limit * 4, 32);
-}
-
 export function orderByTopic(items: string[], seed: string, scope: string) {
 	return items
 		.map((item, index) => ({

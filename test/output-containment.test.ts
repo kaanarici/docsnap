@@ -29,12 +29,15 @@ async function transactionFiles(root: string) {
 }
 
 describe("output containment", () => {
-	test("reports unchanged page files as skipped writes", async () => {
+	test("does not rewrite unchanged page files", async () => {
 		const root = await tempDir("unchanged-write");
 		const page = testPage();
 		await writeFile(join(root, page.outputPath), page.rendered);
 		const staged = await stagePages([page], testConfig(root));
-		expect(staged.skippedWrites).toBe(1);
+		expect(staged.writes).toEqual([]);
+		expect(staged.unchanged.map((snapshot) => snapshot.text)).toEqual([
+			page.rendered,
+		]);
 		await discardStagedOutput(staged);
 	});
 

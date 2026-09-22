@@ -30,72 +30,50 @@ export function failureKind(status: number): FailureKind {
 }
 
 export function emptyResourceResult(
-	input: string | FetchResult,
+	input: FetchResult,
 	error: string,
 ): FetchResult {
-	return failureResult(failureFields(input, true), error, "empty");
+	return rejected(input, error, "empty");
 }
-
-type FailedFetchFields = Omit<
-	Extract<FetchResult, { ok: false }>,
-	"ok" | "error" | "failureKind"
->;
 
 export function filteredNonPageResult(
 	input: FetchResult,
 	defaultFetchedAt = false,
 ): FetchResult {
-	const fields = { ...failureFields(input, true), body: input.body };
-	if (!fields.fetchedAt && defaultFetchedAt) {
-		fields.fetchedAt = new Date().toISOString();
-	}
-	return failureResult(
-		fields,
+	const result = rejected(
+		input,
 		input.url !== input.finalUrl || input.redirects?.length
 			? "redirected to a filtered non-page URL"
 			: "filtered non-page URL",
 		"blocked",
+		input.body,
 	);
+	if (!result.fetchedAt && defaultFetchedAt)
+		result.fetchedAt = new Date().toISOString();
+	return result;
 }
 
-function failureFields(
-	input: string | FetchResult,
-	includeValidators = false,
-): FailedFetchFields {
-	if (isUrl(input)) {
-		return {
-			url: input,
-			finalUrl: input,
-			redirects: [],
-			status: 0,
-			contentType: "",
-			body: "",
-		};
-	}
-	const fields: FailedFetchFields = {
+// A fetched response docsnap will not use as a page keeps its location and
+// validators.
+function rejected(
+	input: FetchResult,
+	error: string,
+	failureKind: FailureKind,
+	body = "",
+): FetchResult {
+	const result: FetchResult = {
 		url: input.url,
 		finalUrl: input.finalUrl,
 		redirects: input.redirects ?? [],
 		status: input.status,
 		contentType: input.contentType,
-		body: "",
+		body,
+		ok: false,
+		error,
+		failureKind,
 	};
-	if (includeValidators && input.etag) fields.etag = input.etag;
-	if (includeValidators && input.lastModified) {
-		fields.lastModified = input.lastModified;
-	}
-	if (includeValidators && input.fetchedAt) fields.fetchedAt = input.fetchedAt;
-	return fields;
-}
-
-function isUrl(input: string | FetchResult): input is string {
-	return typeof input === "string";
-}
-
-function failureResult(
-	fields: FailedFetchFields,
-	error: string,
-	failureKind: FailureKind,
-): FetchResult {
-	return { ...fields, ok: false, error, failureKind };
+	if (input.etag) result.etag = input.etag;
+	if (input.lastModified) result.lastModified = input.lastModified;
+	if (input.fetchedAt) result.fetchedAt = input.fetchedAt;
+	return result;
 }

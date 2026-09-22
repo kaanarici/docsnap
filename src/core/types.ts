@@ -295,20 +295,6 @@ export type RunSummary = {
 	refresh?: RefreshSummary;
 };
 
-export function runSucceeded(
-	summary: Pick<
-		RunSummary,
-		"ok" | "captureMode" | "written" | "seed" | "stopReason"
-	>,
-) {
-	return (
-		summary.ok &&
-		!summary.stopReason &&
-		summary.written > 0 &&
-		(summary.captureMode === "site" || summary.seed.included)
-	);
-}
-
 export type SeedSummary = {
 	attempted: boolean;
 	included: boolean;
@@ -331,8 +317,8 @@ export type SeedSummary = {
 export type RefreshChangedPage = {
 	change: "new" | "changed" | "removed";
 	url: string;
-	finalUrl?: string;
-	outputPath?: string;
+	finalUrl: string;
+	outputPath: string;
 	previousOutputPath?: string;
 };
 

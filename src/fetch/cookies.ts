@@ -1,4 +1,4 @@
-import type { HttpResponse } from "./transport.ts";
+import type { HttpResponse } from "../core/types.ts";
 
 export type Cookie = {
 	name: string;

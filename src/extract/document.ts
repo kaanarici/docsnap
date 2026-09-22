@@ -9,7 +9,8 @@ export async function extractDocument(input: FetchedUrl, allowPartial = false) {
 	if (!bytes) throw new Error("missing document payload");
 	const path = new URL(result.finalUrl).pathname;
 	try {
-		const anydoc = loadAnydoc();
+		const anydoc =
+			loadNative<typeof import("@firecrawl/anydoc")>("@firecrawl/anydoc");
 		const format =
 			anydoc.formatFromBytes(bytes) ??
 			anydoc.formatFromPath(path) ??
@@ -104,10 +105,6 @@ async function loadPdfInspector() {
 	return loadNative<typeof import("@firecrawl/pdf-inspector")>(
 		"@firecrawl/pdf-inspector",
 	);
-}
-
-function loadAnydoc(): typeof import("@firecrawl/anydoc") {
-	return loadNative<typeof import("@firecrawl/anydoc")>("@firecrawl/anydoc");
 }
 
 // Load the package-selected native binding directly. The generated wrapper

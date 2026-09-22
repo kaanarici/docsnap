@@ -33,7 +33,6 @@ export type DiscoveryFrontier = {
 	// they carry back in.
 	readonly expand: boolean;
 	readonly truncated: boolean;
-	readonly queued: number;
 	take(limit: number): DiscoveredUrl[];
 	observe(result: FetchResult, resources?: PageResources): void;
 	observeLinks(base: string, links: string[]): void;
@@ -50,7 +49,6 @@ export function staticDiscoveryFrontier(
 	return {
 		expand: false,
 		truncated,
-		queued: 0,
 		take(limit) {
 			const batch = limit > 0 ? urls.slice(offset, offset + limit) : [];
 			offset += batch.length;
@@ -159,9 +157,6 @@ export function createDiscoveryFrontier(
 		expand: true,
 		get truncated() {
 			return truncated;
-		},
-		get queued() {
-			return crawlQueued.size;
 		},
 		// Candidates already listed (seed, index URLs, harvested links) go out
 		// before the seed page's own links are pumped, so index pages are

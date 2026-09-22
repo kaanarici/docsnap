@@ -7,6 +7,7 @@ import type {
 	FailureKind,
 	FetchResult,
 	HeaderMap,
+	HttpResponse,
 	PipelineConfig,
 	RedirectHop,
 } from "../core/types.ts";
@@ -22,11 +23,7 @@ import {
 	shouldRetryThrown,
 	thrownFetchKind,
 } from "./retry.ts";
-import {
-	type HttpResponse,
-	type RequestBudget,
-	requestPublicHttp,
-} from "./transport.ts";
+import { type RequestBudget, requestPublicHttp } from "./transport.ts";
 import { applyWriterside } from "./writerside.ts";
 export type FetchUrlGate = (url: string) => boolean | Promise<boolean>;
 export const preferredMarkdownAccept = "text/markdown, text/plain, */*;q=0.8";
@@ -283,7 +280,6 @@ async function fetchOnce(
 					{ ...full, ok: true },
 					{
 						config,
-						userAgent: config.userAgent,
 						...(headers.cookie ? { cookie: headers.cookie } : {}),
 						...(allowUrl ? { allowUrl } : {}),
 						...(signal ? { signal } : {}),

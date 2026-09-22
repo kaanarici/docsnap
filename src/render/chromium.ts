@@ -206,7 +206,7 @@ export class ChromiumRenderer {
 		try {
 			await this.prepare(run.signal);
 			await awaitWithSignal(this.view.navigate(startUrl), run.signal);
-			await this.settle(run, true);
+			await this.settle(run);
 			const page = parseWith(
 				renderedPageSchema,
 				await this.evaluate(
@@ -579,7 +579,7 @@ export class ChromiumRenderer {
 		}
 	}
 
-	private async settle(run: Run, requireContent = true) {
+	private async settle(run: Run) {
 		const started = performance.now();
 		const budget = Math.min(4_000, this.config.timeoutMs);
 		let stableSince = started;
@@ -608,7 +608,7 @@ export class ChromiumRenderer {
 			const captureReady =
 				ready &&
 				!loading &&
-				(!requireContent || substantive) &&
+				substantive &&
 				(pendingFrames === 0 || now - started >= 1_000);
 			if (captureReady) readySince ||= now;
 			else readySince = 0;

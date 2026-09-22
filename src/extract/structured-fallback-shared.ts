@@ -351,6 +351,7 @@ const whitespacePattern = /[ \n\r\t\f]/;
 const whitespaceRunPattern = /[ \n\r\t\f]+/g;
 const inlineJoinEndPattern = /[\p{L}\p{N}`!?:;)]$/u;
 const inlineJoinStartPattern = /^[\p{L}`]/u;
+// Built from strings: these deliberately match control characters.
 const rawPattern = (source: string, flags?: string) =>
 	new RegExp(source, flags);
 const sanitizeControlPattern = rawPattern(

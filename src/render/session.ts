@@ -9,10 +9,9 @@ import type { ChromiumRenderer, ChromiumRenderResult } from "./chromium.ts";
 
 export const maxConsecutiveRenderMisses = 3;
 
-export type ChromeStopReason = "budget" | "no_recovery" | "no_new_urls";
+export type ChromeStopReason = "budget" | "no_recovery";
 
 export type ChromeSession = {
-	renderer: "chrome-cdp";
 	attempted: number;
 	rendered: number;
 	recovered: number;
@@ -28,7 +27,6 @@ export type ChromeSession = {
 
 export function createChromeSession(): ChromeSession {
 	return {
-		renderer: "chrome-cdp",
 		attempted: 0,
 		rendered: 0,
 		recovered: 0,
@@ -40,8 +38,8 @@ export function createChromeSession(): ChromeSession {
 	};
 }
 
-export function chromeBudgetMs(config: PipelineConfig, pages = config.max) {
-	return Math.min(120_000, Math.max(config.timeoutMs, pages * 5_000));
+export function chromeBudgetMs(config: PipelineConfig) {
+	return Math.min(120_000, Math.max(config.timeoutMs, config.max * 5_000));
 }
 
 export function chromeStopped(session: ChromeSession) {
@@ -102,17 +100,13 @@ export function chromeRunSummary(
 	session: ChromeSession,
 ): PipelineResult["summary"]["render"] {
 	if (session.attempted === 0) return;
-	const stopReason =
-		session.stopReason === "budget" || session.stopReason === "no_recovery"
-			? session.stopReason
-			: undefined;
 	const summary: NonNullable<PipelineResult["summary"]["render"]> = {
 		recovered: session.recovered,
 		failed: session.failed,
 		skipped: session.skipped,
 		truncated: session.truncated,
 	};
-	if (stopReason) summary.stopReason = stopReason;
+	if (session.stopReason) summary.stopReason = session.stopReason;
 	if (session.unavailable) summary.unavailable = session.unavailable;
 	return summary;
 }

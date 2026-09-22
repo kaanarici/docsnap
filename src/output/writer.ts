@@ -48,7 +48,6 @@ import {
 
 export type StagedPages = {
 	outputs: PageOutput[];
-	skippedWrites: number;
 	refresh: RefreshSummary;
 	unchanged: CorpusSnapshot[];
 	writes: StagedWrite[];
@@ -125,8 +124,6 @@ export async function acquireOutputLock(
 	});
 }
 
-export const releaseOutputLock = releaseDirLock;
-
 export async function stagePages(
 	outputs: PageOutput[],
 	config: PipelineConfig,
@@ -167,7 +164,6 @@ export async function stagePages(
 		);
 		const staged: StagedPages = {
 			outputs,
-			skippedWrites: unchanged.size,
 			refresh: refreshSummary(prior, outputs, unchanged),
 			unchanged: [...unchanged].map((path) => snapshots.get(path)!),
 			writes: stagedWrites.filter((write) => write !== undefined),
@@ -517,7 +513,7 @@ export async function recoverInterruptedOutput(outDir: string) {
 	try {
 		await recoverOutput(outDir);
 	} finally {
-		await releaseOutputLock(lock);
+		await releaseDirLock(lock);
 	}
 }
 

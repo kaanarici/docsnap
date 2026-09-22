@@ -82,13 +82,6 @@ export type PriorState = {
 
 type OutputRoot = { outDir: string };
 
-export function resolvePriorOutputPath(
-	config: OutputRoot,
-	outputPath: string,
-): string | undefined {
-	return resolveSafeRelativePath(config.outDir, outputPath);
-}
-
 export async function loadPrior(config: PipelineConfig): Promise<PriorState> {
 	if (config.clean) return disabled("clean");
 	try {

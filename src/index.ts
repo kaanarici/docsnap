@@ -13,7 +13,6 @@ import {
 	type PipelineConfig,
 	type RunRecord,
 	type RunSummary,
-	runSucceeded,
 } from "./core/types.ts";
 import { recoverInterruptedOutput } from "./output/writer.ts";
 import { closeChromeSession, createChromeSession } from "./render/session.ts";
@@ -249,7 +248,7 @@ async function runCapture(
 	signal?: AbortSignal,
 ): Promise<CaptureResult> {
 	const { summary, records } = await runPipeline(config, signal);
-	const ok = runSucceeded(summary);
+	const { ok } = summary;
 	const result: CaptureResult = {
 		ok,
 		...summaryOutcome(summary),

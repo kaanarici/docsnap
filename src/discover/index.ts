@@ -27,7 +27,7 @@ import {
 } from "./nav.ts";
 import { loadRobots, type Robots, resourceAllowed } from "./robots.ts";
 import { discoverSitemaps } from "./sitemap.ts";
-import { candidateWindow, orderByTopic } from "./topic.ts";
+import { orderByTopic } from "./topic.ts";
 import {
 	addDiscovered,
 	chooseScope,
@@ -71,7 +71,6 @@ export async function startDiscovery(
 			fetchText(inputSeed, config, { accept: preferredMarkdownAccept }),
 		);
 		const listed = await discoverLlmsCorpus(
-			inputSeed,
 			inputSeed,
 			"/",
 			config,
@@ -117,7 +116,6 @@ export async function startDiscovery(
 		}
 		const listed = await discoverLlmsCorpus(
 			inputSeed,
-			inputSeed,
 			scopeFromSeed(inputSeed),
 			config,
 			llmsOptions,
@@ -126,9 +124,7 @@ export async function startDiscovery(
 		const corpus = isCorpus(listed, config);
 		return {
 			frontier: staticDiscoveryFrontier(
-				corpus
-					? seedFirstCorpus(failedSeed, listed, config, llmsLimit)
-					: [failedSeed],
+				corpus ? seedFirstCorpus(failedSeed, listed, llmsLimit) : [failedSeed],
 			),
 			...(corpus ? { llmsCorpus: true as const } : {}),
 		};
@@ -193,7 +189,6 @@ async function resolveHtmlSeed(
 	if (!looksLikeSpecificContentUrl(inputSeed)) {
 		llmsOut = await discoverLlmsCorpus(
 			seed,
-			seed,
 			scope,
 			config,
 			llmsOptions,
@@ -202,7 +197,7 @@ async function resolveHtmlSeed(
 		if (isCorpus(llmsOut, config)) {
 			return {
 				frontier: staticDiscoveryFrontier(
-					seedFirstCorpus(seedPage, llmsOut, config, llmsLimit),
+					seedFirstCorpus(seedPage, llmsOut, llmsLimit),
 				),
 				llmsCorpus: true,
 			};
@@ -219,7 +214,7 @@ async function resolveHtmlSeed(
 	if (isCorpus(sitemap.pages, config)) {
 		return {
 			frontier: staticDiscoveryFrontier(
-				seedFirstCorpus(seedPage, sitemap.pages, config, attemptLimit),
+				seedFirstCorpus(seedPage, sitemap.pages, attemptLimit),
 				sitemap.truncated,
 			),
 		};
@@ -250,7 +245,7 @@ async function discoverSitemapIndex(
 	attemptLimit: number,
 ): Promise<{ pages: DiscoveredUrl[]; truncated: boolean }> {
 	const sitemap = await discoverSitemaps(seed, robots.sitemaps, config, {
-		limit: candidateWindow(attemptLimit),
+		limit: Math.max(attemptLimit * 4, 32),
 		scope,
 		accept: (url) => robots.allowed(url) && pathAllowed(url, config),
 		allowResource: (url) => resourceAllowed(url, config),
@@ -299,11 +294,10 @@ export async function pageOnlyDiscovery(
 	return [{ ...item, fetched }];
 }
 
-export function seedFirstCorpus(
+function seedFirstCorpus(
 	seed: DiscoveredUrl,
 	corpus: DiscoveredUrl[],
-	config: PipelineConfig,
-	limit = config.max,
+	limit: number,
 ): DiscoveredUrl[] {
 	const out: DiscoveredUrl[] = [{ ...seed }];
 	const seen = new Set([seed.url]);

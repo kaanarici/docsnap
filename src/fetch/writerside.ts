@@ -6,13 +6,13 @@ import {
 	parseJsonValue,
 } from "../core/json.ts";
 import { awaitWithSignal } from "../core/parallel.ts";
+import { decodeEntities } from "../core/text.ts";
 import type { FetchResult, PipelineConfig } from "../core/types.ts";
 import { emptyAppMountMarker } from "../extract/app-shell.ts";
 import { requestPublicHttp } from "./transport.ts";
 
-export type WritersideContext = {
+type WritersideContext = {
 	config: PipelineConfig;
-	userAgent: string;
 	cookie?: string;
 	allowUrl?: (url: string) => boolean | Promise<boolean>;
 	signal?: AbortSignal;
@@ -44,53 +44,43 @@ export async function applyWriterside(
 
 async function renderTopic(
 	result: HtmlPage,
-	context: WritersideContext,
+	{ config, cookie, allowUrl, signal }: WritersideContext,
 ): Promise<FetchResult | undefined> {
-	{
-		const html = result.body;
-		const topicUrl = writersideTopicUrl(html, result.finalUrl);
-		if (!topicUrl) return undefined;
-		context.signal?.throwIfAborted();
-		if (
-			context.allowUrl &&
-			!(await awaitWithSignal(
-				Promise.resolve(context.allowUrl(topicUrl)),
-				context.signal,
-			))
-		) {
-			return undefined;
-		}
-		try {
-			const remainingBytes = context.config.maxBytes - Buffer.byteLength(html);
-			if (remainingBytes <= 0) return undefined;
-			const headers: Record<string, string> = {
-				accept: "application/json,text/plain;q=0.9,*/*;q=0.8",
-				"user-agent": context.userAgent,
-			};
-			if (context.cookie) headers["cookie"] = context.cookie;
-			const response = await requestPublicHttp(
-				topicUrl,
-				headers,
-				context.config,
-				context.signal
-					? { signal: context.signal, maxBytes: remainingBytes }
-					: { maxBytes: remainingBytes },
-			);
-			if (response.status < 200 || response.status > 299) return undefined;
-			const topic = new TextDecoder().decode(response.body);
-			const rendered = topicHtml(parseJsonValue(topic), result.finalUrl);
-			if (!rendered) return undefined;
-			const body = fillAppMount(html, rendered);
-			if (Buffer.byteLength(body) > context.config.maxBytes) return undefined;
-			return {
-				...result,
-				body,
-				sourceHash: hashContent(topic),
-				sourceUrl: topicUrl,
-			};
-		} catch {
-			return undefined;
-		}
+	const html = result.body;
+	const topicUrl = writersideTopicUrl(html, result.finalUrl);
+	if (!topicUrl) return undefined;
+	signal?.throwIfAborted();
+	if (
+		allowUrl &&
+		!(await awaitWithSignal(Promise.resolve(allowUrl(topicUrl)), signal))
+	)
+		return undefined;
+	try {
+		const remainingBytes = config.maxBytes - Buffer.byteLength(html);
+		if (remainingBytes <= 0) return undefined;
+		const headers: Record<string, string> = {
+			accept: "application/json,text/plain;q=0.9,*/*;q=0.8",
+			"user-agent": config.userAgent,
+		};
+		if (cookie) headers["cookie"] = cookie;
+		const response = await requestPublicHttp(topicUrl, headers, config, {
+			...(signal ? { signal } : {}),
+			maxBytes: remainingBytes,
+		});
+		if (response.status < 200 || response.status > 299) return undefined;
+		const topic = new TextDecoder().decode(response.body);
+		const rendered = topicHtml(parseJsonValue(topic), result.finalUrl);
+		if (!rendered) return undefined;
+		const body = fillAppMount(html, rendered);
+		if (Buffer.byteLength(body) > config.maxBytes) return undefined;
+		return {
+			...result,
+			body,
+			sourceHash: hashContent(topic),
+			sourceUrl: topicUrl,
+		};
+	} catch {
+		return undefined;
 	}
 }
 
@@ -105,7 +95,7 @@ function writersideTopicUrl(html: string, base: string): string | undefined {
 	)?.[1];
 	if (!topic) return undefined;
 	try {
-		const url = new URL(decodeAttribute(topic), base);
+		const url = new URL(decodeEntities(topic), base);
 		if (url.origin !== new URL(base).origin) return undefined;
 		url.hash = "";
 		return url.href;
@@ -124,12 +114,12 @@ function topicHtml(json: JsonValue, base: string): string | undefined {
 		if (!Array.isArray(items)) return;
 		const entries = items.flatMap((item) => {
 			if (!isJsonObject(item) || !isJsonString(item["title"])) return [];
-			const label = escapeHtml(item["title"].trim());
+			const label = Bun.escapeHTML(item["title"].trim());
 			const href = isJsonString(item["url"])
 				? absoluteHref(item["url"], base)
 				: undefined;
 			const description = isJsonString(item["description"])
-				? `: ${escapeHtml(item["description"].trim())}`
+				? `: ${Bun.escapeHTML(item["description"].trim())}`
 				: "";
 			return [
 				`<li>${href ? `<a href="${href}">${label}</a>` : label}${description}</li>`,
@@ -138,7 +128,7 @@ function topicHtml(json: JsonValue, base: string): string | undefined {
 		if (entries.length === 0) return;
 		const heading =
 			isJsonString(title) && title.trim()
-				? `<h2>${escapeHtml(title.trim())}</h2>`
+				? `<h2>${Bun.escapeHTML(title.trim())}</h2>`
 				: "";
 		sections.push(`<section>${heading}<ul>${entries.join("")}</ul></section>`);
 	};
@@ -154,9 +144,9 @@ function topicHtml(json: JsonValue, base: string): string | undefined {
 	}
 	if (sections.length === 0) return undefined;
 	const subtitle = isJsonString(json["subtitle"])
-		? `<p>${escapeHtml(json["subtitle"].trim())}</p>`
+		? `<p>${Bun.escapeHTML(json["subtitle"].trim())}</p>`
 		: "";
-	return `<main data-docsnap-writerside><h1>${escapeHtml(json["title"].trim())}</h1>${subtitle}${sections.join("")}</main>`;
+	return `<main data-docsnap-writerside><h1>${Bun.escapeHTML(json["title"].trim())}</h1>${subtitle}${sections.join("")}</main>`;
 }
 
 // Puts the rendered content inside the empty app mount so the page no
@@ -171,24 +161,6 @@ function fillAppMount(html: string, rendered: string): string {
 }
 
 function absoluteHref(value: string, base: string): string | undefined {
-	try {
-		return escapeHtml(new URL(value, base).href);
-	} catch {
-		return undefined;
-	}
-}
-
-function decodeAttribute(value: string): string {
-	return value
-		.replace(/&amp;/g, "&")
-		.replace(/&quot;/g, '"')
-		.replace(/&#39;/g, "'");
-}
-
-function escapeHtml(value: string): string {
-	return value
-		.replace(/&/g, "&amp;")
-		.replace(/"/g, "&quot;")
-		.replace(/</g, "&lt;")
-		.replace(/>/g, "&gt;");
+	const url = URL.parse(value, base);
+	return url ? Bun.escapeHTML(url.href) : undefined;
 }

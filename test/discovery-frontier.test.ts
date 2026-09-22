@@ -1,6 +1,5 @@
 import { describe, expect, onTestFinished, test } from "bun:test";
 import { runPipeline } from "../src/core/pipeline.ts";
-import { runSucceeded } from "../src/core/types.ts";
 import { createDiscoveryFrontier } from "../src/discover/frontier.ts";
 import { parseRobots } from "../src/discover/robots.ts";
 import { discoverSitemaps } from "../src/discover/sitemap.ts";
@@ -164,10 +163,6 @@ describe("discovery frontier", () => {
 			stopReason: "rate_limited",
 		});
 		expect(rateLimited.size).toBe(2);
-		expect(runSucceeded(result.summary)).toBe(false);
-		const { stopReason: _stopReason, ...rest } = result.summary;
-		const usable = { ...rest, ok: true };
-		expect(runSucceeded(usable)).toBe(true);
 	});
 
 	test("searches late index children and keeps numeric part priority", async () => {

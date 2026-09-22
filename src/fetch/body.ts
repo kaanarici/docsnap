@@ -1,5 +1,5 @@
+import type { HttpResponse } from "../core/types.ts";
 import { isDocumentPath } from "../core/url.ts";
-import type { HttpResponse } from "./transport.ts";
 
 const documentContentType =
 	/^(?:application\/(?:pdf|rtf|epub\+zip|msword|vnd\.(?:ms-[^;]+|openxmlformats-officedocument\.[^;]+|oasis\.opendocument\.[^;]+))|text\/(?:csv|rtf))(?:;|$)/i;

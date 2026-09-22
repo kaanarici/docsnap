@@ -66,7 +66,6 @@ export function refreshSummary(
 		removed,
 		changedPages,
 	};
-	if (prior.reason) summary.reason = prior.reason;
 	return summary;
 }
 

@@ -13,11 +13,10 @@ const addressCache = new Map<
 	{ addresses: PublicAddress[]; expires: number }
 >();
 
+// Every public address the hostname resolved to, in connection order.
 export type PublicHttpAddress = {
 	url: URL;
 	hostname: string;
-	address: string;
-	family: 4 | 6;
 	addresses: PublicAddress[];
 };
 
@@ -74,76 +73,47 @@ export async function resolvePublicHttpUrl(
 	const url = new URL(raw);
 	const hostname = normalizedHostname(url);
 	const ipVersion = isIP(hostname);
-	if (ipVersion === 4 || ipVersion === 6) {
-		const address: PublicAddress = { address: hostname, family: ipVersion };
-		return { url, hostname, ...address, addresses: [address] };
-	}
-	const cached = addressCache.get(hostname);
-	if (cached && cached.expires > Date.now()) {
-		const [address] = cached.addresses;
-		if (!address)
-			throw new UnsafeUrlError("hostname did not resolve to a public address");
+	if (ipVersion === 4 || ipVersion === 6)
 		return {
 			url,
 			hostname,
-			address: address.address,
-			family: address.family,
-			addresses: cached.addresses,
+			addresses: [{ address: hostname, family: ipVersion }],
 		};
-	}
-
-	const publicAddresses = validateResolvedAddresses(
-		await lookupWithSignal(hostname, signal),
+	const cached = addressCache.get(hostname);
+	if (cached && cached.expires > Date.now())
+		return { url, hostname, addresses: cached.addresses };
+	const addresses = validateResolvedAddresses(
+		await awaitWithSignal(
+			lookup(hostname, { all: true, verbatim: true }),
+			signal,
+		),
 	);
-	const [address] = publicAddresses;
-	if (!address)
-		throw new UnsafeUrlError("hostname did not resolve to a public address");
 	addressCache.set(hostname, {
-		addresses: publicAddresses,
+		addresses,
 		expires: Date.now() + addressCacheTtlMs,
 	});
-	return {
-		url,
-		hostname,
-		address: address.address,
-		family: address.family,
-		addresses: publicAddresses,
-	};
+	return { url, hostname, addresses };
 }
 
+// Every answer must be public; one private answer rejects the hostname.
+// IPv4 answers are tried first.
 export function validateResolvedAddresses(
 	addresses: Array<{ address: string; family: number }>,
 ): PublicAddress[] {
 	if (addresses.length === 0)
 		throw new UnsafeUrlError("hostname did not resolve");
-	for (const address of addresses) {
-		if (
-			(address.family === 4 || address.family === 6) &&
-			!isPublicIp(address.address, address.family)
-		) {
+	const unique = new Map<string, PublicAddress>();
+	for (const { address, family } of addresses) {
+		if (family !== 4 && family !== 6) continue;
+		if (!isPublicIp(address, family))
 			throw new UnsafeUrlError(
 				"hostname resolves to a private or internal address",
 			);
-		}
+		unique.set(`${family}:${address}`, { address, family });
 	}
-	const publicAddresses = uniqueAddresses(
-		addresses.filter(
-			(item): item is PublicAddress =>
-				(item.family === 4 || item.family === 6) &&
-				isPublicIp(item.address, item.family),
-		),
-	);
-	if (publicAddresses.length === 0) {
+	if (unique.size === 0)
 		throw new UnsafeUrlError("hostname did not resolve to a public address");
-	}
-	return publicAddresses;
-}
-
-async function lookupWithSignal(hostname: string, signal?: AbortSignal) {
-	return awaitWithSignal(
-		lookup(hostname, { all: true, verbatim: true }),
-		signal,
-	);
+	return [...unique.values()].sort((a, b) => a.family - b.family);
 }
 
 function normalizedHostname(url: URL): string {
@@ -187,18 +157,6 @@ export function hasSensitiveQuery(url: URL): boolean {
 	return [...url.searchParams.keys()].some((name) =>
 		sensitiveQueryName.test(name),
 	);
-}
-
-function uniqueAddresses(addresses: PublicAddress[]): PublicAddress[] {
-	const seen = new Set<string>();
-	return addresses
-		.sort((a, b) => a.family - b.family)
-		.filter((address) => {
-			const key = `${address.family}:${address.address}`;
-			if (seen.has(key)) return false;
-			seen.add(key);
-			return true;
-		});
 }
 
 // Public means globally routable: any IPv4 address or IPv6 global unicast

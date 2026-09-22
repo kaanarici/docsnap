@@ -432,7 +432,7 @@ function captureData(summary: RunSummary) {
 			removed: refresh.removed,
 			pages: refresh.changedPages.map((page) => ({
 				change: page.change,
-				path: page.outputPath ?? page.previousOutputPath,
+				path: page.outputPath,
 			})),
 		},
 		paths: {

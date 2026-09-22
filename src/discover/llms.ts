@@ -216,11 +216,10 @@ function shouldExpandIndex(
 // in topic order.
 export async function discoverLlmsCorpus(
 	seed: string,
-	sourceSeed: string,
 	scope: string,
 	config: PipelineConfig,
 	options: LlmsDiscoveryOptions,
-	limit = config.max,
+	limit: number,
 ) {
 	const llmsUrls = await discoverLlms(seed, config, {
 		...options,
@@ -229,16 +228,16 @@ export async function discoverLlmsCorpus(
 	});
 	const out: DiscoveredUrl[] = [];
 	const seen = new Set<string>();
-	const sourceOrigin = new URL(sourceSeed).origin;
-	for (const raw of orderByTopic(llmsUrls, sourceSeed, scope)) {
+	const origin = new URL(seed).origin;
+	for (const raw of orderByTopic(llmsUrls, seed, scope)) {
 		const url = normalizeUrl(raw);
 		if (!url || isLlmsResourcePath(new URL(url).pathname)) continue;
 		const parsed = new URL(url);
-		if (parsed.origin !== sourceOrigin) continue;
+		if (parsed.origin !== origin) continue;
 		if (!pathInScope(parsed.pathname, scope) || !pathAllowed(url, config))
 			continue;
 		if (!(await resourceAllowed(url, config))) continue;
-		addDiscovered(out, seen, url, "llms", sourceSeed, scope);
+		addDiscovered(out, seen, url, "llms", seed, scope);
 		if (out.length >= limit) break;
 	}
 	return out;

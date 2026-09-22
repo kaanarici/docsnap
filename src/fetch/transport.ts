@@ -16,7 +16,6 @@ import {
 	ResponseTooLargeError,
 } from "./errors.ts";
 
-export type { HttpResponse };
 export type RequestBudget = { remaining: number };
 
 const httpAgent = new HttpAgent({ keepAlive: true, maxSockets: 64 });
