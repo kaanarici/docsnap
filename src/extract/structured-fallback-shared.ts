@@ -187,10 +187,13 @@ function hasElementMatching(
 	return false;
 }
 
-export function pushNodeChildren(
-	stack: Node[],
+// Pushes up to limit children, last first, so popping the stack visits
+// them in document order. frame wraps each child for stacks that carry state.
+export function pushNodeChildren<T = Node>(
+	stack: T[],
 	element: Element,
 	limit: number,
+	frame = (node: Node) => node as T,
 ) {
 	let pushed = 0;
 	for (
@@ -198,7 +201,7 @@ export function pushNodeChildren(
 		child && pushed < limit;
 		child = child.previousSibling
 	) {
-		stack.push(child);
+		stack.push(frame(child));
 		pushed++;
 	}
 }
@@ -301,7 +304,10 @@ export function walkText(
 		}
 		if (!isElement(frame.node) || shouldSkipElement(frame.node)) continue;
 		const inAnchor = frame.inAnchor || tagName(frame.node) === "a";
-		pushAnchorFrames(stack, frame.node, options.maxVisits - visits, inAnchor);
+		pushNodeChildren(stack, frame.node, options.maxVisits - visits, (node) => ({
+			node,
+			inAnchor,
+		}));
 	}
 	return {
 		parts,
@@ -309,26 +315,6 @@ export function walkText(
 		anchorChars,
 		truncated: clipped || visits >= options.maxVisits || stack.length > 0,
 	};
-}
-
-function pushAnchorFrames(
-	stack: Array<{ node: Node; inAnchor: boolean }>,
-	element: Element,
-	limit: number,
-	inAnchor: boolean,
-) {
-	const children = element.childNodes;
-	let pushed = 0;
-	for (
-		let index = children.length - 1;
-		index >= 0 && pushed < Math.max(0, limit);
-		index--
-	) {
-		const child = children[index];
-		if (!child) continue;
-		stack.push({ node: child, inAnchor });
-		pushed++;
-	}
 }
 
 const allowedSchemes = setOf("http: https: mailto:");

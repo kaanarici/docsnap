@@ -143,7 +143,14 @@ export function inlineMarkdown(
 			const checkpoint = { chunks: chunks.length, chars };
 			atomicCheckpoints.push(checkpoint);
 			stack.push({ node, close: emphasis, checkpoint });
-			pushFrameChildren(stack, node, budget.maxVisits - budget.visits);
+			pushNodeChildren(
+				stack,
+				node,
+				budget.maxVisits - budget.visits,
+				(node) => ({
+					node,
+				}),
+			);
 			chars = appendInline(chunks, emphasis, chars, true);
 			continue;
 		}
@@ -165,7 +172,9 @@ export function inlineMarkdown(
 			continue;
 		}
 		if (voidTags.has(tag)) continue;
-		pushFrameChildren(stack, node, budget.maxVisits - budget.visits);
+		pushNodeChildren(stack, node, budget.maxVisits - budget.visits, (node) => ({
+			node,
+		}));
 	}
 	if (atomicCheckpoints.length > 0)
 		chunks.length = atomicCheckpoints[0]!.chunks;
@@ -325,7 +334,7 @@ function collectText(
 				stack.push({ close: " " });
 			}
 		}
-		pushFrameChildren(stack, node, 4_000 - visits);
+		pushNodeChildren(stack, node, 4_000 - visits, (node) => ({ node }));
 	}
 	if (stack.length || chars >= maxChars || visits >= 4_000)
 		markTruncated(budget);
@@ -374,14 +383,6 @@ function adjacentCodeLanguage(element: Element) {
 		.match(/\.((?:[cm]?[jt]sx?)|css|html|json|md)(?=[A-Z\s]|$)/i);
 	if (!match) return "";
 	return match[1]!.toLowerCase();
-}
-
-function pushFrameChildren(stack: Frame[], element: Element, limit: number) {
-	for (const child of Array.from(element.childNodes)
-		.reverse()
-		.slice(0, limit)) {
-		stack.push({ node: child });
-	}
 }
 
 function collectTableRows(table: Element, budget: VisitBudget) {
