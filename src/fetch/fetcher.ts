@@ -66,34 +66,26 @@ export async function fetchText(
 	config: PipelineConfig,
 	options: FetchOptions = {},
 ): Promise<FetchResult> {
-	const {
-		accept = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-		conditional,
-		gate: allowUrl,
-	} = options;
+	const allowUrl = options.gate;
 	const signal = combinedSignal([options.signal, config.signal]);
-	const maxBytes = Math.min(
-		config.maxBytes,
-		options.maxBytes ?? config.maxBytes,
-	);
-	const budget = { remaining: 16 };
+	const request: FetchRequest = {
+		url,
+		config,
+		accept:
+			options.accept ??
+			"text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+		conditional: options.conditional,
+		allowUrl,
+		signal,
+		maxBytes: Math.min(config.maxBytes, options.maxBytes ?? config.maxBytes),
+		budget: { remaining: 16 },
+	};
 	let currentUrl = url;
 	let redirects: RedirectHop[] = [];
 	const triedRouteFallbacks = new Set<string>();
 	const seenRefreshes = new Set<string>();
 	for (let refresh = 0; refresh < 8; refresh++) {
-		const result = await fetchOnce(
-			url,
-			currentUrl,
-			config,
-			accept,
-			conditional,
-			redirects,
-			allowUrl,
-			signal,
-			maxBytes,
-			budget,
-		);
+		const result = await fetchOnce(request, currentUrl, redirects);
 		const fallback =
 			options.followRouteFallbacks !== false
 				? routeFallback(result, currentUrl)
@@ -138,18 +130,34 @@ function combinedSignal(signals: (AbortSignal | undefined)[]) {
 	return active.length === 1 ? active[0] : AbortSignal.any(active);
 }
 
+// One fetch of one URL: follows HTTP redirects (revalidating each target),
+// retries transient failures, and classifies the response.
+type FetchRequest = {
+	url: string;
+	config: PipelineConfig;
+	accept: string;
+	conditional: ConditionalRequest | undefined;
+	allowUrl: FetchUrlGate | undefined;
+	signal: AbortSignal | undefined;
+	maxBytes: number;
+	budget: RequestBudget;
+};
+
 async function fetchOnce(
-	url: string,
+	request: FetchRequest,
 	currentUrl: string,
-	config: PipelineConfig,
-	accept: string,
-	conditional: ConditionalRequest | undefined,
 	redirectsSoFar: RedirectHop[],
-	allowUrl: FetchUrlGate | undefined,
-	signal: AbortSignal | undefined,
-	maxBytes: number,
-	budget: RequestBudget,
 ): Promise<FetchResult> {
+	const {
+		url,
+		config,
+		accept,
+		conditional,
+		allowUrl,
+		signal,
+		maxBytes,
+		budget,
+	} = request;
 	let requestUrl = currentUrl;
 	const redirects = [...redirectsSoFar];
 	const failure = (
