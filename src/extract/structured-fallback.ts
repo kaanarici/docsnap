@@ -3,6 +3,7 @@ import { elementId, headingIdFor } from "./headings.ts";
 import {
 	codeBlock,
 	inlineMarkdown,
+	isCodeContainer,
 	renderTable,
 } from "./structured-fallback-render.ts";
 import {
@@ -193,7 +194,8 @@ function commonBlock(
 	budget: VisitBudget,
 ) {
 	if (tag === "p") return inlineMarkdown(element, baseUrl, budget);
-	if (tag === "pre") return codeBlock(element, budget);
+	if (tag === "pre" || isCodeContainer(element))
+		return codeBlock(element, budget);
 	if (tag === "table") return renderTable(element, baseUrl, budget);
 	if (tag === "blockquote")
 		return quoteBlock(inlineMarkdown(element, baseUrl, budget));

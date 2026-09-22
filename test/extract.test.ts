@@ -223,6 +223,30 @@ test("keeps paragraphs separated through nested custom elements", async () => {
 	expect(record.markdown).toContain(`${first}\n\n${second}`);
 });
 
+test("keeps code blocks intact with their declared language", async () => {
+	const prose = "<p>Run the examples below to see how the API behaves.</p>";
+	const record = await extractSeed(
+		"https://docs.example.com/docs/code",
+		`<html><head><meta name="generator" content="Sphinx 7.0"></head><body><main><h1>Code</h1>${prose}<div class="code-block" data-lang="kotlin">
+fun main() {
+    // Say hello
+    println("Hi")
+}
+</div>${prose}<pre class="brush: js notranslate"><code>map(fn)</code></pre>${prose}<div class="language-bash"><pre><code>npm install</code></pre></div>${prose}<div class="highlight-python3 notranslate"><div class="highlight"><pre>
+print(1)</pre></div></div>${prose}<div data-lang="ts"><div><pre class="shiki"><code>const x = 1;</code></pre></div></div>${prose}<pre class="rust item-decl"><code>pub struct Vec</code></pre></main></body></html>`,
+	);
+	if (!record.ok) throw new Error(record.error);
+	for (const block of [
+		'```kotlin\nfun main() {\n    // Say hello\n    println("Hi")\n}\n```',
+		"```js\nmap(fn)\n```",
+		"```bash\nnpm install\n```",
+		"```python3\nprint(1)\n```",
+		"```ts\nconst x = 1;\n```",
+		"```rust\npub struct Vec\n```",
+	])
+		expect(record.markdown).toContain(block);
+});
+
 test("renders documentation tables as Markdown", async () => {
 	const record = await extractSeed(
 		"https://docs.example.com/errors",

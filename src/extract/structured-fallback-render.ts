@@ -1,4 +1,5 @@
 import { decodeEntities } from "../core/text.ts";
+import { isLanguageName } from "./content.ts";
 import {
 	actsLikeBlock,
 	collapseInlineWhitespace,
@@ -185,14 +186,25 @@ export function codeBlock(element: Element, budget?: VisitBudget) {
 	const source =
 		Array.from(element.children).find((child) => tagName(child) === "code") ??
 		element;
-	const language =
-		languageToken(source) ||
-		languageToken(element) ||
-		adjacentCodeLanguage(element);
+	// A newline right after the opening tag is not part of the code.
 	return codeBlockFromText(
-		collectText(source, maxCodeChars, { codeLines: true }, budget),
-		language,
+		collectText(source, maxCodeChars, { codeLines: true }, budget).replace(
+			/^\r?\n/,
+			"",
+		),
+		codeLanguage(element, source),
 		budget,
+	);
+}
+
+// Sites without a <pre>, such as kotlinlang.org, mark a code block with a
+// language attribute on a code-classed element.
+export function isCodeContainer(element: Element) {
+	return (
+		(element.hasAttribute("data-lang") ||
+			element.hasAttribute("data-language")) &&
+		/code/i.test(element.getAttribute("class") ?? "") &&
+		!element.querySelector("pre")
 	);
 }
 
@@ -369,11 +381,32 @@ function isCodeMarkupWhitespace(node: Node, value: string) {
 	);
 }
 
-function languageToken(element: Element) {
+// The language a code block declares: a language-, lang- or highlight-
+// class, or MDN's "brush: js", on the block or a close wrapper; a
+// data-lang wrapper holding only this block; a bare language class such as
+// rustdoc's pre.rust; or a filename just before the block.
+function codeLanguage(block: Element, source: Element) {
+	for (
+		let node: Element | null = source, depth = 0;
+		node && depth < 4;
+		node = node.parentElement, depth++
+	) {
+		const declared = (node.getAttribute("class") ?? "").match(
+			/(?:^|\s)(?:(?:language|lang|highlight(?:-source)?)-|brush:\s*)([A-Za-z0-9_#+.-]{1,32})(?=$|[\s;])/,
+		)?.[1];
+		if (declared && declared !== "default") return declared;
+	}
+	const wrapper = source.closest("[data-lang],[data-language]");
+	const attribute =
+		wrapper && wrapper.querySelectorAll("pre").length <= 1
+			? (wrapper.getAttribute("data-lang") ??
+				wrapper.getAttribute("data-language"))
+			: undefined;
+	if (attribute && /^[A-Za-z0-9_#+.-]{1,32}$/.test(attribute)) return attribute;
 	return (
-		(element.getAttribute("class") ?? "").match(
-			/(?:^|\s)(?:language-|lang-)([A-Za-z0-9_#+.-]{1,32})(?=$|\s)/,
-		)?.[1] ?? ""
+		`${source.getAttribute("class") ?? ""} ${block.getAttribute("class") ?? ""}`
+			.split(/\s+/)
+			.find(isLanguageName) ?? adjacentCodeLanguage(block)
 	);
 }
 

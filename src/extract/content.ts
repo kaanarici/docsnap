@@ -49,6 +49,9 @@ const extensionLanguages = new Map<string, string>([
 		.map((ext) => [ext, ext] as const),
 ]);
 
+const languageNames = new Set(extensionLanguages.values());
+export const isLanguageName = (value: string) => languageNames.has(value);
+
 export function languageForPath(path: string): string {
 	const extension = path.match(/\.([a-z0-9]+)$/i)?.[1]?.toLowerCase();
 	return (extension && extensionLanguages.get(extension)) || "";
