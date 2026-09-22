@@ -1,5 +1,5 @@
 import { lookup } from "node:dns/promises";
-import { isIP } from "node:net";
+import { BlockList, isIP } from "node:net";
 import { awaitWithSignal } from "../core/parallel.ts";
 
 const blockedHostname = /(^|\.)localhost$/i;
@@ -189,11 +189,6 @@ export function hasSensitiveQuery(url: URL): boolean {
 	);
 }
 
-function isPublicIp(address: string, family: 4 | 6): boolean {
-	if (family === 4) return isPublicIpv4(address);
-	return isPublicIpv6(address);
-}
-
 function uniqueAddresses(addresses: PublicAddress[]): PublicAddress[] {
 	const seen = new Set<string>();
 	return addresses
@@ -206,96 +201,31 @@ function uniqueAddresses(addresses: PublicAddress[]): PublicAddress[] {
 		});
 }
 
-function isPublicIpv4(address: string): boolean {
-	const parts = address.split(".").map(Number);
-	if (parts.length !== 4 || parts.some((part) => part < 0 || part > 255)) {
-		return false;
+// Public means globally routable: any IPv4 address or IPv6 global unicast
+// (2000::/3), minus special-purpose ranges. IPv4-mapped IPv6 addresses are
+// checked against the IPv4 ranges.
+const publicRanges = addressRanges("0.0.0.0/0 2000::/3");
+const specialRanges = addressRanges(
+	"0.0.0.0/8 10.0.0.0/8 127.0.0.0/8 100.64.0.0/10 169.254.0.0/16 172.16.0.0/12 192.0.0.0/24 192.0.2.0/24 192.88.99.0/24 192.168.0.0/16 198.18.0.0/15 198.51.100.0/24 203.0.113.0/24 224.0.0.0/3 2001::/32 2001:2::/48 2001:10::/28 2001:20::/28 2001:db8::/32 2002::/16 3fff::/20",
+);
+
+function addressRanges(cidrs: string) {
+	const ranges = new BlockList();
+	for (const cidr of cidrs.split(" ")) {
+		const [network = "", prefix] = cidr.split("/");
+		ranges.addSubnet(
+			network,
+			Number(prefix),
+			isIP(network) === 6 ? "ipv6" : "ipv4",
+		);
 	}
-	const a = parts[0] ?? -1;
-	const b = parts[1] ?? -1;
-	return !(
-		a === 0 ||
-		a === 10 ||
-		a === 127 ||
-		(a === 100 && b >= 64 && b <= 127) ||
-		(a === 169 && b === 254) ||
-		(a === 172 && b >= 16 && b <= 31) ||
-		(a === 192 && b === 0 && parts[2] === 0) ||
-		(a === 192 && b === 0 && parts[2] === 2) ||
-		(a === 192 && b === 88 && parts[2] === 99) ||
-		(a === 192 && b === 168) ||
-		(a === 198 && (b === 18 || b === 19)) ||
-		(a === 198 && b === 51 && parts[2] === 100) ||
-		(a === 203 && b === 0 && parts[2] === 113) ||
-		a >= 224
-	);
+	return ranges;
 }
 
-function isPublicIpv6(address: string): boolean {
-	const segments = ipv6Segments(address);
-	if (!segments) return false;
-	const mappedIpv4 = ipv4FromMappedIpv6(segments);
-	if (mappedIpv4) return isPublicIpv4(mappedIpv4);
-	const first = segments[0] ?? 0;
-	const second = segments[1] ?? 0;
-	const third = segments[2] ?? 0;
-	return !(
-		first < 0x2000 ||
-		first > 0x3fff ||
-		(first === 0x2001 && second === 0) ||
-		(first === 0x2001 && second === 2 && third === 0) ||
-		(first === 0x2001 && (second & 0xfff0) === 0x10) ||
-		(first === 0x2001 && (second & 0xfff0) === 0x20) ||
-		(first === 0x2001 && second === 0x0db8) ||
-		first === 0x2002 ||
-		(first === 0x3fff && second <= 0x0fff)
-	);
-}
-
-function ipv6Segments(address: string): number[] | undefined {
-	let value = address.toLowerCase();
-	if (value.includes(".")) {
-		const colon = value.lastIndexOf(":");
-		const tail = value.slice(colon + 1);
-		if (isIP(tail) !== 4) return undefined;
-		const octets = tail.split(".").map(Number);
-		const a = octets[0] ?? 0;
-		const b = octets[1] ?? 0;
-		const c = octets[2] ?? 0;
-		const d = octets[3] ?? 0;
-		value = `${value.slice(0, colon)}:${((a << 8) | b).toString(16)}:${(
-			(c << 8) | d
-		).toString(16)}`;
-	}
-	const halves = value.split("::");
-	if (halves.length > 2) return undefined;
-	const head = splitIpv6Half(halves[0] ?? "");
-	const tail = splitIpv6Half(halves[1] ?? "");
-	const missing = halves.length === 2 ? 8 - head.length - tail.length : 0;
-	if (missing < 0) return undefined;
-	const segments = [...head, ...Array(missing).fill(0), ...tail];
-	return segments.length === 8 ? segments : undefined;
-}
-
-function splitIpv6Half(value: string): number[] {
-	if (!value) return [];
-	return value.split(":").map((part) => Number.parseInt(part, 16));
-}
-
-function ipv4FromMappedIpv6(segments: number[]): string | undefined {
-	if (
-		segments[0] !== 0 ||
-		segments[1] !== 0 ||
-		segments[2] !== 0 ||
-		segments[3] !== 0 ||
-		segments[4] !== 0 ||
-		segments[5] !== 0xffff
-	) {
-		return undefined;
-	}
-	const high = segments[6]!;
-	const low = segments[7]!;
-	return [(high >> 8) & 0xff, high & 0xff, (low >> 8) & 0xff, low & 0xff].join(
-		".",
+function isPublicIp(address: string, family: 4 | 6): boolean {
+	if (isIP(address) !== family) return false;
+	const type = family === 4 ? "ipv4" : "ipv6";
+	return (
+		publicRanges.check(address, type) && !specialRanges.check(address, type)
 	);
 }

@@ -72,6 +72,13 @@ describe("resolved-address validation", () => {
 		).toEqual([{ address: "1.1.1.1", family: 4 }]);
 		expect(() => validateResolvedAddresses([])).toThrow("did not resolve");
 	});
+
+	test("rejects an answer whose address does not match its family", () => {
+		for (const address of ["::ffff:127.0.0.1", "::ffff:8.8.8.8", "1.2.3"])
+			expect(() => validateResolvedAddresses([{ address, family: 4 }])).toThrow(
+				"private",
+			);
+	});
 });
 
 describe("URL identity", () => {
