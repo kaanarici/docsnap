@@ -26,7 +26,6 @@ import {
 	discoverySources,
 	pageExtractors,
 	pageKinds,
-	redirectHopSchema,
 	siteAdapterNames,
 } from "../core/types.ts";
 import { isCurrentExtractorVersion } from "../extract/versions.ts";
@@ -37,6 +36,13 @@ import {
 	readBoundedCorpusFile,
 	readCorpusSnapshot,
 } from "./read.ts";
+
+const redirectHopSchema = z.object({
+	from: z.string(),
+	to: z.string(),
+	type: z.enum(["http", "refresh", "client"]),
+	status: z.number().optional(),
+});
 
 // A successful manifest record with everything the next run needs to reuse
 // or revalidate the page instead of extracting it again.

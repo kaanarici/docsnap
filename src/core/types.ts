@@ -1,6 +1,3 @@
-import { z } from "zod";
-import type { Parsed } from "./json.ts";
-
 export const discoverySources = [
 	"seed",
 	"llms",
@@ -129,14 +126,12 @@ type FetchBase = {
 	fetchedAt?: string;
 };
 
-export const redirectHopSchema = z.object({
-	from: z.string(),
-	to: z.string(),
-	type: z.enum(["http", "refresh", "client"]),
-	status: z.number().optional(),
-});
-
-export type RedirectHop = Parsed<z.output<typeof redirectHopSchema>>;
+export type RedirectHop = {
+	from: string;
+	to: string;
+	type: "http" | "refresh" | "client";
+	status?: number;
+};
 
 export type FetchResult = FetchBase &
 	(
