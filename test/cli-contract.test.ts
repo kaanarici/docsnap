@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
-import { parseArgs } from "../src/cli/args.ts";
+import { parseArgs } from "../src/cli.ts";
 import { tempDir } from "./fixtures.ts";
 
 const entry = new URL("../src/entry.ts", import.meta.url).pathname;
@@ -42,27 +42,27 @@ test("parses repeatable path filters for capture and map", () => {
 			"/docs/internal/**",
 		]),
 	).toMatchObject({
-		kind: "run",
-		run: {
+		command: "capture",
+		options: {
 			include: ["/docs/**"],
 			exclude: ["/docs/internal/**"],
 		},
 	});
 	expect(
 		parseArgs(["map", "https://docs.example.com", "--include", "/api/**"]),
-	).toMatchObject({ kind: "map", map: { include: ["/api/**"] } });
+	).toMatchObject({ command: "map", options: { include: ["/api/**"] } });
 });
 
 test("parses --timeout as seconds on every command", () => {
 	expect(
 		parseArgs(["https://docs.example.com", "--timeout", "30"]),
-	).toMatchObject({ kind: "run", run: { timeoutMs: 30_000 } });
+	).toMatchObject({ command: "capture", options: { timeoutMs: 30_000 } });
 	expect(
 		parseArgs(["map", "https://docs.example.com", "--timeout", "2.5"]),
-	).toMatchObject({ kind: "map", map: { timeoutMs: 2_500 } });
+	).toMatchObject({ command: "map", options: { timeoutMs: 2_500 } });
 	expect(parseArgs(["refresh", "corpus", "--timeout", "45"])).toMatchObject({
-		kind: "refresh",
-		refresh: { timeoutMs: 45_000 },
+		command: "refresh",
+		options: { timeoutMs: 45_000 },
 	});
 	expect(() =>
 		parseArgs(["https://docs.example.com", "--timeout", "0"]),

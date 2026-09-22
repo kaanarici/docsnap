@@ -1,6 +1,6 @@
 import { expect, onTestFinished, test } from "bun:test";
 import { readdir } from "node:fs/promises";
-import { parseArgs } from "../src/cli/args.ts";
+import { parseArgs } from "../src/cli.ts";
 import { hashContent } from "../src/core/hash.ts";
 import { readPage } from "../src/index.ts";
 import { mixedTextImagePdf, scannedPdf } from "./document-binaries.ts";

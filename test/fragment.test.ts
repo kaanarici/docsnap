@@ -1,5 +1,5 @@
 import { expect, onTestFinished, test } from "bun:test";
-import { parseArgs } from "../src/cli/args.ts";
+import { parseArgs } from "../src/cli.ts";
 import { hashContent } from "../src/core/hash.ts";
 import { readPage } from "../src/core/read.ts";
 import { extractPage } from "../src/extract/html.ts";
@@ -266,8 +266,8 @@ test("direct fragment read requests HTML, keeps complete source hash and only se
 
 test("section and fragment selection are explicitly mutually exclusive", async () => {
 	expect(parseArgs(["read", url, "--fragment", "option"])).toMatchObject({
-		kind: "read",
-		read: { fragment: "option" },
+		command: "read",
+		options: { fragment: "option" },
 	});
 	expect(() =>
 		parseArgs(["read", url, "--fragment", "option", "--section", "intro"]),
