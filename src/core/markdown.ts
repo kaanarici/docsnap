@@ -371,3 +371,31 @@ function inlineCodeEnds(markdown: string, from: number) {
 	}
 	return ends;
 }
+
+// Markdown lines, each marked as code when it belongs to a fenced block
+// (its fences included), with the number of closed blocks and whether the
+// last fence was left open.
+export function fencedLines(markdown: string) {
+	const lines: Array<{ text: string; code: boolean }> = [];
+	let fence: string | undefined;
+	let blocks = 0;
+	for (const text of markdown.split("\n")) {
+		const run = /^ {0,3}(`{3,}|~{3,})/.exec(text)?.[1];
+		if (fence === undefined) {
+			fence = run;
+			lines.push({ text, code: fence !== undefined });
+			continue;
+		}
+		lines.push({ text, code: true });
+		if (
+			run &&
+			run[0] === fence[0] &&
+			run.length >= fence.length &&
+			text.trim() === run
+		) {
+			fence = undefined;
+			blocks++;
+		}
+	}
+	return { lines, blocks, unclosed: fence !== undefined };
+}

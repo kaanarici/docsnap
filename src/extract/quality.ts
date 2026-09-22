@@ -1,9 +1,9 @@
-import { markdownLinkHrefs } from "../core/markdown.ts";
+import { fencedLines, markdownLinkHrefs } from "../core/markdown.ts";
 import { wordCount } from "../core/text.ts";
 
 export function qualityReasons(markdown: string, title?: string) {
 	const words = wordCount(markdown);
-	const codeBlocks = fencedBlockCount(markdown);
+	const fences = fencedLines(markdown);
 	const links = markdownLinkHrefs(markdown).length;
 	const reasons: string[] = [];
 
@@ -11,39 +11,14 @@ export function qualityReasons(markdown: string, title?: string) {
 	if (words < 40) {
 		reasons.push("thin content");
 	}
-	if (codeBlocks % 1 !== 0) {
-		reasons.push("unbalanced code fences");
-	}
-	if (isUsefulShortPage(markdown, words, links, codeBlocks, Boolean(title))) {
+	if (fences.unclosed) reasons.push("unbalanced code fences");
+	if (
+		isUsefulShortPage(markdown, words, links, fences.blocks, Boolean(title))
+	) {
 		const thin = reasons.indexOf("thin content");
 		if (thin >= 0) reasons.splice(thin, 1);
 	}
 	return reasons;
-}
-
-function fencedBlockCount(markdown: string) {
-	let open: { marker: string; length: number } | undefined;
-	let blocks = 0;
-	for (const line of markdown.split("\n")) {
-		const match = line.match(/^ {0,3}(`{3,}|~{3,})/);
-		if (!match) continue;
-		const fence = match[1]!;
-		if (!open) {
-			open = { marker: fence[0]!, length: fence.length };
-			continue;
-		}
-		const trimmed = line.trim();
-		const marker = open.marker;
-		if (
-			fence[0] === marker &&
-			fence.length >= open.length &&
-			[...trimmed].every((char) => char === marker)
-		) {
-			blocks++;
-			open = undefined;
-		}
-	}
-	return open ? blocks + 0.5 : blocks;
 }
 
 export function isLowQuality(reasons: readonly string[]) {

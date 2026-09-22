@@ -1,4 +1,4 @@
-import { markdownReferenceDefinitions } from "../core/markdown.ts";
+import { fencedLines, markdownReferenceDefinitions } from "../core/markdown.ts";
 import { isInvisibleTextOnly, safeDecode } from "../core/text.ts";
 import type { PageSection } from "../core/types.ts";
 
@@ -9,7 +9,6 @@ import type { PageSection } from "../core/types.ts";
 
 const headingLine = /^(#{1,6})[ \t]+(.+?)[ \t]*$/;
 const explicitId = /^(.*?)\s*\{#([^}\s]+)\}$/;
-const fenceOpen = /^ {0,3}(`{3,}|~{3,})/;
 
 export function slugify(text: string): string {
 	return plainHeadingText(text)
@@ -117,19 +116,9 @@ export function annotateHeadings(
 	explicit?: ReadonlyMap<string, string>,
 ): string {
 	const used = new Map<string, number>();
-	let fence: { marker: string; length: number } | undefined;
-	return markdown
-		.split("\n")
-		.map((line) => {
-			const open = line.match(fenceOpen);
-			if (fence) {
-				if (open && closesFence(line, open[1]!, fence)) fence = undefined;
-				return line;
-			}
-			if (open) {
-				fence = { marker: open[1]![0]!, length: open[1]!.length };
-				return line;
-			}
+	return fencedLines(markdown)
+		.lines.map(({ text: line, code }) => {
+			if (code) return line;
 			const heading = line.match(headingLine);
 			if (!heading) return line;
 			const hashes = heading[1]!;
@@ -180,7 +169,6 @@ function sectionBlocks(markdown: string) {
 	const sections: Array<{ section: PageSection; markdown: string }> = [];
 	let current: PageSection | undefined;
 	let buffer: string[] = [];
-	let fence: { marker: string; length: number } | undefined;
 	const flush = () => {
 		const text = buffer.join("\n");
 		if (current) {
@@ -199,15 +187,8 @@ function sectionBlocks(markdown: string) {
 		}
 		buffer = [];
 	};
-	for (const line of markdown.split("\n")) {
-		const open = line.match(fenceOpen);
-		if (fence) {
-			if (open && closesFence(line, open[1]!, fence)) fence = undefined;
-			buffer.push(line);
-			continue;
-		}
-		if (open) fence = { marker: open[1]![0]!, length: open[1]!.length };
-		const heading = fence ? undefined : line.match(headingLine);
+	for (const { text: line, code } of fencedLines(markdown).lines) {
+		const heading = code ? undefined : line.match(headingLine);
 		if (!heading) {
 			buffer.push(line);
 			continue;
@@ -238,18 +219,6 @@ export function estimateTokens(text: string): number {
 			: 1;
 	}
 	return tokens;
-}
-
-function closesFence(
-	line: string,
-	run: string,
-	fence: { marker: string; length: number },
-) {
-	return (
-		run[0] === fence.marker &&
-		run.length >= fence.length &&
-		/^ {0,3}[`~]+\s*$/.test(line)
-	);
 }
 
 function uniqueId(wanted: string, used: Map<string, number>) {
