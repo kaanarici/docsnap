@@ -29,7 +29,7 @@ import {
 import { parseWithDefuddle } from "./defuddle.ts";
 import { extractDocument } from "./document.ts";
 import { extractFragment } from "./fragment.ts";
-import { headingIdMap } from "./headings.ts";
+import { headingIdMap, stripPermalinks } from "./headings.ts";
 import {
 	type ExtractedBody,
 	failedRecord,
@@ -99,7 +99,7 @@ export async function extractPage(
 				"Fragment selection requires source HTML; Markdown heading IDs are not source fragments",
 			);
 		const document =
-			textAsset || markdownLike ? undefined : parseHTML(result.body).document;
+			textAsset || markdownLike ? undefined : parseDocument(result.body);
 		const resources: PageResources =
 			options?.fragment === undefined
 				? discoverFetchedResources(result, document)
@@ -370,8 +370,14 @@ function extractedBody(
 	return extracted;
 }
 
+function parseDocument(html: string) {
+	const { document } = parseHTML(html);
+	stripPermalinks(document);
+	return document;
+}
+
 function freshDocument(html: string) {
-	const document = parseHTML(html).document;
+	const document = parseDocument(html);
 	removeScriptsAndStyles(document);
 	return document;
 }

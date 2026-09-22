@@ -241,3 +241,34 @@ test("fragment links between captured pages resolve to written ids", async () =>
 		"chainmap-objects",
 	]);
 });
+
+test("drops permalink glyphs but keeps the ids they name", async () => {
+	const prose = "The file system module reads and writes files. ".repeat(6);
+	const page = (fragment?: string) =>
+		extractPage(
+			{
+				source: "seed",
+				wasSeed: true,
+				result: okFetch(
+					"https://docs.example.com/api/fs.html",
+					`<html><head><meta name="generator" content="Sphinx 7.0"></head><body><main><div id="s-overview"><span id="overview"></span><h2>Overview<a class="headerlink" href="#overview">¶</a></h2><p>${prose}</p></div><h2>File system<span><a id="legacy"></a></span><a class="mark" id="file-system" href="#file-system">#</a></h2><p>${prose}</p><dl><dt id="opt-temp"><code>TEMPORARY</code> <a href="#opt-temp">#</a></dt><dd>Creates a temporary table.</dd></dl><p>Returns <a href="#vec">Vec&lt;T&gt;</a> -&gt; a list, never &lt;script&gt;.</p></main></body></html>`,
+				),
+			},
+			undefined,
+			fragment === undefined ? undefined : { fragment },
+		);
+	const record = await page();
+	if (!record.ok) throw new Error(record.error);
+	expect(record.markdown).toContain("## File system {#file-system}");
+	expect(record.markdown).toContain("## Overview {#overview}");
+	expect(record.markdown).toContain("**`TEMPORARY`** {#opt-temp}");
+	expect(record.markdown).not.toMatch(/\[[#¶]\]/);
+	expect(record.markdown).toContain(
+		"[Vec\\<T>](#vec) -> a list, never \\<script>.",
+	);
+	const selected = await page("file-system");
+	if (!selected.ok) throw new Error(selected.error);
+	expect(selected.selection?.kind).toBe("heading");
+	expect(selected.markdown).toContain("## File system {#file-system}");
+	expect(selected.markdown).not.toContain("[#]");
+});

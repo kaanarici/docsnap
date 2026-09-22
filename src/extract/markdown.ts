@@ -15,7 +15,6 @@ export function cleanMarkdown(markdown: string): string {
 	let pendingFenceLanguage = "";
 	let componentDepth = 0;
 	let bodyWords = 0;
-	let skippedSphinxPermalink = false;
 	const lines: string[] = [];
 	const sourceLines = stripIndexBanner(stripSourceFrontmatter(markdown)).split(
 		"\n",
@@ -57,21 +56,12 @@ export function cleanMarkdown(markdown: string): string {
 			continue;
 		}
 
-		const rawCleanedLine = stripInvisibleAnchorLinks(
+		const cleanedLine = stripInvisibleAnchorLinks(
 			cleanMarkdownLine(line),
 		).replace(/^(#{1,6})[ \t]{2,}/, "$1 ");
-		const trimmedLine = rawCleanedLine.trim();
+		const trimmedLine = cleanedLine.trim();
 		if (/^#{1,6}$/.test(trimmedLine)) continue;
-		if (sphinxPermalinkLinePattern.test(trimmedLine)) {
-			skippedSphinxPermalink = true;
-			continue;
-		}
-		if (skippedSphinxPermalink) {
-			if (!trimmedLine) continue;
-			skippedSphinxPermalink = false;
-		}
 		if (horizontalRuleLinePattern.test(trimmedLine)) continue;
-		const cleanedLine = stripSphinxPermalinks(rawCleanedLine);
 		if (isArticleFooterStart(cleanedLine) && bodyWords >= 80) break;
 		if (isMarkdownChromeLine(cleanedLine)) continue;
 		const finalLine = cleanedLine.replace(invisibleTextRunPattern, "");
@@ -120,12 +110,7 @@ function standaloneLinkBlocks(line: string) {
 		.map((link) => `- ${link}`);
 }
 
-const sphinxPermalinkLinePattern = /^\[¶]\([^)]+\)$/;
 const horizontalRuleLinePattern = /^(?:-{3,}|\*{3,}|_{3,})$/;
-
-function stripSphinxPermalinks(line: string) {
-	return line.replace(/\[¶]\([^)]+\)/g, "").trimEnd();
-}
 
 function repairSphinxSignatureEmphasis(markdown: string) {
 	const lines = markdown.split("\n");
@@ -146,7 +131,7 @@ function repairSphinxSignatureEmphasis(markdown: string) {
 
 function repairBrokenLinkBlocks(markdown: string) {
 	return markdown
-		.replace(/^(#{1,6}\s+[^\n[]+)(\[[^\]]+]\()/gm, "$1\n\n$2")
+		.replace(/^(#{1,6}\s+[^\n[]*[^\s[])(\[[^\]]+]\()/gm, "$1\n\n$2")
 		.replace(
 			/\[\n+\s*([^\][][\s\S]{0,500}?[^\][])\s*\n+\]\(([^)\n]+)\)/g,
 			(_, text: string, href: string) =>

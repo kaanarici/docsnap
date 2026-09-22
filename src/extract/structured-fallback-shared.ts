@@ -67,7 +67,7 @@ function isChromeElement(element: Element, tag: string) {
 	return (
 		chromeTags.has(tag) ||
 		Boolean(elementRole && chromeRoles.has(elementRole)) ||
-		isCodeCopyControl(element, tag) ||
+		isCopyControl(element, tag) ||
 		((tag === "button" || tag === "a" || elementRole === "button") &&
 			controlChromePattern.test(
 				boundedElementText(element, 160, 80).toLowerCase(),
@@ -75,14 +75,16 @@ function isChromeElement(element: Element, tag: string) {
 	);
 }
 
-function isCodeCopyControl(element: Element, tag: string) {
+// Copy buttons ("Copy code", "Copy item path to clipboard") never carry
+// source content.
+function isCopyControl(element: Element, tag: string) {
 	if (tag !== "button") return false;
 	const label = collapseWhitespace(
 		`${element.getAttribute("aria-label") ?? ""} ${element.getAttribute("title") ?? ""}`,
 	).toLowerCase();
 	const className = element.getAttribute("class")?.toLowerCase() ?? "";
 	return (
-		/^(?:copy|copy the) code$/.test(label) ||
+		/^copy\b/.test(label) ||
 		/(?:code-copy|copy-code|muicode-copy)/.test(className)
 	);
 }
@@ -389,19 +391,22 @@ export function tidyInline(value: string) {
 		.trim();
 }
 
+// Source text stays literal. Only a "<" that could open raw HTML is
+// escaped, so `Vec<T>` and `->` read as written. The parser splits text at
+// entities, so a "<" ending a chunk may start a tag in the next one.
 export function sanitizeText(value: string) {
 	return value
 		.replace(sanitizeControlPattern, "")
-		.replaceAll("<", "&lt;")
-		.replaceAll(">", "&gt;");
+		.replace(tagOpenPattern, "\\<");
 }
 
 export function linkText(value: string) {
 	return collapseWhitespace(value)
 		.replace(/[[\]`]/g, "\\$&")
-		.replaceAll("<", "&lt;")
-		.replaceAll(">", "&gt;");
+		.replace(tagOpenPattern, "\\<");
 }
+
+const tagOpenPattern = /<(?=[A-Za-z/!?]|$)/g;
 
 export function safeHref(value: string | null, baseUrl: string) {
 	if (!value) return undefined;

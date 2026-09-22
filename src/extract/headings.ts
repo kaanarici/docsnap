@@ -1,4 +1,5 @@
 import { markdownReferenceDefinitions } from "../core/markdown.ts";
+import { isInvisibleTextOnly } from "../core/text.ts";
 import type { PageSection } from "../core/types.ts";
 
 // Heading ids make fragment links resolvable inside the corpus. An id comes
@@ -30,20 +31,59 @@ function plainHeadingText(text: string): string {
 		.replace(/\s*¶\s*$/u, "");
 }
 
-export function headingIdFor(element: Element): string | undefined {
-	const own = safeId(
-		element.getAttribute("id") ?? element.getAttribute("name"),
+// Same-page links whose text is only a glyph ("#", "¶", "§") or invisible
+// are permalink chrome. A heading or term keeps the link's target as its id,
+// so `{#id}` still names the fragment the page links to; an anchor's own id
+// stays in the DOM for --fragment.
+export function stripPermalinks(document: Document) {
+	for (const anchor of document.querySelectorAll("a[href^='#']")) {
+		const text = anchor.textContent?.trim() ?? "";
+		if (!permalinkGlyph.test(text) && !isInvisibleTextOnly(text)) continue;
+		const owner = anchor.closest("h1,h2,h3,h4,h5,h6,dt");
+		const target = safeId(
+			decodeFragment(anchor.getAttribute("href")!.slice(1)),
+		);
+		if (owner && target && !owner.hasAttribute("id")) {
+			if (anchor.id === target) {
+				anchor.removeAttribute("id");
+				owner.setAttribute("id", target);
+			} else owner.setAttribute(permalinkIdAttribute, target);
+		}
+		if (anchor.id) {
+			anchor.removeAttribute("href");
+			anchor.textContent = "";
+		} else anchor.remove();
+	}
+}
+
+const permalinkGlyph = /^[#¶§🔗⚓]$/u;
+const permalinkIdAttribute = "data-docsnap-id";
+
+// The id a heading or definition term is linked by, if the source says.
+export function elementId(element: Element): string | undefined {
+	return safeId(
+		element.getAttribute("id") ??
+			element.getAttribute("name") ??
+			element.getAttribute(permalinkIdAttribute),
 	);
+}
+
+export function headingIdFor(element: Element): string | undefined {
+	const own = elementId(element);
 	if (own) return own;
-	const anchor = element.querySelector("a[href^='#'], a[id], span[id], [name]");
-	if (anchor) {
-		const href = anchor.getAttribute("href");
-		const fromHref = href?.startsWith("#") ? decodeFragment(href.slice(1)) : "";
+	// A link wrapping the whole heading names it; a link to another
+	// fragment inside the heading text does not.
+	const selfLink = element.querySelector("a[href^='#']");
+	if (selfLink?.textContent?.trim() === element.textContent?.trim()) {
 		const linked = safeId(
-			fromHref || anchor.getAttribute("id") || anchor.getAttribute("name"),
+			decodeFragment(selfLink!.getAttribute("href")!.slice(1)),
 		);
 		if (linked) return linked;
 	}
+	const target = element.querySelector("a[id], span[id], [name]");
+	const inner =
+		target && safeId(target.getAttribute("id") || target.getAttribute("name"));
+	if (inner) return inner;
 	const parent = element.parentElement;
 	if (
 		parent &&

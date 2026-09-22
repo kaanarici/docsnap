@@ -1,5 +1,5 @@
 import { wordCount } from "../core/text.ts";
-import { headingIdFor } from "./headings.ts";
+import { elementId, headingIdFor } from "./headings.ts";
 import {
 	codeBlock,
 	inlineMarkdown,
@@ -224,7 +224,7 @@ function renderDefinitionList(
 			skipDefinitionLists: true,
 		}).trim();
 		if (tag === "dt") {
-			const id = child.getAttribute("id");
+			const id = elementId(child);
 			if (text) lines.push(`**${text}**${id ? ` {#${id}}` : ""}`);
 			for (
 				let sibling = child.nextElementSibling;
