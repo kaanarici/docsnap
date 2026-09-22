@@ -247,6 +247,19 @@ print(1)</pre></div></div>${prose}<div data-lang="ts"><div><pre class="shiki"><c
 		expect(record.markdown).toContain(block);
 });
 
+test("keeps paragraphs, lists and code inside definition descriptions", async () => {
+	const record = await extractSeed(
+		"https://docs.example.com/docs/api",
+		`<html><head><meta name="generator" content="Sphinx 7.0"></head><body><main><h1>API</h1><p>Reference for the path helpers.</p><dl><dt id="glob">glob(pattern)</dt><dd><p>Glob the given pattern.</p><pre>glob("*.py")</pre><p>The order is arbitrary.</p><ul><li>Matches files<dl><dt>kind</dt><dd>Any kind.</dd></dl></li><li>Follows links</li></ul></dd><dt id="stat">stat()</dt><dd>Return file status.</dd></dl></main></body></html>`,
+	);
+	if (!record.ok) throw new Error(record.error);
+	expect(record.markdown).toContain(
+		'**glob(pattern)** {#glob}\n: Glob the given pattern.\n\n```\nglob("*.py")\n```\n\nThe order is arbitrary.\n\n- Matches files',
+	);
+	expect(record.markdown).toContain("- Follows links\n\n**stat()** {#stat}");
+	expect(record.markdown.match(/Any kind\./g)).toHaveLength(1);
+});
+
 test("renders documentation tables as Markdown", async () => {
 	const record = await extractSeed(
 		"https://docs.example.com/errors",

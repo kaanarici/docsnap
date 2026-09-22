@@ -222,9 +222,12 @@ function renderDefinitionList(
 			pushNodeChildren(stack, child, maxDirectChildScan);
 			continue;
 		}
-		const text = inlineMarkdown(child, baseUrl, budget, {
-			skipDefinitionLists: true,
-		}).trim();
+		// A description with paragraphs, lists or code keeps them as blocks.
+		const text = (
+			tag === "dd" && hasBlockChild(child)
+				? renderListItemContent(child, baseUrl, budget, true)
+				: inlineMarkdown(child, baseUrl, budget, { skipDefinitionLists: true })
+		).trim();
 		if (tag === "dt") {
 			const id = elementId(child);
 			if (text) lines.push(`**${text}**${id ? ` {#${id}}` : ""}`);
@@ -236,6 +239,8 @@ function renderDefinitionList(
 				ddHasTerm.set(sibling, Boolean(text));
 		} else if (text) {
 			lines.push(ddHasTerm.get(child) ? `: ${text}` : text);
+			// Separate a multi-paragraph description from the next term.
+			if (text.includes("\n\n")) lines.push("");
 		}
 		pushNestedDefinitionLists(stack, child, budget);
 	}
@@ -252,8 +257,11 @@ function pushNestedDefinitionLists(
 	const scan = Array.from(element.children).reverse();
 	while (scan.length > 0 && found.length < maxListItems && takeVisit(budget)) {
 		const node = scan.pop()!;
-		if (tagName(node) === "dl") found.push(node);
-		else scan.push(...Array.from(node.children).reverse());
+		const tag = tagName(node);
+		if (tag === "dl") found.push(node);
+		// A list renders its own nested definitions.
+		else if (tag !== "ul" && tag !== "ol")
+			scan.push(...Array.from(node.children).reverse());
 	}
 	if (scan.length) markTruncated(budget);
 	for (const node of found.reverse()) stack.push(node);
@@ -306,10 +314,14 @@ function renderList(
 	return lines.join("\n");
 }
 
+// A list item's or description's content as blocks. A list item's nested
+// lists, and a description's nested definition lists, are rendered by the
+// caller.
 function renderListItemContent(
 	root: Element,
 	baseUrl: string,
 	budget: VisitBudget,
+	description = false,
 ) {
 	const blocks: string[] = [];
 	const inline: string[] = [];
@@ -340,8 +352,11 @@ function renderListItemContent(
 			continue;
 		}
 		const tag = tagName(child);
-		if (tag === "ul" || tag === "ol" || tag === "li") continue;
-		const block = commonBlock(child, tag, baseUrl, budget);
+		if (description ? tag === "dl" : /^(?:ul|ol|li)$/.test(tag)) continue;
+		const block =
+			tag === "ul" || tag === "ol"
+				? renderList(child, tag === "ol", baseUrl, budget)
+				: commonBlock(child, tag, baseUrl, budget);
 		if (block !== undefined) {
 			flushInline();
 			pushBlock(block);
@@ -349,7 +364,7 @@ function renderListItemContent(
 		}
 		if (actsLikeBlock(child) || hasBlockChild(child)) {
 			flushInline();
-			pushBlock(renderListItemContent(child, baseUrl, budget));
+			pushBlock(renderListItemContent(child, baseUrl, budget, description));
 			continue;
 		}
 		const text = inlineMarkdown(child, baseUrl, budget).trim();
