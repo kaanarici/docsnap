@@ -1,3 +1,4 @@
+import { captureDiscovered } from "./core/capture.ts";
 import {
 	buildPipelineConfig,
 	buildRefreshConfig,
@@ -14,9 +15,8 @@ import {
 	type RunSummary,
 	runSucceeded,
 } from "./core/types.ts";
-import type { PlanRenderSummary } from "./discover/map-run.ts";
-import { discoverMap } from "./discover/map-run.ts";
 import { recoverInterruptedOutput } from "./output/writer.ts";
+import { closeChromeSession, createChromeSession } from "./render/session.ts";
 import {
 	readRefreshSummary,
 	summaryFailure,
@@ -40,7 +40,6 @@ export type {
 	RunSummary,
 	SeedSummary,
 } from "./core/types.ts";
-export type { PlanRenderSummary } from "./discover/map-run.ts";
 export { InputError };
 
 export type CaptureOptions = {
@@ -78,6 +77,17 @@ export type MapOptions = Omit<
 >;
 
 export type ResultError = { code: string; retryable: boolean };
+
+export type PlanRenderSummary = {
+	attempted: number;
+	rendered: number;
+	failed: number;
+	skipped: number;
+	truncated: boolean;
+	stopReason?: "budget" | "no_new_urls";
+	unavailable?: string;
+	errors?: Array<{ url: string; kind: "timeout" | "render"; error: string }>;
+};
 
 export type CaptureResult = {
 	ok: boolean;
@@ -141,33 +151,44 @@ export async function refresh(options: RefreshOptions): Promise<CaptureResult> {
 }
 
 // Plans a site capture and returns the candidate list without writing files.
+// It walks the same traversal as capture, previewing static indexes without
+// fetching every listed page.
 export async function map(options: MapOptions): Promise<MapResult> {
 	const { url, signal, ...rest } = options;
-	const built = buildPipelineConfig({
-		seedUrl: url,
-		...rest,
-		site: true,
-	});
-	const config = signal ? { ...built, signal } : built;
-	const discovery = await discoverMap(config);
-	const failures = discovery.urls.flatMap((entry) =>
-		entry.fetched && !entry.fetched.ok
-			? [
+	const config = buildPipelineConfig({ seedUrl: url, ...rest, site: true });
+	if (signal) config.signal = signal;
+	const chrome = createChromeSession();
+	let captured: Awaited<ReturnType<typeof captureDiscovered>>;
+	try {
+		captured = await captureDiscovered(config, chrome);
+	} finally {
+		await closeChromeSession(chrome);
+	}
+	const failures = captured.records.flatMap((record) =>
+		record.ok
+			? []
+			: [
 					{
-						url: entry.url,
-						failureKind: entry.fetched.failureKind,
-						error: entry.fetched.error,
+						url: record.url,
+						failureKind: record.failureKind,
+						error: record.error,
 					},
-				]
-			: [],
+				],
 	);
 	const errors = failures.slice(0, 3);
-	const entries = discovery.urls
-		.filter((entry) => !entry.fetched || entry.fetched.ok)
-		.map(({ url, source }) => ({ url, source }));
-	const discoveryTruncated = discovery.truncated ?? false;
-	const maxReached = entries.length >= discovery.limit;
-	const complete = discovery.complete ?? false;
+	const entries = [
+		...captured.records.filter((record) => record.ok),
+		...captured.listed,
+	].map(({ url, source }) => ({ url, source }));
+	const discoveryTruncated =
+		captured.discoveryTruncated || !!captured.stopReason || chrome.truncated;
+	const limit = captured.captureLimit;
+	const maxReached = entries.length >= limit;
+	const complete =
+		captured.exhausted &&
+		!discoveryTruncated &&
+		failures.length === 0 &&
+		!chrome.failed;
 	const warnings = [
 		...(failures.length
 			? [
@@ -194,15 +215,26 @@ export async function map(options: MapOptions): Promise<MapResult> {
 		seedUrl: config.seedUrl,
 		complete,
 		discoveryTruncated,
-		limit: discovery.limit,
+		limit,
 		maxReached,
 		entries,
 		errors,
 	};
-	if (failures.length > errors.length) {
+	if (failures.length > errors.length)
 		result.errorsOmitted = failures.length - errors.length;
+	if (chrome.attempted > 0 || chrome.truncated) {
+		result.render = {
+			attempted: chrome.attempted,
+			rendered: chrome.rendered,
+			failed: chrome.failed,
+			skipped: chrome.skipped,
+			truncated: chrome.truncated,
+		};
+		if (chrome.stopReason)
+			result.render.stopReason =
+				chrome.stopReason === "budget" ? "budget" : "no_new_urls";
+		if (chrome.unavailable) result.render.unavailable = chrome.unavailable;
 	}
-	if (discovery.render) result.render = discovery.render;
 	if (!result.ok) {
 		result.error = {
 			code: errors[0]?.failureKind?.toUpperCase() ?? "MAP_FAILED",
