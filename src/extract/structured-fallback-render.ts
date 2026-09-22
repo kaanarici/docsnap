@@ -383,17 +383,24 @@ function isCodeMarkupWhitespace(node: Node, value: string) {
 // data-lang wrapper holding only this block; a bare language class such as
 // rustdoc's pre.rust; or a filename just before the block.
 function codeLanguage(block: Element, source: Element) {
+	let wrapper: Element | undefined;
 	for (
 		let node: Element | null = source, depth = 0;
-		node && depth < 4;
+		node && depth < 8;
 		node = node.parentElement, depth++
 	) {
-		const declared = (node.getAttribute("class") ?? "").match(
-			/(?:^|\s)(?:(?:language|lang|highlight(?:-source)?)-|brush:\s*)([A-Za-z0-9_#+.-]{1,32})(?=$|[\s;])/,
-		)?.[1];
+		const declared =
+			depth < 4 &&
+			(node.getAttribute("class") ?? "").match(
+				/(?:^|\s)(?:(?:language|lang|highlight(?:-source)?)-|brush:\s*)([A-Za-z0-9_#+.-]{1,32})(?=$|[\s;])/,
+			)?.[1];
 		if (declared && declared !== "default") return declared;
+		if (
+			!wrapper &&
+			(node.hasAttribute("data-lang") || node.hasAttribute("data-language"))
+		)
+			wrapper = node;
 	}
-	const wrapper = source.closest("[data-lang],[data-language]");
 	const attribute =
 		wrapper && wrapper.querySelectorAll("pre").length <= 1
 			? (wrapper.getAttribute("data-lang") ??
