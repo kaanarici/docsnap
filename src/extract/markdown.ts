@@ -66,12 +66,15 @@ export function cleanMarkdown(markdown: string): string {
 		if (isArticleFooterStart(cleanedLine) && bodyWords >= 80) break;
 		if (isMarkdownChromeLine(cleanedLine)) continue;
 		const finalLine = cleanedLine.replace(invisibleTextRunPattern, "");
+		// A language label or filename line just before a code fence names
+		// the fence's language. A bare label is dropped even when the fence
+		// already declares one.
 		const fenceHint = codeFenceHint(finalLine);
-		if (
-			fenceHint &&
-			nextMeaningfulLineOpensFence(sourceLines, index, componentDepth)
-		) {
-			pendingFenceLanguage = fenceHint.language;
+		const nextFence =
+			fenceHint && nextMeaningfulFence(sourceLines, index, componentDepth);
+		const unlabeled = nextFence && fenceHasNoLanguage(nextFence.line);
+		if (fenceHint && nextFence && (unlabeled || !fenceHint.keepLine)) {
+			if (unlabeled) pendingFenceLanguage = fenceHint.language;
 			if (fenceHint.keepLine) {
 				lines.push(finalLine);
 				bodyWords += wordCount(finalLine);
@@ -166,7 +169,7 @@ function filenameCodeLanguage(key: string) {
 		: undefined;
 }
 
-function nextMeaningfulLineOpensFence(
+function nextMeaningfulFence(
 	sourceLines: string[],
 	index: number,
 	componentDepth: number,
@@ -175,11 +178,9 @@ function nextMeaningfulLineOpensFence(
 		const line = cleanMarkdownLine(
 			stripComponentIndent(sourceLines[cursor]!, componentDepth),
 		).trim();
-		if (!line) continue;
-		const fence = openFence(line);
-		return Boolean(fence && fenceHasNoLanguage(fence.line));
+		if (line) return openFence(line);
 	}
-	return false;
+	return undefined;
 }
 
 function fenceHasNoLanguage(line: string) {

@@ -105,6 +105,9 @@ test("labels an unlabeled code fence from the filename line before it", () => {
 		expect(cleanMarkdown(`${file}\n\n\`\`\`\nvalue\n\`\`\``)).toBe(
 			`${file}\n\n\`\`\`${language}\nvalue\n\`\`\``,
 		);
+	// A bare language label is dropped, whether or not the fence names one.
+	expect(cleanMarkdown("js\n\n```\nmap()\n```")).toBe("```js\nmap()\n```");
+	expect(cleanMarkdown("js\n\n```js\nmap()\n```")).toBe("```js\nmap()\n```");
 });
 
 test("prefers a substantive article over repository navigation", () => {
