@@ -40,6 +40,8 @@ type Frame = {
 
 type TableRow = { cells: Element[]; header: boolean };
 
+const frameOf = (node: Node): Frame => ({ node });
+
 export function inlineMarkdown(
 	root: Element,
 	baseUrl: string,
@@ -148,14 +150,7 @@ export function inlineMarkdown(
 			const checkpoint = { chunks: chunks.length, chars };
 			atomicCheckpoints.push(checkpoint);
 			stack.push({ node, close: emphasis, checkpoint });
-			pushNodeChildren(
-				stack,
-				node,
-				budget.maxVisits - budget.visits,
-				(node) => ({
-					node,
-				}),
-			);
+			pushNodeChildren(stack, node, budget.maxVisits - budget.visits, frameOf);
 			chars = appendInline(chunks, emphasis, chars, true);
 			continue;
 		}
@@ -177,9 +172,7 @@ export function inlineMarkdown(
 			continue;
 		}
 		if (voidTags.has(tag)) continue;
-		pushNodeChildren(stack, node, budget.maxVisits - budget.visits, (node) => ({
-			node,
-		}));
+		pushNodeChildren(stack, node, budget.maxVisits - budget.visits, frameOf);
 	}
 	if (atomicCheckpoints.length > 0)
 		chunks.length = atomicCheckpoints[0]!.chunks;
@@ -350,7 +343,7 @@ function collectText(
 				stack.push({ close: " " });
 			}
 		}
-		pushNodeChildren(stack, node, 4_000 - visits, (node) => ({ node }));
+		pushNodeChildren(stack, node, 4_000 - visits, frameOf);
 	}
 	if (stack.length || chars >= maxChars || visits >= 4_000)
 		markTruncated(budget);

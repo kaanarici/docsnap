@@ -26,10 +26,6 @@ export function extractFragment(
 		throw new Error(`Fragment is hidden or excluded: ${id}`);
 	const context = fragmentContext(document, boundary.start);
 	const root = document.createElement("div");
-	// Keep the exact requested source identity even when the serializer would
-	// otherwise discard a list item's or section container's ID.
-	const anchor = document.createElement("a");
-	anchor.id = id;
 	const wrapper = document.createElement(boundary.wrapper);
 	for (const node of boundary.nodes) wrapper.appendChild(node.cloneNode(true));
 	// The definition/list renderers expect the caller to remove hidden nodes.
@@ -56,16 +52,21 @@ export function extractFragment(
 			!body.split("\n").some((line) => line.trim() && !/^#{1,6}\s/.test(line)))
 	)
 		throw new Error(`Empty fragment body: ${id}`);
-	root.insertBefore(anchor, wrapper);
 	const selection: FragmentSelection = {
 		fragment: id,
 		kind: boundary.kind,
 		context,
 		scope: "source-fragment",
 	};
+	// Keep the exact requested source identity when the rendered selection
+	// does not already name it, as for a list item's or section's id.
+	const anchor = document.createElement("a");
+	anchor.id = id;
 	return {
 		...result,
-		markdown: `${anchor.outerHTML}\n\n${result.markdown}`,
+		markdown: result.markdown.includes(`{#${id}}`)
+			? result.markdown
+			: `${anchor.outerHTML}\n\n${result.markdown}`,
 		selection,
 	};
 }

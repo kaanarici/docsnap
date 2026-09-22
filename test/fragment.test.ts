@@ -32,6 +32,7 @@ test("source definition includes every description and nested option, but no nex
 	expect(result.markdown).toContain("Does not cascade to partitions.");
 	expect(result.markdown).toContain("second description");
 	expect(result.markdown).not.toContain("Excluded information");
+	expect(result.markdown).toStartWith("**ON COMMIT** {#commit}");
 	expect(result.selection).toEqual({
 		fragment: "commit",
 		kind: "definition",
@@ -52,6 +53,7 @@ test("named anchor before list item retains the whole item including nested list
 	expect(result.markdown).toContain("32767");
 	expect(result.markdown).toContain("runtime decrease");
 	expect(result.markdown).not.toContain("Other limit");
+	expect(result.markdown).toStartWith('<a id="limit"></a>');
 	expect(result.selection?.fragment).toBe("limit");
 });
 
