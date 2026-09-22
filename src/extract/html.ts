@@ -27,7 +27,6 @@ import {
 	languageForPath,
 	languageFromContentType,
 } from "./content.ts";
-import { parseWithDefuddle } from "./defuddle.ts";
 import { extractDocument } from "./document.ts";
 import { extractFragment } from "./fragment.ts";
 import { headingIdMap, stripPermalinks } from "./headings.ts";
@@ -396,6 +395,20 @@ function removeHiddenElements(document: Document) {
 }
 
 const maxDefuddleElements = 10_000;
+
+// Scripts, including JSON-LD, are already removed from the document.
+async function parseWithDefuddle(document: Document, url: string) {
+	try {
+		const { Defuddle } = await import("defuddle/node");
+		return await Defuddle(document, url, {
+			markdown: true,
+			useAsync: false,
+			debug: false,
+		});
+	} catch {
+		return undefined;
+	}
+}
 
 function structuredOrFlat(document: Document, baseUrl: string) {
 	const result = structuredFallback(document, baseUrl);

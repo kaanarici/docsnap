@@ -23,7 +23,6 @@ import type {
 	PipelineConfig,
 } from "./types.ts";
 
-type PriorRecoveryUpdates = Parameters<typeof recoverPriorPage>[2];
 export type CaptureOutcome = {
 	records: PageRecord[];
 	listed: DiscoveredUrl[];
@@ -217,13 +216,10 @@ async function recoverNotModified(
 		url: result.url,
 		finalUrl: result.finalUrl,
 	});
-	const updates: PriorRecoveryUpdates = {};
-	if (result.etag) updates.etag = result.etag;
-	if (result.lastModified) updates.lastModified = result.lastModified;
-	if (result.fetchedAt) updates.fetchedAt = result.fetchedAt;
+	// The 304 carries the refreshed validators and fetch time.
 	const recovered =
 		previous && (config.pageOnly || Array.isArray(previous.links))
-			? await recoverPriorPage(config, previous, updates, prior.outputs)
+			? await recoverPriorPage(config, previous, result, prior.outputs)
 			: undefined;
 	if (recovered) {
 		const updated: PageSuccess = { ...recovered, source: item.source };
