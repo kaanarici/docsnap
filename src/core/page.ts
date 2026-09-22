@@ -66,14 +66,11 @@ export async function inspectWithAlternate(
 		options?.fragment !== undefined
 	)
 		return inspection;
-	const result = await fetchCandidate(
-		item,
-		config,
-		undefined,
-		gates.page,
-		gates.alternate,
-		input.result,
-	);
+	const result = await fetchCandidate(item, config, {
+		gate: gates.page,
+		alternateGate: gates.alternate,
+		fallback: input.result,
+	});
 	if (result === input.result) return inspection;
 	input.result = result;
 	return inspectPage(input, config, options);

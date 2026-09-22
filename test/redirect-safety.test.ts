@@ -154,7 +154,7 @@ describe("redirect target safety", () => {
 			const result = await fetchText(
 				`${origin}/start`,
 				testConfig("unused", { seedUrl: `${origin}/start` }),
-				"text/html",
+				{ accept: "text/html" },
 			);
 			expect(result.body).toBe("personalized docs");
 		} finally {
@@ -230,9 +230,10 @@ describe("redirect target safety", () => {
 						seedUrl: `${origin}${path}`,
 						timeoutMs: 500,
 					}),
-					"text/html",
-					undefined,
-					(url) => new URL(url).origin === origin,
+					{
+						accept: "text/html",
+						gate: (url) => new URL(url).origin === origin,
+					},
 				);
 				expect(result).toMatchObject({
 					ok: false,

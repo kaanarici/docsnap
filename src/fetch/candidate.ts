@@ -3,7 +3,6 @@ import { hasMarkdownBody } from "../core/text.ts";
 import type {
 	ConditionalRequest,
 	DiscoveredUrl,
-	FetchedUrl,
 	FetchResult,
 	PipelineConfig,
 } from "../core/types.ts";
@@ -46,19 +45,27 @@ export function markdownAlternateUrl(raw: string): string | undefined {
 	return normalizeUrl(url.href);
 }
 
+export type CandidateOptions = {
+	conditional?: ConditionalRequest | undefined;
+	// Gates redirects of the requested page.
+	gate?: FetchUrlGate | undefined;
+	// Gates the guessed Markdown alternate; defaults to gate.
+	alternateGate?: FetchUrlGate | undefined;
+	// An already-fetched response to return when no alternate is usable.
+	fallback?: FetchResult;
+};
+
 // Fetch the requested URL directly unless Markdown preference is explicit.
 // Recovery may probe an alternate while retaining the already-fetched fallback;
 // a failed probe must not download the original response a second time.
 export async function fetchCandidate(
 	item: DiscoveredUrl,
 	config: PipelineConfig,
-	conditional?: ConditionalRequest,
-	allowUrl?: FetchUrlGate,
-	alternateAllowed: FetchUrlGate | undefined = allowUrl,
-	fallback?: FetchResult,
+	options: CandidateOptions = {},
 ): Promise<FetchResult> {
+	const { conditional, gate, alternateGate = gate, fallback } = options;
 	if (!config.preferMarkdown && !fallback)
-		return fetchNegotiated(item.url, config, conditional, allowUrl);
+		return fetchNegotiated(item.url, config, conditional, gate);
 	const alternate = markdownAlternateUrl(item.url);
 	if (alternate) {
 		const origin = new URL(item.url).origin;
@@ -66,14 +73,7 @@ export async function fetchCandidate(
 		const pending = support.get(origin);
 		if (pending instanceof Promise) {
 			await awaitWithSignal(pending, config.signal);
-			return fetchCandidate(
-				item,
-				config,
-				conditional,
-				allowUrl,
-				alternateAllowed,
-				fallback,
-			);
+			return fetchCandidate(item, config, options);
 		}
 		if (pending !== "unsupported") {
 			let release = () => {};
@@ -86,15 +86,13 @@ export async function fetchCandidate(
 				);
 			}
 			try {
-				if (await allowed(alternate, alternateAllowed)) {
-					const probe = await fetchText(
-						alternate,
-						config,
-						preferredMarkdownAccept,
+				if (await allowed(alternate, alternateGate)) {
+					const probe = await fetchText(alternate, config, {
+						accept: preferredMarkdownAccept,
 						conditional,
-						allowUrl,
-						{ followRouteFallbacks: false },
-					);
+						gate,
+						followRouteFallbacks: false,
+					});
 					if (usableAlternate(probe)) {
 						if (support.get(origin) !== "unsupported")
 							support.set(origin, "supported");
@@ -113,22 +111,20 @@ export async function fetchCandidate(
 			}
 		}
 	}
-	return fallback ?? fetchNegotiated(item.url, config, conditional, allowUrl);
+	return fallback ?? fetchNegotiated(item.url, config, conditional, gate);
 }
 
-export async function fetchNegotiated(
+async function fetchNegotiated(
 	url: string,
 	config: PipelineConfig,
-	conditional?: ConditionalRequest,
-	allowUrl?: FetchUrlGate,
+	conditional: ConditionalRequest | undefined,
+	gate: FetchUrlGate | undefined,
 ): Promise<FetchResult> {
-	let result = await fetchText(
-		url,
-		config,
-		preferredMarkdownAccept,
-		conditional,
-		allowUrl,
-	);
+	const options = { conditional, gate };
+	let result = await fetchText(url, config, {
+		...options,
+		accept: preferredMarkdownAccept,
+	});
 	if (
 		result.ok &&
 		!result.notModified &&
@@ -136,25 +132,9 @@ export async function fetchNegotiated(
 		isMarkdownLike(result) &&
 		!hasMarkdownBody(result.body)
 	) {
-		result = await fetchText(url, config, undefined, conditional, allowUrl);
+		result = await fetchText(url, config, options);
 	}
 	return result;
-}
-
-export async function fetchDiscovered(
-	item: DiscoveredUrl,
-	config: PipelineConfig,
-	conditionalFor?: (item: DiscoveredUrl) => ConditionalRequest | undefined,
-	allowUrl?: FetchUrlGate,
-): Promise<FetchedUrl> {
-	const discovery: Pick<FetchedUrl, "source" | "wasSeed"> = {
-		source: item.source,
-	};
-	if (item.wasSeed) discovery.wasSeed = true;
-	const result =
-		item.fetched ??
-		(await fetchCandidate(item, config, conditionalFor?.(item), allowUrl));
-	return { ...discovery, result };
 }
 
 function usableAlternate(probe: FetchResult) {

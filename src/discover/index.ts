@@ -73,7 +73,7 @@ export async function startDiscovery(
 		await loadRobots(new URL(inputSeed).origin, config);
 		llmsOptions.cache?.set(
 			inputSeed,
-			fetchText(inputSeed, config, preferredMarkdownAccept),
+			fetchText(inputSeed, config, { accept: preferredMarkdownAccept }),
 		);
 		const listed = await discoverLlmsCorpus(
 			inputSeed,
@@ -110,14 +110,9 @@ export async function startDiscovery(
 	// The explicit seed does not depend on robots. Only speculative alternates
 	// and discovered URLs must wait for that policy.
 	const [seedResponse] = await Promise.all([
-		fetchCandidate(
-			{ url: inputSeed, source: "seed", wasSeed: true },
-			config,
-			undefined,
-			undefined,
-			async (url) =>
-				(await loadRobots(new URL(url).origin, config)).allowed(url),
-		),
+		fetchCandidate({ url: inputSeed, source: "seed", wasSeed: true }, config, {
+			alternateGate: (url) => resourceAllowed(url, config),
+		}),
 		loadRobots(new URL(inputSeed).origin, config),
 	]);
 	if (!seedResponse.ok) {
@@ -160,7 +155,7 @@ async function explicitLlmsSeedFailure(
 ): Promise<DiscoveredUrl> {
 	const response =
 		seedResponse ??
-		(await fetchText(inputSeed, config, preferredMarkdownAccept));
+		(await fetchText(inputSeed, config, { accept: preferredMarkdownAccept }));
 	return seedEntry(
 		inputSeed,
 		"llms",

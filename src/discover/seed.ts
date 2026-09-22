@@ -5,7 +5,7 @@ import type {
 } from "../core/types.ts";
 import { classifyDiscoveryResource } from "../core/url.ts";
 import { fetchCandidate } from "../fetch/candidate.ts";
-import { loadRobots } from "./robots.ts";
+import { resourceAllowed } from "./corpus.ts";
 import { normalizeDiscoveryResourceUrl, normalizeUrl } from "./url.ts";
 
 export function seedInputUrl(raw: string) {
@@ -24,13 +24,10 @@ export async function pageOnlyDiscovery(
 ): Promise<DiscoveredUrl[]> {
 	const pageSeed = withRequestedSearch(config.seedUrl, inputSeed);
 	const item: DiscoveredUrl = { url: pageSeed, source: "seed", wasSeed: true };
-	const fetched = await fetchCandidate(
-		item,
-		config,
-		pageConditional,
-		undefined,
-		async (url) => (await loadRobots(new URL(url).origin, config)).allowed(url),
-	);
+	const fetched = await fetchCandidate(item, config, {
+		conditional: pageConditional,
+		alternateGate: (url) => resourceAllowed(url, config),
+	});
 	return [{ ...item, fetched }];
 }
 

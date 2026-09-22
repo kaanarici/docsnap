@@ -81,9 +81,7 @@ describe("FailureKind assignment", () => {
 		const result = await fetchText(
 			`${origin}/page.md`,
 			testConfig("unused", { seedUrl: `${origin}/page.md` }),
-			"text/markdown",
-			undefined,
-			() => false,
+			{ accept: "text/markdown", gate: () => false },
 		);
 		expect(result).toMatchObject({
 			ok: false,
@@ -156,7 +154,7 @@ describe("FailureKind assignment", () => {
 		const result = await fetchText(
 			origin,
 			testConfig("unused", { seedUrl: origin, timeoutMs: 200 }),
-			"text/plain",
+			{ accept: "text/plain" },
 		);
 		expect(result.ok).toBe(true);
 		expect(result.body.length).toBe(40 * 8 * 1024);
@@ -170,7 +168,7 @@ describe("FailureKind assignment", () => {
 		const result = await fetchText(
 			origin,
 			testConfig("unused", { seedUrl: origin, timeoutMs: 80 }),
-			"text/plain",
+			{ accept: "text/plain" },
 		);
 		expect(result).toMatchObject({ ok: false, failureKind: "timeout" });
 		if (result.ok) return;
@@ -188,7 +186,7 @@ describe("FailureKind assignment", () => {
 		const result = await fetchText(
 			origin,
 			testConfig("unused", { seedUrl: origin, timeoutMs: 80 }),
-			"text/plain",
+			{ accept: "text/plain" },
 		);
 		expect(result.ok).toBe(true);
 		expect(result.body).toBe("second try");
@@ -285,7 +283,7 @@ async function expectKind(
 			maxBytes: overrides.maxBytes ?? 1024 * 1024,
 			timeoutMs: overrides.timeoutMs ?? 1_000,
 		}),
-		"text/html",
+		{ accept: "text/html" },
 	);
 	expect(result.ok).toBe(false);
 	if (result.ok) return;

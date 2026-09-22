@@ -2,7 +2,7 @@ import { resourceAllowed } from "../discover/corpus.ts";
 import type { DiscoveryFrontier } from "../discover/frontier.ts";
 import { startDiscovery } from "../discover/index.ts";
 import { extractPage } from "../extract/html.ts";
-import { fetchCandidate, fetchDiscovered } from "../fetch/candidate.ts";
+import { fetchCandidate } from "../fetch/candidate.ts";
 import {
 	conditionalRequestForPrior,
 	type PriorState,
@@ -121,14 +121,16 @@ export async function captureDiscovered(
 					try {
 						const origin = new URL(item.url).origin;
 						if (rateLimited.has(origin)) return undefined;
-						const input = await fetchDiscovered(
-							item,
-							config,
-							prior
-								? (candidate) => conditionalRequestForPrior(prior, candidate)
-								: undefined,
-							allowUrl,
-						);
+						const input: FetchedUrl = {
+							source: item.source,
+							...(item.wasSeed ? { wasSeed: true as const } : {}),
+							result:
+								item.fetched ??
+								(await fetchCandidate(item, config, {
+									conditional: prior && conditionalRequestForPrior(prior, item),
+									gate: allowUrl,
+								})),
+						};
 						if (!input.result.ok && input.result.status === 429) {
 							rateLimited.add(origin);
 							outcome.stopReason = "rate_limited";
@@ -235,8 +237,7 @@ async function recoverNotModified(
 			...(item.wasSeed ? { wasSeed: true as const } : {}),
 		},
 		config,
-		undefined,
-		allowUrl,
+		{ gate: allowUrl },
 	);
 	return undefined;
 }

@@ -1,6 +1,6 @@
 import { sectionMarkdown, sectionsOf } from "../extract/headings.ts";
 import { failedRecord, publicHrefs } from "../extract/page-record.ts";
-import { fetchNegotiated } from "../fetch/candidate.ts";
+import { fetchCandidate } from "../fetch/candidate.ts";
 import { fetchText } from "../fetch/fetcher.ts";
 import { closeChromeSession, createChromeSession } from "../render/session.ts";
 import { buildPipelineConfig, maxGeneratedCapturePages } from "./config.ts";
@@ -58,6 +58,7 @@ export async function readPage(options: ReadOptions): Promise<ReadResult> {
 		concurrency: 1,
 	});
 	if (signal) config.signal = signal;
+	const seed = { url: config.seedUrl, source: "seed", wasSeed: true } as const;
 	const render = createChromeSession();
 	try {
 		const input = {
@@ -65,19 +66,17 @@ export async function readPage(options: ReadOptions): Promise<ReadResult> {
 			wasSeed: true as const,
 			result:
 				fragment === undefined
-					? await fetchNegotiated(config.seedUrl, config)
-					: await fetchText(
-							config.seedUrl,
-							config,
-							"text/html,application/xhtml+xml;q=0.9",
-						),
+					? await fetchCandidate(seed, config)
+					: await fetchText(config.seedUrl, config, {
+							accept: "text/html,application/xhtml+xml;q=0.9",
+						}),
 		};
 		const extraction = {
 			allowPartialDocuments: true,
 			...(fragment === undefined ? {} : { fragment }),
 		};
 		const inspection = await inspectWithAlternate(
-			{ url: config.seedUrl, source: "seed", wasSeed: true },
+			seed,
 			input,
 			config,
 			{},

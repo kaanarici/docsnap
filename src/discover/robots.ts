@@ -56,17 +56,11 @@ async function fetchRobots(
 	config: PipelineConfig,
 	signal?: AbortSignal,
 ): Promise<Robots> {
-	const options = signal
-		? { signal, maxBytes: maxRobotsBytes }
-		: { maxBytes: maxRobotsBytes };
-	const response = await fetchText(
-		`${origin}/robots.txt`,
-		config,
-		"text/plain,*/*;q=0.8",
-		undefined,
-		undefined,
-		options,
-	);
+	const response = await fetchText(`${origin}/robots.txt`, config, {
+		accept: "text/plain,*/*;q=0.8",
+		maxBytes: maxRobotsBytes,
+		...(signal ? { signal } : {}),
+	});
 	signal?.throwIfAborted();
 	return robotsFromFetch(response, origin, config.userAgent);
 }

@@ -103,13 +103,10 @@ function fetchLlmsText(
 ) {
 	const cached = options.cache?.get(url);
 	if (cached) return cached;
-	const fetched = fetchText(
-		url,
-		config,
-		preferredMarkdownAccept,
-		undefined,
-		options.allowResource,
-	).then((response) => {
+	const fetched = fetchText(url, config, {
+		accept: preferredMarkdownAccept,
+		gate: options.allowResource,
+	}).then((response) => {
 		if (response.finalUrl !== url) {
 			options.cache?.set(response.finalUrl, Promise.resolve(response));
 		}

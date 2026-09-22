@@ -90,14 +90,11 @@ async function readSitemap(
 		return;
 	}
 	const signal = AbortSignal.timeout(remaining);
-	const response = await fetchText(
-		url,
-		config,
-		"application/xml,text/xml,*/*;q=0.8",
-		undefined,
-		options.allowResource,
-		{ signal },
-	);
+	const response = await fetchText(url, config, {
+		accept: "application/xml,text/xml,*/*;q=0.8",
+		gate: options.allowResource,
+		signal,
+	});
 	options.status.truncated ||= signal.aborted;
 	if (!response.ok || new URL(response.finalUrl).origin !== options.origin)
 		return;

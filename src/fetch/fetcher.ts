@@ -52,19 +52,27 @@ export function responseHeadersFor(result: FetchResult) {
 	return responseHeaders.get(result);
 }
 
-interface FetchTextOptions {
+export type FetchOptions = {
+	accept?: string;
+	// Validators from a prior capture, sent only to the URLs they belong to.
+	conditional?: ConditionalRequest | undefined;
+	// Checked before following any redirect or refresh to another URL.
+	gate?: FetchUrlGate | undefined;
 	followRouteFallbacks?: boolean;
 	signal?: AbortSignal;
 	maxBytes?: number;
-}
+};
+
 export async function fetchText(
 	url: string,
 	config: PipelineConfig,
-	accept = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-	conditional?: ConditionalRequest,
-	allowUrl?: FetchUrlGate,
-	options: FetchTextOptions = {},
+	options: FetchOptions = {},
 ): Promise<FetchResult> {
+	const {
+		accept = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+		conditional,
+		gate: allowUrl,
+	} = options;
 	const signal = combinedSignal([options.signal, config.signal]);
 	const maxBytes = Math.min(
 		config.maxBytes,
