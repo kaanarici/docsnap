@@ -4,7 +4,7 @@ import {
 	buildRefreshConfig,
 	type ConfigInput,
 } from "./core/config.ts";
-import { InputError } from "./core/input-error.ts";
+import { errorMessage, InputError } from "./core/errors.ts";
 import { runPipeline } from "./core/pipeline.ts";
 import {
 	type DiscoverySource,
@@ -135,7 +135,7 @@ export async function refresh(options: RefreshOptions): Promise<CaptureResult> {
 		prior = await readRefreshSummary(options.outDir);
 	} catch (error) {
 		throw new InputError(
-			error instanceof Error ? error.message : String(error),
+			errorMessage(error),
 			"Pass a readable DocSnap corpus directory containing summary.json, or capture it first.",
 		);
 	}

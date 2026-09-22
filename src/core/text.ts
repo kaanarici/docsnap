@@ -2,6 +2,9 @@ export function whitespaceKey(value: string): string {
 	return value.replace(/\s+/g, " ").trim();
 }
 
+export const setOf = (values: string, separator = " ") =>
+	new Set(values.split(separator));
+
 export function wordCount(value: string): number {
 	return whitespaceKey(value).split(/\s+/).filter(Boolean).length;
 }

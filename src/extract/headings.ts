@@ -1,5 +1,5 @@
 import { markdownReferenceDefinitions } from "../core/markdown.ts";
-import { isInvisibleTextOnly } from "../core/text.ts";
+import { isInvisibleTextOnly, safeDecode } from "../core/text.ts";
 import type { PageSection } from "../core/types.ts";
 
 // Heading ids make fragment links resolvable inside the corpus. An id comes
@@ -40,9 +40,7 @@ export function stripPermalinks(document: Document) {
 		const text = anchor.textContent?.trim() ?? "";
 		if (!permalinkGlyph.test(text) && !isInvisibleTextOnly(text)) continue;
 		const owner = anchor.closest("h1,h2,h3,h4,h5,h6,dt");
-		const target = safeId(
-			decodeFragment(anchor.getAttribute("href")!.slice(1)),
-		);
+		const target = safeId(safeDecode(anchor.getAttribute("href")!.slice(1)));
 		if (owner && target && !owner.hasAttribute("id")) {
 			if (anchor.id === target) {
 				anchor.removeAttribute("id");
@@ -75,9 +73,7 @@ export function headingIdFor(element: Element): string | undefined {
 	// fragment inside the heading text does not.
 	const selfLink = element.querySelector("a[href^='#']");
 	if (selfLink?.textContent?.trim() === element.textContent?.trim()) {
-		const linked = safeId(
-			decodeFragment(selfLink!.getAttribute("href")!.slice(1)),
-		);
+		const linked = safeId(safeDecode(selfLink!.getAttribute("href")!.slice(1)));
 		if (linked) return linked;
 	}
 	const target = element.querySelector("a[id], span[id], [name]");
@@ -268,12 +264,4 @@ function uniqueId(wanted: string, used: Map<string, number>) {
 function safeId(value: string | null | undefined): string | undefined {
 	const id = value?.trim();
 	return id && !/[\s{}#]/.test(id) ? id : undefined;
-}
-
-function decodeFragment(value: string) {
-	try {
-		return decodeURIComponent(value);
-	} catch {
-		return value;
-	}
 }

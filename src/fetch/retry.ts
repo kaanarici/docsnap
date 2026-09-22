@@ -1,3 +1,4 @@
+import { errorCode } from "../core/errors.ts";
 import type { FailureKind } from "../core/types.ts";
 import { UnsafeUrlError } from "../security/url.ts";
 import {
@@ -56,7 +57,7 @@ export function shouldRetryThrown(cause: unknown, attempt: number): boolean {
 		!(cause instanceof InvalidResponseError) &&
 		!(cause instanceof RequestLimitError) &&
 		!(cause instanceof UnsafeUrlError) &&
-		!("code" in cause && cause.code === "ECONNREFUSED")
+		errorCode(cause) !== "ECONNREFUSED"
 	);
 }
 

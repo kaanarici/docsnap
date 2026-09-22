@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import packageJson from "../package.json";
 import { maxGeneratedCapturePages } from "./core/config.ts";
-import { InputError } from "./core/input-error.ts";
+import { errorCode, errorMessage, InputError } from "./core/errors.ts";
 import type { ReadOptions } from "./core/read.ts";
 import { failureCanRetry, type RunSummary } from "./core/types.ts";
 import type {
@@ -252,7 +252,7 @@ function write(value: object) {
 
 export async function runCli(argv: string[]): Promise<void> {
 	process.stdout.on("error", (error) => {
-		if ("code" in error && error.code === "EPIPE") process.exit(0);
+		if (errorCode(error) === "EPIPE") process.exit(0);
 		throw error;
 	});
 	const cancellation = new AbortController();
@@ -316,7 +316,7 @@ export async function runCli(argv: string[]): Promise<void> {
 			}
 		}
 	} catch (error) {
-		const message = error instanceof Error ? error.message : String(error);
+		const message = errorMessage(error);
 		if (signal.aborted)
 			return respond(
 				{

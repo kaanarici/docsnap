@@ -1,5 +1,6 @@
 import { relative } from "node:path";
-import { identityUrls } from "../core/identity.ts";
+import { shortHash } from "../core/hash.ts";
+import { identityUrls, unambiguousIndex } from "../core/identity.ts";
 import { safeDecode } from "../core/text.ts";
 import type { PageSuccess, PathedPage } from "../core/types.ts";
 import { urlWithoutFragment } from "../core/url.ts";
@@ -39,30 +40,13 @@ export function assignOutputPaths(records: PageSuccess[]): PathedPage[] {
 }
 
 export function pathMap(records: PathedPage[]): Map<string, string> {
-	const map = new Map<string, string>();
-	const ambiguous = new Set<string>();
-	for (const record of records) {
-		for (const url of identityUrls(record)) {
-			addPathKey(map, ambiguous, urlWithoutFragment(url), record.outputPath);
-		}
-	}
-	for (const key of ambiguous) map.delete(key);
-	return map;
-}
-
-function addPathKey(
-	map: Map<string, string>,
-	ambiguous: Set<string>,
-	key: string,
-	outputPath: string,
-) {
-	if (ambiguous.has(key)) return;
-	const current = map.get(key);
-	if (!current || current === outputPath) map.set(key, outputPath);
-	else {
-		map.delete(key);
-		ambiguous.add(key);
-	}
+	return unambiguousIndex(
+		records.flatMap((record) =>
+			identityUrls(record).map(
+				(url) => [urlWithoutFragment(url), record.outputPath] as const,
+			),
+		),
+	);
 }
 
 export function relativeMarkdownLink(fromPath: string, toPath: string): string {
@@ -111,8 +95,4 @@ function slug(value: string) {
 	if (safe.length <= maxSlugChars) return safe;
 	const head = safe.slice(0, maxSlugChars - 9).replace(/-+$/, "");
 	return `${head}-${shortHash(value)}`;
-}
-
-function shortHash(value: string) {
-	return Bun.CryptoHasher.hash("sha256", value, "hex").slice(0, 8);
 }

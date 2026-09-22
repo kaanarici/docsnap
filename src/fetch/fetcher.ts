@@ -1,3 +1,4 @@
+import { errorMessage } from "../core/errors.ts";
 import { hashContent } from "../core/hash.ts";
 import { artifactUrl } from "../core/identity.ts";
 import { awaitWithSignal } from "../core/parallel.ts";
@@ -308,7 +309,7 @@ async function fetchOnce(
 			return failure(
 				requestUrl,
 				0,
-				error instanceof Error ? error.message : String(error),
+				errorMessage(error),
 				thrownFetchKind(error),
 			);
 		}

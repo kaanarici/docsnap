@@ -12,6 +12,7 @@ import {
 } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { z } from "zod";
+import { errorCode, isNotFound } from "./errors.ts";
 import { type Parsed, parseJsonValue, parseWith } from "./json.ts";
 
 export const dirLockOwnerFile = "owner.json";
@@ -53,7 +54,7 @@ export async function acquireDirLock(
 		try {
 			return await createLock(options.path);
 		} catch (error) {
-			if (!isAlreadyExists(error)) throw error;
+			if (errorCode(error) !== "EEXIST") throw error;
 			await reapStaleLock(options.path, staleMs);
 		}
 		if (Date.now() - started >= Math.max(0, options.waitTimeoutMs)) {
@@ -193,21 +194,9 @@ function isProcessAlive(pid: number): boolean {
 		process.kill(pid, 0);
 		return true;
 	} catch (error) {
-		if (hasErrorCode(error, "ESRCH") || hasErrorCode(error, "EINVAL"))
-			return false;
-		if (hasErrorCode(error, "EPERM")) return true;
+		const code = errorCode(error);
+		if (code === "ESRCH" || code === "EINVAL") return false;
+		if (code === "EPERM") return true;
 		return false;
 	}
-}
-
-function isNotFound(cause: unknown): boolean {
-	return hasErrorCode(cause, "ENOENT");
-}
-
-function isAlreadyExists(cause: unknown): boolean {
-	return hasErrorCode(cause, "EEXIST");
-}
-
-function hasErrorCode(cause: unknown, code: string): boolean {
-	return cause instanceof Error && "code" in cause && cause.code === code;
 }

@@ -15,6 +15,7 @@ import {
 	type DirLock,
 	releaseDirLock,
 } from "../core/dir-lock.ts";
+import { InputError, isNotFound } from "../core/errors.ts";
 import {
 	assertInsideRoot,
 	assertRealPathInside,
@@ -24,7 +25,6 @@ import {
 	realPathIsInside,
 	resolveSafeRelativePath,
 } from "../core/fs-safety.ts";
-import { InputError } from "../core/input-error.ts";
 import { runBounded } from "../core/parallel.ts";
 import type {
 	PageOutput,
@@ -615,8 +615,4 @@ async function containsUnownedFiles(
 		}
 	}
 	return false;
-}
-
-function isNotFound(cause: unknown) {
-	return cause instanceof Error && "code" in cause && cause.code === "ENOENT";
 }

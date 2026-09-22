@@ -28,12 +28,12 @@ import {
 import { buildSummary } from "../report/summary.ts";
 import { type CaptureOutcome, captureDiscovered } from "./capture.ts";
 import { releaseDirLock } from "./dir-lock.ts";
+import { InputError } from "./errors.ts";
 import {
 	assertTrustedMutationPath,
 	resolveSafeRelativePath,
 } from "./fs-safety.ts";
 import { hashContent } from "./hash.ts";
-import { InputError } from "./input-error.ts";
 import type {
 	PageOutput,
 	PageRecord,

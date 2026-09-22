@@ -57,7 +57,10 @@ function genericTitle(value: string) {
 }
 
 function slugTitle(value: string) {
-	const path = urlPath(value) ?? value.split(/[?#]/)[0] ?? value;
+	const path =
+		URL.parse(value, "https://docsnap.invalid")?.pathname ??
+		value.split(/[?#]/)[0] ??
+		value;
 	const parts = path.split("/").filter(Boolean);
 	const last = parts.at(-1);
 	const name = (
@@ -70,12 +73,4 @@ function slugTitle(value: string) {
 				.replace(/[-_]+/g, " ")
 				.replace(/\b\w/g, (char) => char.toUpperCase())
 		: undefined;
-}
-
-function urlPath(value: string) {
-	try {
-		return new URL(value, "https://docsnap.invalid").pathname;
-	} catch {
-		return undefined;
-	}
 }

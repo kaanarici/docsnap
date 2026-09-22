@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { errorMessage } from "../core/errors.ts";
 import { hashContent } from "../core/hash.ts";
 import { artifactUrl } from "../core/identity.ts";
 import {
@@ -8,6 +9,7 @@ import {
 	parseWith,
 } from "../core/json.ts";
 import { awaitWithSignal } from "../core/parallel.ts";
+import { setOf } from "../core/text.ts";
 import type { FetchResult, HeaderMap, PipelineConfig } from "../core/types.ts";
 import { loadRobots, maxRobotsBytes, type Robots } from "../discover/robots.ts";
 import { declaredCharset } from "../fetch/body.ts";
@@ -39,16 +41,15 @@ const chromeFlags = (
 	"--disable-features=ServiceWorker,SharedWorker,MediaRouter,OptimizationHints,Translate,Prerender2\0--metrics-recording-only\0--mute-audio\0--hide-scrollbars"
 ).split("\0");
 
-const words = (input: string) => new Set(input.split(" "));
-const allowedTypes = words("Document Script Worker XHR Fetch Stylesheet");
+const allowedTypes = setOf("Document Script Worker XHR Fetch Stylesheet");
 const fetchPatterns = ["http://*", "https://*"].map((urlPattern) => ({
 	urlPattern,
 	requestStage: "Request",
 }));
-const blockedRequestHeaders = words(
+const blockedRequestHeaders = setOf(
 	"accept-encoding authorization connection content-length host proxy-authorization proxy-connection transfer-encoding upgrade x-http-method x-http-method-override x-method-override",
 );
-const blockedResponseHeaders = words(
+const blockedResponseHeaders = setOf(
 	"connection content-encoding content-length keep-alive proxy-authenticate proxy-authorization trailer transfer-encoding upgrade",
 );
 const maxAggregateBytes = 24 * 1024 * 1024;
@@ -131,7 +132,7 @@ export async function openChromiumRenderer(
 		else view?.close();
 		return {
 			ok: false,
-			error: message(error),
+			error: errorMessage(error),
 		};
 	}
 }
@@ -263,7 +264,7 @@ export class ChromiumRenderer {
 			const timeout = run.signal.aborted;
 			return this.failure(
 				timeout ? "timeout" : "render",
-				timeout ? "Chromium render timed out" : message(error),
+				timeout ? "Chromium render timed out" : errorMessage(error),
 				started,
 				run,
 			);
@@ -741,8 +742,4 @@ function shellFulfillment(
 	if (shell.body.includes("\uFFFD")) return;
 	const contentType = shell.contentType.split(";")[0]?.trim() || "text/html";
 	return { contentType: `${contentType}; charset=utf-8` };
-}
-
-function message(cause: unknown) {
-	return cause instanceof Error ? cause.message : String(cause);
 }

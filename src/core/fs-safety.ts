@@ -10,6 +10,7 @@ import {
 	relative,
 	resolve,
 } from "node:path";
+import { isNotFound } from "./errors.ts";
 
 const protectedHomeDirs = new Set([
 	"Applications",
@@ -66,8 +67,7 @@ export async function realPathIsInside(
 		try {
 			return isInsideOrSame(root, await realpath(current));
 		} catch (error) {
-			if (!(error instanceof Error) || !("code" in error)) throw error;
-			if (error.code !== "ENOENT") throw error;
+			if (!isNotFound(error)) throw error;
 			const next = dirname(current);
 			if (next === current) return false;
 			current = next;
@@ -141,8 +141,7 @@ async function nearestExistingPath(path: string): Promise<string> {
 			await lstat(current);
 			return current;
 		} catch (error) {
-			if (!(error instanceof Error) || !("code" in error)) throw error;
-			if (error.code !== "ENOENT" || current === dirname(current)) throw error;
+			if (!isNotFound(error) || current === dirname(current)) throw error;
 		}
 	}
 }
@@ -184,8 +183,7 @@ function realRoot(dir: string): string {
 			const real = realpathSync.native(current);
 			return tail.length ? join(real, ...tail) : real;
 		} catch (error) {
-			if (!(error instanceof Error) || !("code" in error)) throw error;
-			if (error.code !== "ENOENT") throw error;
+			if (!isNotFound(error)) throw error;
 			const next = dirname(current);
 			if (next === current) return join(current, ...tail);
 			tail.unshift(basename(current));

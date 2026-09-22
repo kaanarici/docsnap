@@ -1,5 +1,5 @@
 import { maxGeneratedCapturePages } from "../core/config.ts";
-import { escapeRegExp } from "../core/text.ts";
+import { decodeEntities, escapeRegExp } from "../core/text.ts";
 import type { PipelineConfig } from "../core/types.ts";
 import { type FetchUrlGate, fetchText } from "../fetch/fetcher.ts";
 import { normalizeUrl, pathInScope } from "./url.ts";
@@ -226,34 +226,10 @@ function sitemapLocs(xml: string) {
 		if (value.startsWith("<![CDATA[") && value.endsWith("]]>")) {
 			value = value.slice(9, -3);
 		}
-		locs.push(decodeXml(value));
+		locs.push(decodeEntities(value));
 		open.lastIndex = close.lastIndex;
 	}
 	return { urls: locs, truncated: false };
-}
-
-function decodeXml(value: string) {
-	return value.replace(
-		/&(?:amp|lt|gt|quot|apos|#(\d+)|#x([0-9a-f]+));/gi,
-		(entity, decimal: string | undefined, hex: string | undefined) => {
-			if (decimal || hex) {
-				const codePoint = Number.parseInt(
-					decimal ?? hex ?? "",
-					decimal ? 10 : 16,
-				);
-				return codePoint <= 0x10ffff ? String.fromCodePoint(codePoint) : entity;
-			}
-			return (
-				{
-					"&amp;": "&",
-					"&lt;": "<",
-					"&gt;": ">",
-					"&quot;": '"',
-					"&apos;": "'",
-				}[entity.toLowerCase()] ?? entity
-			);
-		},
-	);
 }
 
 function isXmlUrl(raw: string) {

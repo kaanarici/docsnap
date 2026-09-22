@@ -33,6 +33,25 @@ export function identityUrls(input: IdentityInput): string[] {
 	return unique([...primary, ...(canonical ? [canonical] : [])]);
 }
 
+// Maps each key to its one value. A key claimed by two different values is
+// ambiguous and left out, so a lookup never picks one of them arbitrarily.
+export function unambiguousIndex<V>(
+	entries: Iterable<readonly [string, V]>,
+): Map<string, V> {
+	const index = new Map<string, V>();
+	const ambiguous = new Set<string>();
+	for (const [key, value] of entries) {
+		if (ambiguous.has(key)) continue;
+		const existing = index.get(key);
+		if (existing === undefined || existing === value) index.set(key, value);
+		else {
+			index.delete(key);
+			ambiguous.add(key);
+		}
+	}
+	return index;
+}
+
 export function candidateKey(raw: string) {
 	return routeKey(raw) ?? raw;
 }

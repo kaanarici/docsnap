@@ -105,7 +105,7 @@ export function parseRobots(
 		const value = rest.join(":").trim();
 		if (field === "sitemap" && value) {
 			if (sitemaps.length >= MAX_SITEMAPS) continue;
-			const sitemap = toUrl(value, origin);
+			const sitemap = URL.parse(value, origin)?.href;
 			if (sitemap) sitemaps.push(sitemap);
 			continue;
 		}
@@ -307,12 +307,4 @@ function wildcardMatch(
 	if (!last) return true;
 	const start = path.length - last.length;
 	return start >= pos && path.startsWith(last, start);
-}
-
-function toUrl(value: string, origin: string) {
-	try {
-		return new URL(value, origin).href;
-	} catch {
-		return undefined;
-	}
 }

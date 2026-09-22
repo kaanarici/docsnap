@@ -1,4 +1,5 @@
 import { safeMarkdownDestination } from "../core/markdown.ts";
+import { setOf } from "../core/text.ts";
 
 const elementNode = 1;
 export const textNode = 3;
@@ -330,21 +331,21 @@ function pushAnchorFrames(
 	}
 }
 
-const allowedSchemes = wordSet("http: https: mailto:");
-const chromeTags = wordSet("nav header footer aside");
-const chromeRoles = wordSet("navigation tab tablist");
-const contentBlockTags = wordSet("code h1 h2 h3 h4 h5 h6 p pre table");
-const interactiveTags = wordSet("a button input select textarea");
-const shareCandidateTags = wordSet("div section ul ol");
-const subscriptionCandidateTags = wordSet("div section form");
-const skipTags = wordSet("script style noscript template svg canvas");
-export const voidTags = wordSet(
+const allowedSchemes = setOf("http: https: mailto:");
+const chromeTags = setOf("nav header footer aside");
+const chromeRoles = setOf("navigation tab tablist");
+const contentBlockTags = setOf("code h1 h2 h3 h4 h5 h6 p pre table");
+const interactiveTags = setOf("a button input select textarea");
+const shareCandidateTags = setOf("div section ul ol");
+const subscriptionCandidateTags = setOf("div section form");
+const skipTags = setOf("script style noscript template svg canvas");
+export const voidTags = setOf(
 	"area base col embed iframe img input link meta param source track wbr",
 );
-const blockTags = wordSet(
+const blockTags = setOf(
 	"address article aside blockquote details dialog div dl fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 header hr li main nav ol p pre section table ul",
 );
-export const tableBlockTags = wordSet(
+export const tableBlockTags = setOf(
 	"article blockquote div h1 h2 h3 h4 h5 h6 li ol p pre section table ul",
 );
 const whitespacePattern = /[ \n\r\t\f]/;
@@ -361,10 +362,6 @@ const sanitizeControlPattern = rawPattern(
 const stripControlPattern = rawPattern(String.raw`[\x00-\x1F\x7F-\x9F]`, "g");
 const unsafeHrefPattern = rawPattern(String.raw`[<>" \n\r\t\f\x00-\x1F\x7F]`);
 const fencedBlockPattern = /(`{3,})[^\n]*\n[\s\S]*?\n\1/g;
-
-function wordSet(values: string) {
-	return new Set(values.split(" "));
-}
 
 export function countTextChars(value: string) {
 	return value.replace(whitespaceRunPattern, "").length;

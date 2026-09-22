@@ -5,6 +5,7 @@ import {
 	identityKeyGroups,
 	type identityKeys,
 	identityUrls,
+	unambiguousIndex,
 } from "../core/identity.ts";
 import {
 	isJsonNumber,
@@ -292,31 +293,17 @@ function parseReusablePrior(
 }
 
 function buildIndex(records: PriorPage[]) {
-	const exact = new Map<string, PriorPage>();
-	const route = new Map<string, PriorPage>();
-	const ambiguousExact = new Set<string>();
-	const ambiguousRoute = new Set<string>();
-	for (const record of records) {
-		const keys = identityKeyGroups(record);
-		for (const key of keys.exact) indexPage(exact, ambiguousExact, key, record);
-		for (const key of keys.route) indexPage(route, ambiguousRoute, key, record);
-	}
-	return { exact, route };
-}
-
-function indexPage(
-	index: Map<string, PriorPage>,
-	ambiguous: Set<string>,
-	key: string,
-	record: PriorPage,
-) {
-	if (ambiguous.has(key)) return;
-	const existing = index.get(key);
-	if (!existing) index.set(key, record);
-	else if (existing !== record) {
-		index.delete(key);
-		ambiguous.add(key);
-	}
+	const keyed = records.map((record) => ({
+		record,
+		keys: identityKeyGroups(record),
+	}));
+	const index = (group: "exact" | "route") =>
+		unambiguousIndex(
+			keyed.flatMap(({ record, keys }) =>
+				keys[group].map((key) => [key, record] as const),
+			),
+		);
+	return { exact: index("exact"), route: index("route") };
 }
 
 function findPrior(

@@ -2,13 +2,13 @@ import { replaceMarkdownLinks } from "../core/markdown.ts";
 import {
 	invisibleTextPattern,
 	isInvisibleTextOnly,
+	setOf,
 	wordCount,
 } from "../core/text.ts";
 import {
 	chromeKey,
 	isArticleFooterStart,
 	isMarkdownChromeLine,
-	pipeSet,
 } from "./markdown-chrome.ts";
 export function cleanMarkdown(markdown: string): string {
 	let fence: Fence | undefined;
@@ -140,8 +140,9 @@ function repairBrokenLinkBlocks(markdown: string) {
 		.replace(/(\]\([^)]+\))(?=\[)/g, "$1\n\n");
 }
 
-const codeFenceLanguageNames = pipeSet(
+const codeFenceLanguageNames = setOf(
 	"bash|c|csharp|css|go|html|java|javascript|json|js|jsx|kotlin|markdown|php|python|ruby|rust|sql|swift|tsx|typescript|yaml",
+	"|",
 );
 
 function codeFenceHint(line: string) {
@@ -295,10 +296,11 @@ type ComponentLine =
 	| { kind: "close" | "drop" }
 	| { kind: "open"; line?: string; selfClosing: boolean };
 
-const wrappers = pipeSet(
+const wrappers = setOf(
 	"AccordionGroup|CardGroup|CodeDiagram|CodeGroup|ConsoleBlock|ConsoleBlockMulti|ConsoleLogLine|DeepDive|Diagram|DiagramGroup|Frame|FullWidth|Info|Intro|InlineToc|Note|Pitfall|Recipes|RSC|Sandpack|Solution|Steps|Tabs|Tip|Warning|YouWillLearn",
+	"|",
 );
-const titledBlocks = pipeSet("Accordion|Card|Step|Tab");
+const titledBlocks = setOf("Accordion|Card|Step|Tab", "|");
 
 function componentLine(line: string): ComponentLine | undefined {
 	const indent = line.match(/^\s*/)?.[0] ?? "";

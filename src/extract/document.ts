@@ -1,4 +1,5 @@
 import { createRequire } from "node:module";
+import { errorCode } from "../core/errors.ts";
 import type { FetchedUrl } from "../core/types.ts";
 import { failedRecord, recordFromExtracted } from "./page-record.ts";
 import { titleFromMarkdown } from "./title.ts";
@@ -92,9 +93,7 @@ export async function extractDocument(input: FetchedUrl, allowPartial = false) {
 			result,
 			input.source,
 			documentError(failure, path),
-			"code" in failure && failure.code === "resourceLimit"
-				? "too_large"
-				: "extract",
+			errorCode(failure) === "resourceLimit" ? "too_large" : "extract",
 			input.wasSeed,
 		);
 	}
@@ -136,7 +135,7 @@ function linuxLibc() {
 }
 
 function documentError(error: Error, path: string) {
-	const code = "code" in error ? error.code : undefined;
+	const code = errorCode(error);
 	if (code === "needsOcr") return "PDF contains pages that require OCR";
 	if (code === "unsupported") {
 		return /\.pdf$/i.test(path)

@@ -17,23 +17,13 @@ export function extractFragment(
 	if (matches.length === 0) throw new Error(`Fragment not found: ${id}`);
 	if (matches.length !== 1) throw new Error(`Ambiguous fragment: ${id}`);
 	const target = matches[0]!;
-	for (
-		let parent: Element | null = target;
-		parent;
-		parent = parent.parentElement
-	)
-		if (shouldSkipElement(parent))
-			throw new Error(`Fragment is hidden or excluded: ${id}`);
+	if (excluded(target))
+		throw new Error(`Fragment is hidden or excluded: ${id}`);
 	if (target.closest("table"))
 		throw new Error(`Unsupported fragment boundary inside a table: ${id}`);
 	const boundary = fragmentBoundary(target, id);
-	for (
-		let parent: Element | null = boundary.start;
-		parent;
-		parent = parent.parentElement
-	)
-		if (shouldSkipElement(parent))
-			throw new Error(`Fragment is hidden or excluded: ${id}`);
+	if (excluded(boundary.start))
+		throw new Error(`Fragment is hidden or excluded: ${id}`);
 	const context = fragmentContext(document, boundary.start);
 	const root = document.createElement("div");
 	// Keep the exact requested source identity even when the serializer would
@@ -144,14 +134,7 @@ function fragmentContext(document: Document, target: Element) {
 		`${headingSelector},dt,li,section,article`,
 	)) {
 		if (element === target) break;
-		if (!element.matches(headingSelector)) continue;
-		let excluded = false;
-		for (let p: Element | null = element; p; p = p.parentElement)
-			if (shouldSkipElement(p)) {
-				excluded = true;
-				break;
-			}
-		if (excluded) continue;
+		if (!element.matches(headingSelector) || excluded(element)) continue;
 		const level = Number(element.tagName[1]);
 		while (headings.length && headings[headings.length - 1]!.level >= level)
 			headings.pop();
@@ -167,4 +150,11 @@ function fragmentContext(document: Document, target: Element) {
 			terms.unshift(previous.textContent?.trim() ?? "");
 	}
 	return [...headings.map((heading) => heading.text), ...terms];
+}
+
+// Whether the element or any ancestor is hidden or page chrome.
+function excluded(element: Element) {
+	for (let node: Element | null = element; node; node = node.parentElement)
+		if (shouldSkipElement(node)) return true;
+	return false;
 }

@@ -1,18 +1,20 @@
-import { whitespaceKey } from "../core/text.ts";
+import { setOf, whitespaceKey } from "../core/text.ts";
 
-export const pipeSet = (value: string) => new Set(value.split("|"));
-
-const boilerplateLines = pipeSet(
+const boilerplateLines = setOf(
 	"advertisement|advertisements|accept all cookies|accept cookies|ask about this page|back to top|cookie policy|copy markdown|copy page|edit code|follow us|got it|install tools|manage cookies|menu|most popular|most read|newsletter|next example|open in chatgpt|open in claude|open in cursor|press enter to start editing|previous example|print this page|read more|related articles|related stories|share|share this|show less|show more|sign up|skip to content|skip to main content|sponsored|sponsored content|sponsored links|subscribe|tweet|view as markdown|we use cookies",
+	"|",
 );
-const articleFooterHeadings = pipeSet(
+const articleFooterHeadings = setOf(
 	"help improve mdn|related articles|related posts|related stories|written by",
+	"|",
 );
-const articleFooterLines = pipeSet(
+const articleFooterLines = setOf(
 	"is this helpful|is this helpful?|is this page helpful|is this page helpful?|related posts from|was this helpful|was this helpful?|was this page helpful|was this page helpful?",
+	"|",
 );
-const chromeLinkListLabels = pipeSet(
+const chromeLinkListLabels = setOf(
 	"bundle size|feedback|figma|material design|sketch|source|view as markdown",
+	"|",
 );
 const standaloneEditLinkPattern =
 	/^\[\[edit\]\([^)]*\baction=edit\b[^)]*\)\]$/i;

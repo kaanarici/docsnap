@@ -1,5 +1,6 @@
 import { parseHTML } from "linkedom";
 import { maxGeneratedCapturePages } from "../core/config.ts";
+import { errorMessage } from "../core/errors.ts";
 import { markdownLinkHrefs } from "../core/markdown.ts";
 import { wordCount } from "../core/text.ts";
 import type {
@@ -161,7 +162,7 @@ export async function extractPage(
 		return failedRecord(
 			result,
 			source,
-			error instanceof Error ? error.message : String(error),
+			errorMessage(error),
 			"extract",
 			wasSeed,
 		);

@@ -3,6 +3,7 @@ import { Agent as HttpAgent, request as httpRequest } from "node:http";
 import { Agent as HttpsAgent, request as httpsRequest } from "node:https";
 import type { LookupFunction } from "node:net";
 import { brotliDecompressSync, gunzipSync, inflateSync } from "node:zlib";
+import { errorCode, errorMessage } from "../core/errors.ts";
 import type { HeaderMap, HttpResponse, PipelineConfig } from "../core/types.ts";
 import {
 	type PublicAddress,
@@ -65,12 +66,8 @@ export async function requestPublicHttp(
 }
 
 function isConnectionFailure(error: unknown): boolean {
-	return (
-		error instanceof Error &&
-		"code" in error &&
-		["ECONNREFUSED", "ENETUNREACH", "EHOSTUNREACH", "ETIMEDOUT"].includes(
-			String(error.code),
-		)
+	return ["ECONNREFUSED", "ENETUNREACH", "EHOSTUNREACH", "ETIMEDOUT"].includes(
+		String(errorCode(error)),
 	);
 }
 
@@ -227,19 +224,13 @@ export function decodeContent(
 		}
 	} catch (error) {
 		if (isOutputLimit(error)) throw new ResponseTooLargeError(maxBytes);
-		throw new InvalidResponseError(
-			error instanceof Error ? error.message : String(error),
-		);
+		throw new InvalidResponseError(errorMessage(error));
 	}
 	return decoded;
 }
 
 function isOutputLimit(error: unknown) {
-	return (
-		error instanceof Error &&
-		"code" in error &&
-		error.code === "ERR_BUFFER_TOO_LARGE"
-	);
+	return errorCode(error) === "ERR_BUFFER_TOO_LARGE";
 }
 
 function responseHeaders(response: IncomingMessage): HeaderMap {

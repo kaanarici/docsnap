@@ -1,6 +1,7 @@
 import { lstat, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { z } from "zod";
+import { isNotFound } from "../core/errors.ts";
 import {
 	assertRealPathInside,
 	assertTrustedMutationPath,
@@ -181,8 +182,7 @@ async function exists(path: string) {
 		await lstat(path);
 		return true;
 	} catch (error) {
-		if (error instanceof Error && "code" in error && error.code === "ENOENT")
-			return false;
+		if (isNotFound(error)) return false;
 		throw error;
 	}
 }

@@ -1,5 +1,6 @@
 import { validatePublicHttpUrl } from "../security/url.ts";
-import { InputError } from "./input-error.ts";
+import { InputError } from "./errors.ts";
+import { shortHash } from "./hash.ts";
 import type { PipelineConfig, RunSummary } from "./types.ts";
 import { canonicalUrlSearch, looksLikeSpecificContentUrl } from "./url.ts";
 
@@ -210,10 +211,6 @@ function querySlug(url: URL) {
 		.slice(0, 48)
 		.replace(/-+$/g, "");
 	return `q-${label || "params"}-${shortHash(query)}`;
-}
-
-function shortHash(value: string) {
-	return Bun.CryptoHasher.hash("sha256", value, "hex").slice(0, 8);
 }
 
 function slug(value: string) {
