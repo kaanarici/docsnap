@@ -143,8 +143,9 @@ test("classifies malformed, encrypted, unsupported, and bounded documents", asyn
 			bytes: new Uint8Array([0, 1, 2, 3]),
 			path: "unsupported.bin",
 			mediaType: "application/octet-stream",
-			error: "unsupported document format",
-			failureKind: "extract",
+			// Bytes that are no document DocSnap reads are refused by type.
+			error: "unsupported content type: application/octet-stream",
+			failureKind: "unsupported",
 		},
 		{
 			bytes: resourceLimitDocx,
@@ -200,7 +201,7 @@ test("crawls a document URL into a folder like any other page", async () => {
 			ok: true,
 			title: "Download",
 			extractor: "markdown",
-			kind: "binary",
+			kind: "data",
 			contentTrust: "unverified_web",
 		}),
 	]);

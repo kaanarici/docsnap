@@ -25,8 +25,9 @@ test("classifies markdown and text assets onto dedicated plans", async () => {
 	);
 	expect(json).toMatchObject({
 		ok: true,
-		kind: "markdown",
+		kind: "data",
 		extractor: "text",
+		data: { name: "docsnap" },
 	});
 });
 

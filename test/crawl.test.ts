@@ -9,7 +9,6 @@ import { type FolderSummary, writeFolder } from "../src/write/folder.ts";
 import {
 	collect,
 	docPage,
-	htmlResponse,
 	linksTo,
 	markdownResponse,
 	serve,
@@ -217,6 +216,7 @@ describe("crawl", () => {
 		const a = await crawlInto(first, `${origin}/docs/`, options);
 		const b = await crawlInto(second, `${origin}/docs/`, options);
 		expect(a.folder.pages).toBe(8);
+		expect(b.folder.pages).toBe(8);
 		const index = (dir: string) => readFile(join(dir, "docsnap.json"), "utf8");
 		expect(await index(second)).toBe(await index(first));
 		// A rerun into the same folder finds nothing to rewrite.
