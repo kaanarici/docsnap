@@ -7,7 +7,7 @@ const addressCacheTtlMs = 60_000;
 export const maxPublicUrlChars = 16_384;
 const sensitiveQueryName =
 	/^(?:api[-_]?(?:key|token)|access[-_]?(?:key|token)|auth(?:entication|orization)?(?:[-_]?token)?|client[-_]?secret|credential|jwt|key|password|secret(?:[-_]?key)?|session(?:[-_]?id)?|sig(?:nature)?|token|x-(?:amz|goog)-(?:credential|security-token|signature))$/i;
-let testOrigin: string | undefined;
+let testOrigins: readonly string[] = [];
 const addressCache = new Map<
 	string,
 	{ addresses: PublicAddress[]; expires: number }
@@ -121,33 +121,35 @@ function normalizedHostname(url: URL): string {
 }
 
 function allowsExactTestOrigin(url: URL): boolean {
-	const allowed = testOrigin;
-	if (!allowed) return false;
-	let allowedUrl: URL;
-	try {
-		allowedUrl = new URL(allowed);
-	} catch {
-		return false;
-	}
-	return (
-		allowed === allowedUrl.origin &&
-		allowedUrl.protocol === "http:" &&
-		allowedUrl.hostname === "127.0.0.1" &&
-		allowedUrl.port !== "" &&
-		url.origin === allowedUrl.origin
-	);
+	return testOrigins.some((allowed) => {
+		let allowedUrl: URL;
+		try {
+			allowedUrl = new URL(allowed);
+		} catch {
+			return false;
+		}
+		return (
+			allowed === allowedUrl.origin &&
+			allowedUrl.protocol === "http:" &&
+			allowedUrl.hostname === "127.0.0.1" &&
+			allowedUrl.port !== "" &&
+			url.origin === allowedUrl.origin
+		);
+	});
 }
 
 // Test code imports this source-only hook directly. It is not exported by the
 // package or read from the ambient environment, so a repository .env file
 // cannot weaken the public-network boundary of the installed CLI.
-export function setTestOriginForTests(origin: string | undefined) {
+export function setTestOriginForTests(
+	origins: string | readonly string[] | undefined,
+) {
 	if (process.env.NODE_ENV !== "test") {
 		throw new Error(
 			"The private-origin test hook is only available under bun test",
 		);
 	}
-	testOrigin = origin;
+	testOrigins = typeof origins === "string" ? [origins] : (origins ?? []);
 }
 
 // Query names that usually carry a credential or a signature. Such URLs may

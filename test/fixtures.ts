@@ -21,8 +21,8 @@ export async function tempDir(label: string): Promise<string> {
 	return root;
 }
 
-export function allowTestOrigin(origin: string) {
-	setTestOriginForTests(origin);
+export function allowTestOrigin(...origins: string[]) {
+	setTestOriginForTests(origins);
 	onTestFinished(() => setTestOriginForTests(undefined));
 }
 

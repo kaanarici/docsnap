@@ -1,57 +1,12 @@
 import { expect, test } from "bun:test";
-import type { JsonObject } from "../src/core/json.ts";
 import { inspect } from "../src/read.ts";
-import { type BrowserView, ChromiumRenderer } from "../src/render/chromium.ts";
+import { ChromiumRenderer } from "../src/render/chromium.ts";
 import {
 	closeChromeSession,
 	createChromeSession,
 } from "../src/render/session.ts";
+import { FakeView, rendering } from "./fake-view.ts";
 import { allowTestOrigin, okFetch, testSettings } from "./fixtures.ts";
-
-type Call = {
-	method: string;
-	params: JsonObject;
-};
-
-// A render settles, scrolls, and waits for a quiet network: about a second
-// even against a fake view.
-const rendering = () => testSettings({ timeoutMs: 5_000 });
-
-class FakeView implements BrowserView {
-	closed = false;
-	readonly calls: Call[] = [];
-
-	constructor(private readonly renderedUrl?: string) {}
-
-	async cdp(method: string, params: JsonObject = {}) {
-		this.calls.push({ method, params });
-		return {};
-	}
-
-	async evaluate(expression: string) {
-		this.calls.push({ method: "evaluate", params: { expression } });
-		if (!this.renderedUrl) throw new Error("render unavailable");
-		if (expression.includes("pendingFrames"))
-			return [true, 120, 1, false, 1, 0];
-		const body = `<html><body><main>${"Rendered docs ".repeat(10)}</main></body></html>`;
-		return [body, this.renderedUrl, body.length, ""];
-	}
-
-	async navigate(url: string) {
-		this.calls.push({ method: "navigate", params: { url } });
-		if (url !== "about:blank" && !this.renderedUrl)
-			throw new Error("render unavailable");
-	}
-
-	addEventListener(
-		_type: `${string}.${string}`,
-		_listener: (event: { data: JsonObject }) => void,
-	) {}
-
-	close() {
-		this.closed = true;
-	}
-}
 
 test("does not install process signal handlers", async () => {
 	const before = new Set(process.listeners("SIGTERM"));

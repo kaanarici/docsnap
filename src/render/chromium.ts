@@ -93,10 +93,12 @@ type RenderBudget = {
 	quietMs: number;
 };
 const textTypes = "Document Script Worker XHR Fetch Stylesheet";
+// A documentation app loads 50 to 100 scripts and styles of its own before
+// its embedded frames ask for theirs (MDN: 87).
 const textBudget: RenderBudget = {
 	types: setOf(textTypes),
 	intercepted: 256,
-	relayed: 64,
+	relayed: 160,
 	origins: 32,
 	bytes: 24 * mib,
 	concurrency: 4,
