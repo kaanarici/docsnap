@@ -1,5 +1,5 @@
 import { awaitWithSignal } from "../core/parallel.ts";
-import type { PipelineConfig } from "../core/types.ts";
+import type { Settings } from "../core/types.ts";
 import { fetchText } from "../fetch/fetcher.ts";
 
 export const maxRobotsBytes = 512 * 1024;
@@ -8,10 +8,7 @@ const MAX_AGENTS_PER_GROUP = 1_000;
 const MAX_RULES = 5_000;
 const MAX_SITEMAPS = 10_000;
 const textEncoder = new TextEncoder();
-const robotsByConfig = new WeakMap<
-	PipelineConfig,
-	Map<string, Promise<Robots>>
->();
+const robotsByConfig = new WeakMap<Settings, Map<string, Promise<Robots>>>();
 
 export type Robots = {
 	sitemaps: string[];
@@ -28,17 +25,17 @@ type Rule = {
 };
 
 // Whether robots.txt lets discovery fetch a URL docsnap chose on its own.
-export async function resourceAllowed(url: string, config: PipelineConfig) {
+export async function resourceAllowed(url: string, config: Settings) {
 	return (await loadRobots(new URL(url).origin, config)).allowed(url);
 }
 
-export function loadedRobots(origin: string, config: PipelineConfig) {
+export function loadedRobots(origin: string, config: Settings) {
 	return robotsByConfig.get(config)?.get(origin);
 }
 
 export function loadRobots(
 	origin: string,
-	config: PipelineConfig,
+	config: Settings,
 	signal?: AbortSignal,
 ): Promise<Robots> {
 	let byOrigin = robotsByConfig.get(config);
@@ -58,7 +55,7 @@ export function loadRobots(
 
 async function fetchRobots(
 	origin: string,
-	config: PipelineConfig,
+	config: Settings,
 	signal?: AbortSignal,
 ): Promise<Robots> {
 	const response = await fetchText(`${origin}/robots.txt`, config, {

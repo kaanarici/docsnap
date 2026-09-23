@@ -4,7 +4,7 @@ import { Agent as HttpsAgent, request as httpsRequest } from "node:https";
 import type { LookupFunction } from "node:net";
 import { brotliDecompressSync, gunzipSync, inflateSync } from "node:zlib";
 import { errorCode, errorMessage } from "../core/errors.ts";
-import type { HeaderMap, HttpResponse, PipelineConfig } from "../core/types.ts";
+import type { HeaderMap, HttpResponse, Settings } from "../core/types.ts";
 import {
 	type PublicAddress,
 	type PublicHttpAddress,
@@ -28,7 +28,7 @@ const minBodyBytesPerSecond = 32 * 1024;
 export async function requestPublicHttp(
 	raw: string,
 	headers: Record<string, string>,
-	config: PipelineConfig,
+	config: Pick<Settings, "maxBytes" | "timeoutMs">,
 	options: {
 		signal?: AbortSignal;
 		maxBytes?: number;
@@ -78,7 +78,7 @@ export function bodyDeadlineMs(idleMs: number, bytes: number): number {
 function requestAddress(
 	raw: string,
 	headers: Record<string, string>,
-	config: PipelineConfig,
+	config: Pick<Settings, "maxBytes" | "timeoutMs">,
 	resolved: PublicHttpAddress,
 	address: PublicAddress,
 	maxBytes: number,

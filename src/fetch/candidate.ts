@@ -1,11 +1,6 @@
 import { awaitWithSignal } from "../core/parallel.ts";
 import { hasMarkdownBody } from "../core/text.ts";
-import type {
-	ConditionalRequest,
-	DiscoveredUrl,
-	FetchResult,
-	PipelineConfig,
-} from "../core/types.ts";
+import type { DiscoveredUrl, FetchResult, Settings } from "../core/types.ts";
 import { isDocumentPath } from "../core/url.ts";
 import { normalizeUrl } from "../discover/url.ts";
 import { isMarkdownLike } from "../extract/content.ts";
@@ -17,8 +12,8 @@ import {
 
 type AlternateSupport = "supported" | "unsupported";
 
-const supportByConfig = new WeakMap<
-	PipelineConfig,
+const supportBySettings = new WeakMap<
+	Settings,
 	Map<string, AlternateSupport | Promise<void>>
 >();
 const markdownContentType = /markdown|mdx|text\/plain/i;
@@ -45,7 +40,6 @@ export function markdownAlternateUrl(raw: string): string | undefined {
 }
 
 export type CandidateOptions = {
-	conditional?: ConditionalRequest | undefined;
 	// Gates redirects of the requested page.
 	gate?: FetchUrlGate | undefined;
 	// Gates the guessed Markdown alternate; defaults to gate.
@@ -58,21 +52,21 @@ export type CandidateOptions = {
 // Recovery may probe an alternate while retaining the already-fetched fallback;
 // a failed probe must not download the original response a second time.
 export async function fetchCandidate(
-	item: DiscoveredUrl,
-	config: PipelineConfig,
+	item: Pick<DiscoveredUrl, "url">,
+	settings: Settings,
 	options: CandidateOptions = {},
 ): Promise<FetchResult> {
-	const { conditional, gate, alternateGate = gate, fallback } = options;
-	if (!config.preferMarkdown && !fallback)
-		return fetchNegotiated(item.url, config, conditional, gate);
+	const { gate, alternateGate = gate, fallback } = options;
+	if (!settings.preferMarkdown && !fallback)
+		return fetchNegotiated(item.url, settings, gate);
 	const alternate = markdownAlternateUrl(item.url);
 	if (alternate) {
 		const origin = new URL(item.url).origin;
-		const support = supportFor(config);
+		const support = supportFor(settings);
 		const pending = support.get(origin);
 		if (pending instanceof Promise) {
-			await awaitWithSignal(pending, config.signal);
-			return fetchCandidate(item, config, options);
+			await awaitWithSignal(pending, settings.signal);
+			return fetchCandidate(item, settings, options);
 		}
 		if (pending !== "unsupported") {
 			let release = () => {};
@@ -86,9 +80,8 @@ export async function fetchCandidate(
 			}
 			try {
 				if (await allowed(alternate, alternateGate)) {
-					const probe = await fetchText(alternate, config, {
+					const probe = await fetchText(alternate, settings, {
 						accept: preferredMarkdownAccept,
-						conditional,
 						gate,
 						followRouteFallbacks: false,
 					});
@@ -110,36 +103,31 @@ export async function fetchCandidate(
 			}
 		}
 	}
-	return fallback ?? fetchNegotiated(item.url, config, conditional, gate);
+	return fallback ?? fetchNegotiated(item.url, settings, gate);
 }
 
 async function fetchNegotiated(
 	url: string,
-	config: PipelineConfig,
-	conditional: ConditionalRequest | undefined,
+	settings: Settings,
 	gate: FetchUrlGate | undefined,
 ): Promise<FetchResult> {
-	const options = { conditional, gate };
-	let result = await fetchText(url, config, {
-		...options,
+	let result = await fetchText(url, settings, {
+		gate,
 		accept: preferredMarkdownAccept,
 	});
 	if (
 		result.ok &&
-		!result.notModified &&
 		!result.document &&
 		isMarkdownLike(result) &&
 		!hasMarkdownBody(result.body)
 	) {
-		result = await fetchText(url, config, options);
+		result = await fetchText(url, settings, { gate });
 	}
 	return result;
 }
 
 function usableAlternate(probe: FetchResult) {
-	if (!probe.ok) return false;
-	if (probe.notModified) return true;
-	if (probe.document) return false;
+	if (!probe.ok || probe.document) return false;
 	const type = probe.contentType.split(";")[0]?.trim() ?? "";
 	if (type ? !markdownContentType.test(type) : !isMarkdownLike(probe)) {
 		return false;
@@ -147,11 +135,11 @@ function usableAlternate(probe: FetchResult) {
 	return hasMarkdownBody(probe.body);
 }
 
-function supportFor(config: PipelineConfig) {
-	let support = supportByConfig.get(config);
+function supportFor(settings: Settings) {
+	let support = supportBySettings.get(settings);
 	if (!support) {
 		support = new Map();
-		supportByConfig.set(config, support);
+		supportBySettings.set(settings, support);
 	}
 	return support;
 }

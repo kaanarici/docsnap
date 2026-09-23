@@ -1,5 +1,5 @@
-import { maxGeneratedCapturePages } from "../core/config.ts";
 import { hashContent } from "../core/hash.ts";
+import { maxLinksPerPage } from "../core/limits.ts";
 import { markdownLinkHrefs } from "../core/markdown.ts";
 import { wordCount } from "../core/text.ts";
 import type {
@@ -12,6 +12,7 @@ import type {
 	PageFailure,
 	PageKind,
 	PageRecord,
+	PageSuccess,
 } from "../core/types.ts";
 import { validatePublicHttpUrl } from "../security/url.ts";
 import {
@@ -35,6 +36,9 @@ export type ExtractedBody = {
 	// Source heading ids for extractors that return Markdown without ids.
 	headingIds?: ReadonlyMap<string, string>;
 	selection?: FragmentSelection;
+	plugin?: string;
+	jsonLd?: unknown[];
+	data?: unknown;
 };
 
 export function recordFromExtracted(
@@ -83,7 +87,7 @@ export function recordFromExtracted(
 	) {
 		return fail("page chrome without article content", "empty");
 	}
-	const page: Extract<PageRecord, { ok: true }> = {
+	const page: PageSuccess = {
 		ok: true,
 		url: result.url,
 		finalUrl: result.finalUrl,
@@ -100,11 +104,12 @@ export function recordFromExtracted(
 		qualityReasons: quality,
 		source,
 	};
-	if (result.etag) page.etag = result.etag;
 	if (extracted.selection) page.selection = extracted.selection;
-	if (result.lastModified) page.lastModified = result.lastModified;
 	if (result.sourceUrl) page.sourceUrl = result.sourceUrl;
-	if (result.adapter) page.adapter = result.adapter;
+	const plugin = extracted.plugin ?? result.plugin;
+	if (plugin) page.plugin = plugin;
+	if (extracted.jsonLd?.length) page.jsonLd = extracted.jsonLd;
+	if (extracted.data !== undefined) page.data = extracted.data;
 	if (extracted.canonicalUrl) page.canonicalUrl = extracted.canonicalUrl;
 	if (title) page.title = title;
 	if (wasSeed) page.wasSeed = true;
@@ -158,39 +163,29 @@ export function failedRecord(
 	failureKind: FailureKind = "extract",
 	wasSeed?: true,
 ): PageFailure {
-	const page: Extract<PageRecord, { ok: false }> = {
+	const page: PageFailure = {
 		ok: false,
 		url: result.url,
 		finalUrl: result.finalUrl,
 		redirects: result.redirects ?? [],
 		fetchedAt: result.fetchedAt ?? new Date().toISOString(),
-		markdown: "",
-		links: [],
 		status: result.status,
-		contentHash: "",
-		extractor: "none",
-		qualityReasons: [],
 		source,
 		error,
 		failureKind,
 	};
 	if (result.sourceHash) page.sourceHash = result.sourceHash;
-	if (result.etag) page.etag = result.etag;
-	if (result.lastModified) page.lastModified = result.lastModified;
+	if (!result.ok && result.retryAt) page.retryAt = result.retryAt;
 	if (wasSeed) page.wasSeed = true;
 	return page;
 }
 
 // The public links a page's Markdown carries, up to the manifest bound.
 export function markdownPublicLinks(markdown: string, base: string) {
-	const hrefs = markdownLinkHrefs(markdown, maxGeneratedCapturePages + 1);
+	const hrefs = markdownLinkHrefs(markdown, maxLinksPerPage + 1);
 	return {
-		links: publicHrefs(
-			hrefs.slice(0, maxGeneratedCapturePages),
-			base,
-			maxGeneratedCapturePages,
-		),
-		truncated: hrefs.length > maxGeneratedCapturePages,
+		links: publicHrefs(hrefs.slice(0, maxLinksPerPage), base, maxLinksPerPage),
+		truncated: hrefs.length > maxLinksPerPage,
 	};
 }
 

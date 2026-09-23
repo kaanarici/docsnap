@@ -1,0 +1,369 @@
+import { InputError } from "./core/errors.ts";
+import { hashContent } from "./core/hash.ts";
+import { maxLinksPerPage } from "./core/limits.ts";
+import { markdownImages } from "./core/markdown.ts";
+import {
+	type FetchOptions,
+	publicUrl,
+	resolveSettings,
+} from "./core/settings.ts";
+import type {
+	CrawlSettings,
+	DiscoveredUrl,
+	FetchedUrl,
+	FetchResult,
+	Page,
+	PageRecord,
+	ReadResult,
+	Settings,
+} from "./core/types.ts";
+import type { PageResources } from "./discover/nav.ts";
+import { normalizeUrl, pathAllowed } from "./discover/url.ts";
+import { sectionMarkdown, sectionsOf } from "./extract/headings.ts";
+import { type ExtractionOptions, extractPage } from "./extract/html.ts";
+import { markdownPublicLinks, publicHrefs } from "./extract/page-record.ts";
+import { fetchCandidate } from "./fetch/candidate.ts";
+import {
+	type FetchUrlGate,
+	fetchText,
+	pluginContext,
+} from "./fetch/fetcher.ts";
+import { failed, filteredNonPageResult } from "./fetch/result.ts";
+import type { RenderCapture } from "./render/chromium.ts";
+import {
+	type ChromeSession,
+	chromeStopped,
+	closeChromeSession,
+	createChromeSession,
+	needsChrome,
+	renderChromePage,
+	skipChrome,
+} from "./render/session.ts";
+
+export type ReadOptions = FetchOptions & {
+	// Return one heading and its subsections; IDs appear in sections.
+	section?: string;
+	// Return one exact source element (definition, list item, heading).
+	fragment?: string;
+	// Keep the fetched source text on the page as raw.
+	raw?: boolean;
+	// Capture the rendered page with local Chrome.
+	screenshot?: boolean;
+	pdf?: boolean;
+};
+
+export type Inspection = {
+	record: PageRecord;
+	resources: PageResources;
+	raw?: string;
+	capture?: RenderCapture;
+};
+
+type InspectContext = {
+	chrome: ChromeSession;
+	// Robots gate for pages DocSnap chose itself; the explicit seed has none.
+	gate?: FetchUrlGate;
+	// Crawl path filters, applied to where a discovered page finally landed.
+	filters?: Pick<CrawlSettings, "include" | "exclude">;
+	extraction?: ExtractionOptions;
+	keepRaw?: boolean;
+	capture?: { screenshot?: boolean; pdf?: boolean };
+};
+
+// Reads one URL into a page: Markdown plus the sections, links, and images
+// derived from it. Nothing is written to disk.
+export async function read(
+	url: string,
+	options: ReadOptions = {},
+): Promise<ReadResult> {
+	const { section, fragment } = options;
+	validateSelection(section, fragment);
+	const settings = resolveSettings(options);
+	const seedUrl = publicUrl(url);
+	const chrome = createChromeSession(Math.max(settings.timeoutMs, 10_000));
+	const item: DiscoveredUrl = { url: seedUrl, source: "seed", wasSeed: true };
+	try {
+		if (fragment !== undefined) {
+			item.fetched = await fetchText(seedUrl, settings, {
+				accept: "text/html,application/xhtml+xml;q=0.9",
+			});
+		}
+		const capture = {
+			...(options.screenshot ? { screenshot: true } : {}),
+			...(options.pdf ? { pdf: true } : {}),
+		};
+		const inspection = await inspect(item, settings, {
+			chrome,
+			extraction: {
+				allowPartialDocuments: true,
+				...(fragment === undefined ? {} : { fragment }),
+			},
+			...(options.raw ? { keepRaw: true } : {}),
+			...(Object.keys(capture).length ? { capture } : {}),
+		});
+		settings.signal?.throwIfAborted();
+		const record = inspection.record;
+		if (!record.ok)
+			return {
+				...record,
+				contentTrust: "unverified_web",
+				...(chrome.unavailable && record.failureKind === "app_shell"
+					? {
+							error: `${record.error}; Chrome unavailable: ${chrome.unavailable}`,
+						}
+					: {}),
+			};
+		if (section === undefined) return toPage(record, inspection);
+		const selected = sectionMarkdown(record.markdown, section);
+		if (selected === undefined)
+			return {
+				ok: false,
+				url: record.url,
+				finalUrl: record.finalUrl,
+				status: record.status,
+				source: record.source,
+				wasSeed: true,
+				redirects: record.redirects,
+				fetchedAt: record.fetchedAt,
+				error: `Section not found: ${section}`,
+				failureKind: "extract",
+				contentTrust: "unverified_web",
+			};
+		const { links, truncated } = markdownPublicLinks(selected, record.finalUrl);
+		const narrowed = {
+			...record,
+			markdown: selected,
+			contentHash: hashContent(selected),
+			links,
+		};
+		delete narrowed.linksTruncated;
+		if (truncated) narrowed.linksTruncated = true;
+		return { ...toPage(narrowed, inspection), section };
+	} finally {
+		await closeChromeSession(chrome);
+	}
+}
+
+// Fetches a URL unless discovery already did, extracts it, retries an
+// unreadable page through its Markdown alternate, and renders app shells
+// (or every page, with render "always") in local Chrome.
+export async function inspect(
+	item: DiscoveredUrl,
+	settings: Settings,
+	context: InspectContext,
+): Promise<Inspection> {
+	const result =
+		item.fetched ??
+		(await fetchCandidate(item, settings, { gate: context.gate }));
+	const input: FetchedUrl = {
+		source: item.source,
+		...(item.wasSeed ? { wasSeed: true as const } : {}),
+		result: context.filters
+			? rejectFiltered(result, item.wasSeed === true, context.filters)
+			: result,
+	};
+	const extraction: ExtractionOptions = {
+		...context.extraction,
+		plugins: {
+			list: settings.plugins,
+			context: pluginContext(settings, context.gate),
+		},
+	};
+	let inspection = await extractInput(input, extraction);
+	const { record } = inspection;
+	if (
+		!record.ok &&
+		(record.failureKind === "app_shell" || record.failureKind === "empty") &&
+		input.result.ok &&
+		!settings.preferMarkdown &&
+		extraction.fragment === undefined
+	) {
+		// An unreadable page may still publish its content as Markdown.
+		const alternate = await fetchCandidate(item, settings, {
+			gate: context.gate,
+			alternateGate: context.gate,
+			fallback: input.result,
+		});
+		if (alternate !== input.result) {
+			input.result = alternate;
+			inspection = await extractInput(input, extraction);
+		}
+	}
+	const wantsCapture = Boolean(
+		context.capture?.screenshot || context.capture?.pdf,
+	);
+	const renderable =
+		input.result.ok &&
+		!input.result.document &&
+		/html/i.test(input.result.contentType);
+	if (
+		renderable &&
+		settings.render !== "never" &&
+		(needsChrome(inspection.record) ||
+			settings.render === "always" ||
+			wantsCapture)
+	) {
+		await renderInto(inspection, input, settings, context, extraction);
+	}
+	if (context.keepRaw && input.result.ok && !input.result.document)
+		inspection.raw ??= input.result.body;
+	return inspection;
+}
+
+async function extractInput(
+	input: FetchedUrl,
+	extraction: ExtractionOptions,
+): Promise<Inspection> {
+	let resources: PageResources = { links: [] };
+	const record = await extractPage(
+		input,
+		(value) => {
+			resources = value;
+		},
+		extraction,
+	);
+	return { record, resources };
+}
+
+async function renderInto(
+	inspection: Inspection,
+	input: FetchedUrl,
+	settings: Settings,
+	context: InspectContext,
+	extraction: ExtractionOptions,
+) {
+	const { chrome } = context;
+	if (chromeStopped(chrome)) {
+		skipChrome(
+			chrome,
+			1,
+			chrome.unavailable ? undefined : (chrome.stopReason ?? "no_recovery"),
+		);
+		return;
+	}
+	const rendered = await renderChromePage(
+		chrome,
+		input,
+		settings,
+		context.capture,
+	);
+	if (!rendered) {
+		skipChrome(chrome, 1);
+		return;
+	}
+	if (!rendered.ok) {
+		chrome.failed++;
+		chrome.misses++;
+		if (!inspection.record.ok) {
+			inspection.record.error = `client render: ${rendered.error.slice(0, 300)}`;
+			if (rendered.kind === "timeout")
+				inspection.record.failureKind = "timeout";
+		}
+		return;
+	}
+	chrome.rendered++;
+	if (rendered.capture) inspection.capture = rendered.capture;
+	const page: FetchedUrl = context.filters
+		? {
+				...input,
+				result: rejectFiltered(
+					rendered.result,
+					input.wasSeed === true,
+					context.filters,
+				),
+			}
+		: { ...input, result: rendered.result };
+	const renderedInspection = await extractInput(page, extraction);
+	const record = renderedInspection.record;
+	if (!record.ok) {
+		chrome.misses++;
+		if (!page.result.ok || extraction.fragment !== undefined)
+			inspection.record = record;
+		return;
+	}
+	chrome.recovered++;
+	chrome.misses = 0;
+	record.byteSource = "chrome";
+	const links = [
+		...new Set([
+			...inspection.resources.links,
+			...(inspection.resources.next ? [inspection.resources.next] : []),
+			...renderedInspection.resources.links,
+		]),
+	];
+	inspection.resources = {
+		...renderedInspection.resources,
+		links: links.slice(0, maxLinksPerPage),
+		truncated:
+			inspection.resources.truncated ||
+			renderedInspection.resources.truncated ||
+			links.length > maxLinksPerPage,
+	};
+	inspection.record = record;
+	if (context.keepRaw && rendered.result.ok)
+		inspection.raw = rendered.result.body;
+}
+
+// A discovered page that redirected outside the crawl's path filters, or to
+// a URL that is not a page, is not captured.
+function rejectFiltered(
+	result: FetchResult,
+	wasSeed: boolean,
+	filters: Pick<CrawlSettings, "include" | "exclude">,
+): FetchResult {
+	if (!result.ok) return result;
+	if (!wasSeed && !pathAllowed(result.finalUrl, filters)) {
+		return failed(
+			result.url,
+			result.finalUrl,
+			result.status,
+			"redirected to a path excluded by crawl filters",
+			"blocked",
+			result.redirects,
+		);
+	}
+	if (normalizeUrl(result.finalUrl)) return result;
+	return filteredNonPageResult(result, true);
+}
+
+export function toPage(
+	record: Extract<PageRecord, { ok: true }>,
+	inspection: Pick<Inspection, "raw" | "capture">,
+): Page {
+	const found = markdownImages(record.markdown, maxLinksPerPage + 1);
+	const images = found.slice(0, maxLinksPerPage).flatMap((image) => {
+		const resolved = publicHrefs([image.url], record.finalUrl, 1)[0];
+		return resolved ? [{ url: resolved, alt: image.alt }] : [];
+	});
+	const page: Page = {
+		...record,
+		contentTrust: "unverified_web",
+		sections: sectionsOf(record.markdown),
+		images,
+	};
+	if (found.length > maxLinksPerPage) page.imagesTruncated = true;
+	if (inspection.raw !== undefined) page.raw = inspection.raw;
+	if (inspection.capture?.screenshot)
+		page.screenshot = inspection.capture.screenshot;
+	if (inspection.capture?.pdf) page.pdf = inspection.capture.pdf;
+	return page;
+}
+
+function validateSelection(section?: string, fragment?: string) {
+	if (section !== undefined && fragment !== undefined)
+		throw new InputError("--section and --fragment are mutually exclusive");
+	if (
+		fragment !== undefined &&
+		(!fragment || fragment.length > 1024 || /[\s{}#<>"']/.test(fragment))
+	)
+		throw new InputError(
+			"fragment must be an exact source ID without #, whitespace, quotes, or markup",
+		);
+	if (
+		section !== undefined &&
+		(!section || section.length > 1024 || /[\s{}#]/.test(section))
+	)
+		throw new InputError(
+			"section must be a heading ID without # or whitespace",
+		);
+}

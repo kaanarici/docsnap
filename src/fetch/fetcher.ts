@@ -4,13 +4,14 @@ import { artifactUrl } from "../core/identity.ts";
 import { awaitWithSignal } from "../core/parallel.ts";
 import { hasMarkdownBody } from "../core/text.ts";
 import type {
-	ConditionalRequest,
 	FailureKind,
 	FetchResult,
+	FetchSuccess,
 	HeaderMap,
 	HttpResponse,
-	PipelineConfig,
+	PluginContext,
 	RedirectHop,
+	Settings,
 } from "../core/types.ts";
 import { validatePublicHttpUrl } from "../security/url.ts";
 import { decodeResponseBody, documentPayload } from "./body.ts";
@@ -25,7 +26,7 @@ import {
 	thrownFetchKind,
 } from "./retry.ts";
 import { type RequestBudget, requestPublicHttp } from "./transport.ts";
-import { applyWriterside } from "./writerside.ts";
+
 export type FetchUrlGate = (url: string) => boolean | Promise<boolean>;
 export const preferredMarkdownAccept = "text/markdown, text/plain, */*;q=0.8";
 const responseHeaders = new WeakMap<FetchResult, HeaderMap>();
@@ -34,17 +35,7 @@ type RequestHeaders = {
 	accept: string;
 	"user-agent": string;
 	cookie?: string;
-	"if-none-match"?: string;
-	"if-modified-since"?: string;
 };
-
-type ConditionalHeaders = {
-	"if-none-match"?: string;
-	"if-modified-since"?: string;
-};
-
-type ResponseMetadata = Pick<FetchResult, "fetchedAt"> &
-	Partial<Pick<FetchResult, "etag" | "lastModified">>;
 
 export function responseHeadersFor(result: FetchResult) {
 	return responseHeaders.get(result);
@@ -52,32 +43,35 @@ export function responseHeadersFor(result: FetchResult) {
 
 export type FetchOptions = {
 	accept?: string;
-	// Validators from a prior capture, sent only to the URLs they belong to.
-	conditional?: ConditionalRequest | undefined;
 	// Checked before following any redirect or refresh to another URL.
 	gate?: FetchUrlGate | undefined;
 	followRouteFallbacks?: boolean;
+	// Plugins run on successful responses unless a plugin is the caller.
+	plugins?: boolean;
 	signal?: AbortSignal;
 	maxBytes?: number;
 };
 
 export async function fetchText(
 	url: string,
-	config: PipelineConfig,
+	settings: Settings,
 	options: FetchOptions = {},
 ): Promise<FetchResult> {
 	const allowUrl = options.gate;
-	const signal = combinedSignal([options.signal, config.signal]);
+	const signal = combinedSignal([options.signal, settings.signal]);
 	const request: FetchRequest = {
 		url,
-		config,
+		settings,
 		accept:
 			options.accept ??
 			"text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-		conditional: options.conditional,
 		allowUrl,
 		signal,
-		maxBytes: Math.min(config.maxBytes, options.maxBytes ?? config.maxBytes),
+		plugins: options.plugins !== false,
+		maxBytes: Math.min(
+			settings.maxBytes,
+			options.maxBytes ?? settings.maxBytes,
+		),
 		budget: { remaining: 16 },
 	};
 	let currentUrl = url;
@@ -122,6 +116,24 @@ export async function fetchText(
 	);
 }
 
+// The context plugins receive: the settings and a fetch that keeps every
+// safety check but does not run plugins again.
+export function pluginContext(
+	settings: Settings,
+	gate?: FetchUrlGate,
+): PluginContext {
+	return {
+		settings,
+		fetch: (url, options = {}) =>
+			fetchText(url, settings, {
+				...options,
+				gate,
+				plugins: false,
+				followRouteFallbacks: false,
+			}),
+	};
+}
+
 // Cancellation only. Timeouts live in the transport, per request, so slow
 // bodies and retries are not cut off by one deadline.
 function combinedSignal(signals: (AbortSignal | undefined)[]) {
@@ -134,11 +146,11 @@ function combinedSignal(signals: (AbortSignal | undefined)[]) {
 // retries transient failures, and classifies the response.
 type FetchRequest = {
 	url: string;
-	config: PipelineConfig;
+	settings: Settings;
 	accept: string;
-	conditional: ConditionalRequest | undefined;
 	allowUrl: FetchUrlGate | undefined;
 	signal: AbortSignal | undefined;
+	plugins: boolean;
 	maxBytes: number;
 	budget: RequestBudget;
 };
@@ -148,16 +160,7 @@ async function fetchOnce(
 	currentUrl: string,
 	redirectsSoFar: RedirectHop[],
 ): Promise<FetchResult> {
-	const {
-		url,
-		config,
-		accept,
-		conditional,
-		allowUrl,
-		signal,
-		maxBytes,
-		budget,
-	} = request;
+	const { url, settings, accept, allowUrl, signal, maxBytes, budget } = request;
 	let requestUrl = currentUrl;
 	const redirects = [...redirectsSoFar];
 	const failure = (
@@ -174,21 +177,15 @@ async function fetchOnce(
 			signal?.throwIfAborted();
 			const headers: RequestHeaders = {
 				accept,
-				"user-agent": config.userAgent,
+				"user-agent": settings.userAgent,
 			};
-			const sentConditional = conditionalHeaders(conditional, requestUrl);
-			Object.assign(headers, sentConditional);
 			const cookie = cookieHeader(cookies, requestUrl);
 			if (cookie) headers.cookie = cookie;
-			const requestOptions = signal
-				? { signal, maxBytes, budget }
-				: { maxBytes, budget };
-			const response = await requestPublicHttp(
-				requestUrl,
-				headers,
-				config,
-				requestOptions,
-			);
+			const response = await requestPublicHttp(requestUrl, headers, settings, {
+				...(signal ? { signal } : {}),
+				maxBytes,
+				budget,
+			});
 			storeCookies(cookies, requestUrl, response);
 			const redirect = redirectUrl(response, requestUrl);
 			if (redirect) {
@@ -253,7 +250,6 @@ async function fetchOnce(
 					"blocked by client challenge",
 					"blocked",
 				);
-			const fetchedAt = new Date().toISOString();
 			const base = {
 				url,
 				finalUrl: artifactFinalUrl(requestUrl, url),
@@ -261,21 +257,12 @@ async function fetchOnce(
 				contentType: response.headers.get("content-type") ?? "",
 				body: "",
 				redirects,
-				...responseMetadata(response, fetchedAt),
+				fetchedAt: new Date().toISOString(),
 			};
-			if (response.status === 304 && Object.keys(sentConditional).length > 0) {
-				return {
-					...base,
-					status: 304,
-					body: "",
-					ok: true,
-					notModified: true,
-				} satisfies FetchResult;
-			}
-			const document =
-				response.status >= 200 && response.status <= 299
-					? documentPayload(response, response.body)
-					: undefined;
+			const success = response.status >= 200 && response.status <= 299;
+			const document = success
+				? documentPayload(response, response.body)
+				: undefined;
 			const decoded = document
 				? ""
 				: decodeResponseBody(response, response.body);
@@ -284,16 +271,11 @@ async function fetchOnce(
 				? { ...base, body: "", sourceHash, document }
 				: { ...base, body: decoded, sourceHash };
 			let result: FetchResult;
-			if (response.status >= 200 && response.status <= 299) {
-				result = await applyWriterside(
-					{ ...full, ok: true },
-					{
-						config,
-						...(headers.cookie ? { cookie: headers.cookie } : {}),
-						...(allowUrl ? { allowUrl } : {}),
-						...(signal ? { signal } : {}),
-					},
-				);
+			if (success) {
+				const ok: FetchSuccess = { ...full, ok: true };
+				result = request.plugins
+					? await applyPlugins(ok, settings, allowUrl)
+					: ok;
 			} else {
 				result = {
 					...full,
@@ -306,7 +288,7 @@ async function fetchOnce(
 			responseHeaders.set(result, response.headers);
 			return result;
 		} catch (error) {
-			if (config.signal?.aborted) throw config.signal.reason;
+			if (settings.signal?.aborted) throw settings.signal.reason;
 			if (signal?.aborted) {
 				return failure(requestUrl, 0, "request timed out", "timeout");
 			}
@@ -323,6 +305,26 @@ async function fetchOnce(
 		}
 	}
 	return fail(url, currentUrl, 0, "fetch failed", "fetch", redirects);
+}
+
+// The first plugin that replaces a response wins. A plugin that throws is
+// ignored: plugins adapt sites, they never make a fetch fail.
+async function applyPlugins(
+	result: FetchSuccess,
+	settings: Settings,
+	gate: FetchUrlGate | undefined,
+): Promise<FetchResult> {
+	const hooks = settings.plugins.filter((plugin) => plugin.afterFetch);
+	if (hooks.length === 0) return result;
+	const context = pluginContext(settings, gate);
+	for (const plugin of hooks) {
+		settings.signal?.throwIfAborted();
+		try {
+			const replaced = await plugin.afterFetch?.(result, context);
+			if (replaced) return { ...replaced, plugin: plugin.name };
+		} catch {}
+	}
+	return result;
 }
 
 async function urlAllowed(
@@ -352,6 +354,7 @@ function deniedUrl(url: string, signal?: AbortSignal): [string, FailureKind] {
 		? [`unsafe URL: ${unsafe}`, "unsafe_url"]
 		: ["blocked by robots.txt", "blocked"];
 }
+
 function redirectUrl(
 	response: HttpResponse,
 	base: string,
@@ -370,36 +373,6 @@ function redirectUrl(
 		return undefined;
 	}
 }
-
-function conditionalHeaders(
-	conditional: ConditionalRequest | undefined,
-	requestUrl: string,
-): ConditionalHeaders {
-	const request = artifactUrl(requestUrl);
-	if (
-		!conditional ||
-		!request ||
-		!conditional.urls.some((url) => artifactUrl(url) === request)
-	)
-		return {};
-	const headers: ConditionalHeaders = {};
-	if (conditional.etag) headers["if-none-match"] = conditional.etag;
-	if (conditional.lastModified) {
-		headers["if-modified-since"] = conditional.lastModified;
-	}
-	return headers;
-}
-
-function responseMetadata(response: HttpResponse, fetchedAt: string) {
-	const etag = cleanHeader(response.headers.get("etag"));
-	const lastModified = cleanHeader(response.headers.get("last-modified"));
-	const metadata: ResponseMetadata = { fetchedAt };
-	if (etag) metadata.etag = etag;
-	if (lastModified) metadata.lastModified = lastModified;
-	return metadata;
-}
-
-const cleanHeader = (value: string | null) => value?.trim() || undefined;
 
 function redirectHop(
 	from: string,
@@ -447,7 +420,6 @@ function routeFallback(
 	} catch {
 		return undefined;
 	}
-	if (result.ok && result.notModified) return undefined;
 	if (url.pathname.endsWith(".html") && [404, 410].includes(result.status))
 		return withoutExtension(url, ".html");
 	if (!url.pathname.endsWith(".md")) return undefined;

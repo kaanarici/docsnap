@@ -1,6 +1,6 @@
-import { maxGeneratedCapturePages } from "../core/config.ts";
+import { maxLinksPerPage } from "../core/limits.ts";
 import { decodeEntities, escapeRegExp } from "../core/text.ts";
-import type { PipelineConfig } from "../core/types.ts";
+import type { CrawlSettings } from "../core/types.ts";
 import { type FetchUrlGate, fetchText } from "../fetch/fetcher.ts";
 import { normalizeUrl, pathInScope } from "./url.ts";
 
@@ -20,7 +20,7 @@ const maxSitemapLocations = 10_000;
 export async function discoverSitemaps(
 	seed: string,
 	sitemapUrls: string[],
-	config: PipelineConfig,
+	config: CrawlSettings,
 	options: SitemapOptions = {},
 ): Promise<{ urls: string[]; truncated: boolean }> {
 	const limit = options.limit ?? Number.POSITIVE_INFINITY;
@@ -71,14 +71,14 @@ function scopedSitemapCandidates(base: URL) {
 
 async function readSitemap(
 	url: string,
-	config: PipelineConfig,
+	config: CrawlSettings,
 	depth: number,
 	found: Set<string>,
 	options: Required<Pick<SitemapOptions, "limit" | "scope">> &
 		SitemapOptions & { origin: string; status: SitemapStatus },
 ): Promise<void> {
 	if (found.size >= options.limit) return;
-	if (depth > 3 || options.status.resources >= maxGeneratedCapturePages) {
+	if (depth > 3 || options.status.resources >= maxLinksPerPage) {
 		options.status.truncated = true;
 		return;
 	}

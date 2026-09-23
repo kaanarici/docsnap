@@ -1,9 +1,9 @@
 import { markdownLinkHrefs } from "../core/markdown.ts";
 import {
+	type CrawlSettings,
 	type DiscoveredUrl,
 	type DiscoverySource,
 	discoverySourceScore,
-	type PipelineConfig,
 } from "../core/types.ts";
 import { canonicalUrlSearch } from "../core/url.ts";
 import { hasSensitiveQuery, maxPublicUrlChars } from "../security/url.ts";
@@ -83,7 +83,7 @@ export function inScope(raw: string, seed: string, scope: string): boolean {
 
 export function pathAllowed(
 	raw: string,
-	config: Pick<PipelineConfig, "include" | "exclude">,
+	config: Pick<CrawlSettings, "include" | "exclude">,
 ): boolean {
 	const pathname = new URL(raw).pathname;
 	const matches = (pattern: string) => {

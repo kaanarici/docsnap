@@ -1,9 +1,9 @@
-import { maxGeneratedCapturePages } from "../core/config.ts";
+import { maxLinksPerPage } from "../core/limits.ts";
 import { markdownLinkHrefs } from "../core/markdown.ts";
 import type {
+	CrawlSettings,
 	DiscoveredUrl,
 	FetchResult,
-	PipelineConfig,
 } from "../core/types.ts";
 import { isLlmsResourcePath } from "../core/url.ts";
 import { fetchText, preferredMarkdownAccept } from "../fetch/fetcher.ts";
@@ -27,7 +27,7 @@ export type LlmsDiscoveryOptions = {
 
 export async function discoverLlms(
 	seed: string,
-	config: PipelineConfig,
+	config: CrawlSettings,
 	options: LlmsDiscoveryOptions = {},
 ): Promise<string[]> {
 	const requestedScope = scopeFromSeed(seed);
@@ -105,7 +105,7 @@ function llmsCandidateUrls(seed: string): string[] {
 
 function fetchLlmsText(
 	url: string,
-	config: PipelineConfig,
+	config: CrawlSettings,
 	options: LlmsDiscoveryOptions,
 ) {
 	const cached = options.cache?.get(url);
@@ -160,7 +160,7 @@ function looksLikeCorpus(body: string) {
 }
 
 function corpusLinks(body: string, base: string, requestedScope: string) {
-	const links = corpusEntryLinks(body, base, maxGeneratedCapturePages + 1);
+	const links = corpusEntryLinks(body, base, maxLinksPerPage + 1);
 	const hasSmaller = links.some((link) => {
 		const pathname = new URL(link).pathname;
 		return pathname !== "/" && !isFullCorpusUrl(link);
@@ -217,14 +217,14 @@ function shouldExpandIndex(
 export async function discoverLlmsCorpus(
 	seed: string,
 	scope: string,
-	config: PipelineConfig,
+	config: CrawlSettings,
 	options: LlmsDiscoveryOptions,
 	limit: number,
 ) {
 	const llmsUrls = await discoverLlms(seed, config, {
 		...options,
 		allowResource: (url: string) => resourceAllowed(url, config),
-		limit: maxGeneratedCapturePages,
+		limit: Math.max(limit, maxLinksPerPage),
 	});
 	const out: DiscoveredUrl[] = [];
 	const seen = new Set<string>();

@@ -1,227 +1,243 @@
-import { join } from "node:path";
+import { mkdir, writeFile } from "node:fs/promises";
+import { basename, extname, join } from "node:path";
 import packageJson from "../package.json";
-import { maxGeneratedCapturePages } from "./core/config.ts";
 import { errorCode, errorMessage, InputError } from "./core/errors.ts";
-import type { ReadOptions } from "./core/read.ts";
-import { failureCanRetry, type RunSummary } from "./core/types.ts";
-import type {
-	CaptureOptions,
-	CaptureResult,
-	MapOptions,
-	RefreshOptions,
-} from "./index.ts";
-import { runFiles } from "./output/files.ts";
+import { maxCrawlPages } from "./core/limits.ts";
+import type { CrawlOptions, FetchOptions } from "./core/settings.ts";
+import { failureCanRetry, type ReadResult } from "./core/types.ts";
+import type { ReadOptions } from "./read.ts";
+import {
+	binaryFormats,
+	type Format,
+	formatExtensions,
+	formats,
+	isFormat,
+} from "./write/formats.ts";
 
-const timeoutHelp =
-	"--timeout <seconds>       idle timeout per request; default 10, large bodies get more";
-const renderHelp =
-	"--render                  let local Chrome load app shells no other path could read";
+const fetchHelp = `  --render [auto|always|never]  use local Chrome for app shells (auto, the default), every page, or never
+  --prefer-markdown             probe a page's Markdown alternate (page.md) first
+  --timeout <seconds>           idle timeout per request; default 10
+  --max-size <MB>               largest response to read; default 32
+  --user-agent <value>          custom User-Agent`;
+const crawlHelp = `  -m, --max <count>             page limit; default 10000
+  --include <path-glob>         keep matching paths; repeatable
+  --exclude <path-glob>         skip matching paths; repeatable
+  --concurrency <n>             parallel requests; default 16`;
+const formatList = formats.join(", ");
 
 const usage = {
-	capture: `Usage:
-  docsnap <url> [flags]
-  docsnap capture <url> [flags]
-  docsnap read <url> [flags]
-  docsnap map <url> [flags]
-  docsnap refresh <corpus-dir> [flags]
-
-Flags:
-  -o, --out <dir>           output dir
-  -m, --max <count>         max pages; default 50
-  --concurrency <n>         fetch concurrency
-  ${timeoutHelp}
-  ${renderHelp}
-  --clean                   remove output dir before writing
-  --prefer-markdown         probe source Markdown before the requested page
-  --page                    capture only the supplied page
-  --site                    force site discovery for a specific page URL
-  --include <path-glob>     keep matching paths; repeatable
-  --exclude <path-glob>     skip matching paths; repeatable
-  --user-agent <value>      custom User-Agent
-  -v, --version             show version
-  -h, --help                show help
-
-Run "docsnap read --help", "docsnap map --help", or "docsnap refresh --help" for subcommand flags.`,
 	read: `Usage:
+  docsnap <url> [flags]
   docsnap read <url> [flags]
 
-Returns Markdown on stdout without saving a corpus. Source and warnings go to stderr.
+Reads one page, PDF, or document and prints it. Nothing is saved unless -o is given.
 
 Flags:
-  --json                    return content, source metadata, sections, links, and images as JSON
-  --section <id>            read one heading and its subsections; IDs appear in --json
-  --fragment <id>           read an exact HTML definition, list item, heading, or section
-  ${timeoutHelp}
-  ${renderHelp}
-  --user-agent <value>      custom User-Agent`,
+  -f, --format <list>           ${formatList}; default markdown
+  -o, --out <path>              write to a file (one format) or a directory (several)
+  --json                        same as --format json
+  --section <id>                one heading and its subsections; IDs appear in --json
+  --fragment <id>               one exact source element: definition, list item, heading
+${fetchHelp}`,
+	crawl: `Usage:
+  docsnap crawl <url> [flags]
+
+Reads every page under the URL's path: its llms.txt, sitemaps, and every link it finds.
+Without -o, prints one JSON page per line as pages arrive.
+
+Flags:
+  -o, --out <dir>               write a folder: one file per page and docsnap.json
+  -f, --format <list>           files per page with -o; default markdown
+${crawlHelp}
+${fetchHelp}`,
 	map: `Usage:
   docsnap map <url> [flags]
 
-Returns bounded site-capture candidates without extracting or writing a corpus.
+Lists the pages a crawl would start from (seed, llms.txt, sitemaps, seed links)
+without reading them.
 
 Flags:
-  --prefer-markdown         probe source Markdown before the requested page
-  -m, --max <count>         max URLs; default 50, max ${maxGeneratedCapturePages}
-  --concurrency <n>         fetch concurrency
-  ${timeoutHelp}
-  ${renderHelp}
-  --include <path-glob>     keep matching paths; repeatable
-  --exclude <path-glob>     skip matching paths; repeatable
-  --user-agent <value>      custom User-Agent`,
-	refresh: `Usage:
-  docsnap refresh <corpus-dir> [flags]
+${crawlHelp}
+${fetchHelp}`,
+	archive: `Usage:
+  docsnap archive <url> [flags]
+
+Crawls into a local git repository and commits what changed since the last run.
+An incomplete crawl never removes pages.
 
 Flags:
-  -m, --max <count>         override prior page limit
-  --concurrency <n>         fetch concurrency
-  ${timeoutHelp}
-  ${renderHelp}`,
+  --repo <dir>                  archive repository; default ~/docsnap-archive
+  -f, --format <list>           files per page; default markdown
+${crawlHelp}
+${fetchHelp}`,
+	history: `Usage:
+  docsnap history <url> [--repo <dir>]
+
+Lists the archived versions of a page, newest first.`,
+	at: `Usage:
+  docsnap at <url> <date|commit> [--repo <dir>]
+
+Prints a page as it was archived at a date (for example 2026-09-01) or commit.`,
 };
 
 type Command = keyof typeof usage;
-type Flag = { key: string; kind: "text" | "list" | "count" | "seconds" | "on" };
-const flag = (key: string, kind: Flag["kind"] = "on"): Flag => ({ key, kind });
-const max = flag("max", "count");
-const limits = {
-	"-m": max,
-	"--max": max,
-	"--concurrency": flag("concurrency", "count"),
-	"--timeout": flag("timeoutMs", "seconds"),
-	"--render": flag("render"),
-};
-const userAgent = { "--user-agent": flag("userAgent", "text") };
-const discovery = {
-	...limits,
-	...userAgent,
+type Kind = "text" | "list" | "count" | "seconds" | "megabytes" | "on";
+type Flag = { key: string; kind: Kind };
+const flag = (key: string, kind: Kind = "on"): Flag => ({ key, kind });
+
+const fetchFlags = {
+	"--render": flag("render", "text"),
 	"--prefer-markdown": flag("preferMarkdown"),
+	"--timeout": flag("timeoutMs", "seconds"),
+	"--max-size": flag("maxBytes", "megabytes"),
+	"--user-agent": flag("userAgent", "text"),
+};
+const crawlFlags = {
+	...fetchFlags,
+	"-m": flag("max", "count"),
+	"--max": flag("max", "count"),
 	"--include": flag("include", "list"),
 	"--exclude": flag("exclude", "list"),
+	"--concurrency": flag("concurrency", "count"),
 };
-const out = flag("outDir", "text");
+const format = flag("format", "list");
+const out = flag("out", "text");
+const repo = { "--repo": flag("repo", "text") };
 const flags: Record<Command, Record<string, Flag>> = {
-	capture: {
-		...discovery,
+	read: {
+		...fetchFlags,
+		"-f": format,
+		"--format": format,
 		"-o": out,
 		"--out": out,
-		"--clean": flag("clean"),
-		"--page": flag("page"),
-		"--site": flag("site"),
-	},
-	read: {
-		...userAgent,
-		"--timeout": limits["--timeout"],
-		"--render": limits["--render"],
 		"--json": flag("json"),
 		"--section": flag("section", "text"),
 		"--fragment": flag("fragment", "text"),
 	},
-	map: discovery,
-	refresh: limits,
+	crawl: {
+		...crawlFlags,
+		"-o": out,
+		"--out": out,
+		"-f": format,
+		"--format": format,
+	},
+	map: crawlFlags,
+	archive: { ...crawlFlags, ...repo, "-f": format, "--format": format },
+	history: repo,
+	at: repo,
 };
 
+type Parsed = { options: Record<string, unknown>; positionals: string[] };
+
 export type ParsedArgs =
-	| { command: "help"; usage: string }
+	| { command: "help"; topic: Command }
 	| { command: "version" }
-	| { command: "capture"; options: CaptureOptions }
-	| { command: "read"; options: ReadOptions; json: boolean }
-	| { command: "map"; options: MapOptions }
-	| { command: "refresh"; options: RefreshOptions };
+	| ({ command: Command } & Parsed);
 
 export function parseArgs(argv: string[]): ParsedArgs {
-	const named = (["capture", "read", "map", "refresh"] as const).find(
+	const named = (Object.keys(usage) as Command[]).find(
 		(command) => command === argv[0],
 	);
-	const command = named ?? "capture";
+	const command = named ?? "read";
 	const args = named ? argv.slice(1) : argv;
-	if (
-		args.includes("-h") ||
-		args.includes("--help") ||
-		(command === "capture" && args.length === 0)
-	)
-		return { command: "help", usage: usage[command] };
-	if (
-		command === "capture" &&
-		(args.includes("-v") || args.includes("--version"))
-	)
+	if (args.includes("-h") || args.includes("--help") || args.length === 0)
+		return { command: "help", topic: command };
+	if (!named && (args[0] === "-v" || args[0] === "--version"))
 		return { command: "version" };
-
-	const label = command === "capture" ? "" : `${command} `;
 	const options: Record<string, unknown> = {};
-	let positional: string | undefined;
+	const positionals: string[] = [];
 	for (let index = 0; index < args.length; index++) {
 		const arg = args[index]!;
 		const spec = flags[command][arg];
 		if (!spec) {
-			if (arg.startsWith("-") || positional !== undefined)
-				throw new InputError(`Unknown ${label}argument: ${arg}`);
-			positional = arg;
+			if (arg.startsWith("-") && arg !== "-")
+				throw new InputError(`Unknown ${command} argument: ${arg}`);
+			positionals.push(arg);
 			continue;
 		}
 		if (spec.kind === "on") {
 			options[spec.key] = true;
 			continue;
 		}
-		const value = args[++index];
-		if (!value || value.startsWith("-"))
+		const value = args[index + 1];
+		// A bare --render means Chrome for every page.
+		if (
+			arg === "--render" &&
+			!["auto", "always", "never"].includes(value ?? "")
+		) {
+			options["render"] = "always";
+			continue;
+		}
+		if (value === undefined || value.startsWith("-"))
 			throw new InputError(`${arg} requires a value`);
-		options[spec.key] =
-			spec.kind === "text"
-				? value
-				: spec.kind === "list"
-					? [...((options[spec.key] as string[]) ?? []), value]
-					: spec.kind === "seconds"
-						? seconds(arg, value)
-						: count(arg, value, spec === max);
+		index++;
+		options[spec.key] = parseValue(spec, arg, value, options[spec.key]);
 	}
-
-	if (!positional)
-		throw command === "refresh"
-			? new InputError(
-					"Missing corpus directory",
-					"Pass a corpus directory, for example: docsnap refresh docsnap/react-dev-reference",
-				)
-			: new InputError(
-					"Missing URL",
-					`Pass a public URL, for example: docsnap ${label}${command === "map" ? "https://react.dev" : "https://react.dev/reference"}`,
-				);
-	if (command === "refresh")
-		return { command, options: { ...options, outDir: positional } };
-	const url = { ...options, url: positional };
-	if (command === "read") {
-		const { json, ...read } = url as ReadOptions & { json?: boolean };
-		if (read.section !== undefined && read.fragment !== undefined)
-			throw new InputError("--section and --fragment are mutually exclusive");
-		return { command, options: read, json: json === true };
-	}
-	if (command === "map") return { command, options: url as MapOptions };
-	const run = url as CaptureOptions;
-	if (run.page && run.site) throw new InputError("--page and --site conflict");
-	if (run.page && (run.include || run.exclude))
-		throw new InputError("--page cannot be combined with path filters");
-	return { command, options: run };
-}
-
-function seconds(flag: string, value: string) {
-	const seconds = Number(value);
-	if (!Number.isFinite(seconds) || seconds < 1 || seconds > 3600)
-		throw new InputError(`${flag} requires a number of seconds from 1 to 3600`);
-	return Math.round(seconds * 1000);
-}
-
-function count(flag: string, value: string, bounded: boolean) {
-	const count = Number(value);
-	if (!Number.isInteger(count) || count < 1)
-		throw new InputError(`${flag} requires a positive integer`);
-	if (bounded && count > maxGeneratedCapturePages)
+	const expected = command === "at" ? 2 : 1;
+	if (positionals.length < expected)
 		throw new InputError(
-			`${flag} must be ${maxGeneratedCapturePages} or fewer`,
+			command === "at" ? "Missing URL or date" : "Missing URL",
+			`Run docsnap ${command === "read" ? "" : `${command} `}--help for usage.`,
 		);
-	return count;
+	if (positionals.length > expected)
+		throw new InputError(`Unexpected argument: ${positionals[expected]}`);
+	return { command, options, positionals };
+}
+
+function parseValue(spec: Flag, arg: string, value: string, prior: unknown) {
+	switch (spec.kind) {
+		case "text":
+			return value;
+		case "list":
+			return [
+				...((prior as string[] | undefined) ?? []),
+				...(spec.key === "format" ? value.split(",") : [value]),
+			];
+		case "seconds": {
+			const seconds = Number(value);
+			if (!Number.isFinite(seconds) || seconds < 1 || seconds > 3600)
+				throw new InputError(
+					`${arg} requires a number of seconds from 1 to 3600`,
+				);
+			return Math.round(seconds * 1000);
+		}
+		case "megabytes": {
+			const megabytes = Number(value);
+			if (!Number.isFinite(megabytes) || megabytes <= 0 || megabytes > 1024)
+				throw new InputError(`${arg} requires megabytes from 1 to 1024`);
+			return Math.round(megabytes * 1024 * 1024);
+		}
+		case "count": {
+			const count = Number(value);
+			if (!Number.isInteger(count) || count < 1)
+				throw new InputError(`${arg} requires a positive integer`);
+			if (count > maxCrawlPages)
+				throw new InputError(`${arg} must be ${maxCrawlPages} or fewer`);
+			return count;
+		}
+		case "on":
+			return true;
+	}
+}
+
+function formatsOf(options: Record<string, unknown>): Format[] {
+	const wanted = (options["format"] as string[] | undefined) ?? [];
+	if (options["json"]) wanted.push("json");
+	const unique = [
+		...new Set(wanted.map((value) => value.trim()).filter(Boolean)),
+	];
+	for (const value of unique)
+		if (!isFormat(value))
+			throw new InputError(
+				`Unknown format: ${value}`,
+				`Choose from: ${formatList}.`,
+			);
+	return unique as Format[];
 }
 
 type Failure = { code: string; retryable: boolean; details?: unknown };
 
-// Every command but a successful read prints one JSON envelope: results on
+// Commands that do not stream content print one JSON envelope: results on
 // stdout, failures on stderr with a nonzero exit.
 function respond(
 	outcome: { message: string; next: string; warnings?: string[] },
@@ -229,11 +245,17 @@ function respond(
 ) {
 	const { message, next, warnings = [] } = outcome;
 	if ("data" in result) {
-		const { data } = result;
-		write({ ok: true, message, next, data, error: null, warnings });
+		print({
+			ok: true,
+			message,
+			next,
+			data: result.data,
+			error: null,
+			warnings,
+		});
 		return;
 	}
-	write({
+	print({
 		ok: false,
 		message,
 		next,
@@ -244,10 +266,10 @@ function respond(
 	process.exitCode ||= 1;
 }
 
-function write(value: object) {
-	const stream =
-		"ok" in value && value.ok === false ? process.stderr : process.stdout;
-	stream.write(`${JSON.stringify(value)}\n`);
+function print(value: { ok: boolean } & Record<string, unknown>) {
+	(value.ok ? process.stdout : process.stderr).write(
+		`${JSON.stringify(value)}\n`,
+	);
 }
 
 export async function runCli(argv: string[]): Promise<void> {
@@ -259,7 +281,7 @@ export async function runCli(argv: string[]): Promise<void> {
 	const signal = cancellation.signal;
 	const onSignal = (name: NodeJS.Signals) => {
 		process.exitCode = name === "SIGINT" ? 130 : 143;
-		cancellation.abort(new Error(`Capture cancelled by ${name}.`));
+		cancellation.abort(new Error(`Cancelled by ${name}.`));
 	};
 	process.once("SIGINT", onSignal);
 	process.once("SIGTERM", onSignal);
@@ -270,59 +292,37 @@ export async function runCli(argv: string[]): Promise<void> {
 				return respond(
 					{
 						message:
-							"DocSnap turns public web pages into local Markdown for coding agents.",
-						next: "Run docsnap with a public URL. Use map to inspect candidates or refresh to update an existing corpus.",
+							"DocSnap reads web pages and documents for agents: Markdown, text, HTML, JSON, screenshots, and more.",
+						next: "Run docsnap <url>, or a command with --help.",
 					},
-					{ data: helpData(parsed.usage) },
+					{ data: helpData(usage[parsed.topic]) },
 				);
 			case "version":
 				return respond(
 					{
 						message: `DocSnap ${packageJson.version}.`,
-						next: "Run docsnap with a public URL to capture Markdown.",
+						next: "Run docsnap <url>.",
 					},
 					{ data: { version: packageJson.version } },
 				);
 			case "read":
-				return await runRead(parsed.options, parsed.json, signal);
-			case "map": {
-				const { map } = await import("./index.ts");
-				const { ok, message, next, warnings, error, ...data } = await map({
-					...parsed.options,
-					signal,
-				});
-				signal.throwIfAborted();
-				return respond(
-					ok ? { message, next, warnings } : { message, next },
-					ok
-						? { data }
-						: {
-								error: {
-									code: error?.code ?? "MAP_FAILED",
-									retryable: error?.retryable ?? false,
-									details: data,
-								},
-							},
-				);
-			}
-			default: {
-				const { capture, refresh } = await import("./index.ts");
-				const result =
-					parsed.command === "refresh"
-						? await refresh({ ...parsed.options, signal })
-						: await capture({ ...parsed.options, signal });
-				signal.throwIfAborted();
-				return respondCapture(result);
-			}
+				return await runRead(parsed, signal);
+			case "crawl":
+				return await runCrawl(parsed, signal);
+			case "map":
+				return await runMap(parsed, signal);
+			case "archive":
+				return await runArchive(parsed, signal);
+			case "history":
+				return await runHistory(parsed);
+			case "at":
+				return await runAt(parsed);
 		}
 	} catch (error) {
 		const message = errorMessage(error);
 		if (signal.aborted)
 			return respond(
-				{
-					message,
-					next: "Retry the capture if it was interrupted before completion.",
-				},
+				{ message, next: "Retry if it was interrupted before completion." },
 				{ error: { code: "CANCELLED", retryable: true } },
 			);
 		const input = error instanceof InputError;
@@ -347,99 +347,241 @@ export async function runCli(argv: string[]): Promise<void> {
 	}
 }
 
-// Text reads print Markdown on stdout and one line of source metadata on
-// stderr; --json prints the ReadResult itself.
-async function runRead(
-	options: ReadOptions,
-	json: boolean,
-	signal: AbortSignal,
-) {
-	const { readPage } = await import("./core/read.ts");
-	const result = await readPage({ ...options, signal });
+function fetchOptions(options: Record<string, unknown>, signal: AbortSignal) {
+	const { format: _, out: __, json: ___, repo: ____, ...rest } = options;
+	return { ...rest, signal } as FetchOptions & CrawlOptions & ReadOptions;
+}
+
+// A read prints one format on stdout, or writes every requested format with
+// -o. Source metadata goes to stderr.
+async function runRead(parsed: Parsed, signal: AbortSignal) {
+	const url = parsed.positionals[0]!;
+	const wanted = formatsOf(parsed.options);
+	const chosen: Format[] = wanted.length ? wanted : ["markdown"];
+	const outPath = parsed.options["out"] as string | undefined;
+	if (!outPath && chosen.length > 1)
+		throw new InputError(
+			"Several formats need -o <dir>",
+			"Pass one format, or -o with a directory.",
+		);
+	if (!outPath && chosen.some((value) => binaryFormats.has(value)))
+		throw new InputError(
+			`${chosen.find((value) => binaryFormats.has(value))} output needs -o <file>`,
+		);
+	const { read } = await import("./read.ts");
+	const { pageJson, render } = await import("./write/formats.ts");
+	const result = await read(url, {
+		...fetchOptions(parsed.options, signal),
+		...(chosen.includes("raw") ? { raw: true } : {}),
+		...(chosen.includes("screenshot") ? { screenshot: true } : {}),
+		...(chosen.includes("pdf") ? { pdf: true } : {}),
+	});
 	signal.throwIfAborted();
-	if (json) {
-		write(result);
-		if (!result.ok) process.exitCode = 1;
+	if (!result.ok) {
+		if (chosen.length === 1 && chosen[0] === "json" && !outPath) {
+			process.stdout.write(`${JSON.stringify(pageJson(result))}\n`);
+			process.exitCode = 1;
+			return;
+		}
+		return failRead(result, parsed.options);
+	}
+	process.stderr.write(
+		`${JSON.stringify({
+			contentTrust: result.contentTrust,
+			sourceUrl: result.sourceUrl ?? result.finalUrl,
+			...(result.title ? { title: result.title } : {}),
+			warnings: result.qualityReasons,
+			...(result.selection ? { selection: result.selection } : {}),
+		})}\n`,
+	);
+	if (!outPath) {
+		const content = render(result, chosen[0]!);
+		if (content === undefined)
+			throw new InputError(`The page has no ${chosen[0]} output`);
+		process.stdout.write(content);
 		return;
 	}
-	if (!result.ok)
-		return respond(
-			{
-				message: result.error,
-				next:
-					result.failureKind === "app_shell" && !options.render
-						? "Retry with --render to let local Chrome load the page."
-						: "Inspect the source URL and reported failure.",
-			},
-			{
-				error: {
-					code:
-						result.status === 429
-							? "RATE_LIMITED"
-							: result.failureKind.toUpperCase(),
-					retryable:
-						result.status === 429 || failureCanRetry(result.failureKind),
-					details: result,
-				},
-			},
-		);
-	process.stderr.write(
-		`${JSON.stringify({ contentTrust: result.contentTrust, sourceUrl: result.sourceUrl ?? result.finalUrl, warnings: result.qualityReasons, ...(result.selection ? { selection: result.selection } : {}) })}\n`,
-	);
-	process.stdout.write(`${result.markdown}\n`);
-}
-
-function respondCapture(result: CaptureResult) {
-	const data = captureData(result.summary);
+	const written: string[] = [];
+	const single = chosen.length === 1 && extname(outPath) !== "";
+	for (const value of chosen) {
+		const content = render(result, value);
+		if (content === undefined) continue;
+		const file = single
+			? outPath
+			: join(
+					outPath,
+					`${basename(pageName(result.finalUrl))}${formatExtensions[value]}`,
+				);
+		if (!single) await mkdir(outPath, { recursive: true });
+		await writeFile(file, content);
+		written.push(file);
+	}
 	respond(
-		result,
-		result.ok
-			? { data }
-			: {
-					error: {
-						code: result.error?.code ?? "CAPTURE_FAILED",
-						retryable: result.error?.retryable ?? false,
-						details: data,
-					},
-				},
+		{
+			message: `Wrote ${written.length} file${written.length === 1 ? "" : "s"}.`,
+			next: "Read the files, or run docsnap crawl for the whole site.",
+		},
+		{ data: { url: result.finalUrl, files: written } },
 	);
 }
 
-function captureData(summary: RunSummary) {
-	const refresh = summary.refresh?.enabled ? summary.refresh : undefined;
-	return {
-		seedUrl: summary.seedUrl,
-		outputDir: summary.outDir,
-		contentTrust: summary.contentTrust,
-		written: summary.written,
-		failed: summary.failed,
-		lowQuality: summary.lowQuality,
-		qualityWarnings: summary.qualityWarnings || undefined,
-		maxReached: summary.maxReached,
-		discoveryTruncated: summary.discoveryTruncated || undefined,
-		stopReason: summary.stopReason,
-		retryAt: summary.retryAt,
-		byFailureKind:
-			Object.keys(summary.byFailureKind).length > 0
-				? summary.byFailureKind
-				: undefined,
-		errors: summary.errors.length ? summary.errors : undefined,
-		errorsOmitted: summary.errorsOmitted,
-		changes: refresh && {
-			new: refresh.new,
-			changed: refresh.changed,
-			unchanged: refresh.unchanged,
-			removed: refresh.removed,
-			pages: refresh.changedPages.map((page) => ({
-				change: page.change,
-				path: page.outputPath,
-			})),
+function failRead(
+	result: Extract<ReadResult, { ok: false }>,
+	options: Record<string, unknown>,
+) {
+	respond(
+		{
+			message: result.error,
+			next:
+				result.failureKind === "app_shell" && options["render"] === "never"
+					? "Retry without --render never to let local Chrome load the page."
+					: result.failureKind === "blocked"
+						? "The site refused automated access. Use its API, docs repository, or llms.txt instead."
+						: "Inspect the source URL and reported failure.",
 		},
-		paths: {
-			summary: join(summary.outDir, runFiles.summary),
-			manifest: join(summary.outDir, runFiles.manifest),
+		{
+			error: {
+				code:
+					result.status === 429
+						? "RATE_LIMITED"
+						: result.failureKind.toUpperCase(),
+				retryable: result.status === 429 || failureCanRetry(result.failureKind),
+				details: result,
+			},
 		},
-	};
+	);
+}
+
+function pageName(url: string) {
+	const path = new URL(url).pathname.replace(/\/+$/, "");
+	const name =
+		path
+			.split("/")
+			.pop()
+			?.replace(/\.[^.]+$/, "") || "index";
+	return name.replace(/[^a-zA-Z0-9._-]+/g, "-").slice(0, 120) || "page";
+}
+
+async function runCrawl(parsed: Parsed, signal: AbortSignal) {
+	const url = parsed.positionals[0]!;
+	const outDir = parsed.options["out"] as string | undefined;
+	const wanted = formatsOf(parsed.options);
+	const { crawl } = await import("./crawl.ts");
+	const { pageJson } = await import("./write/formats.ts");
+	const run = crawl(url, fetchOptions(parsed.options, signal));
+	if (!outDir) {
+		if (wanted.length)
+			throw new InputError(
+				"--format needs -o <dir>",
+				"Without -o, crawl prints JSON lines.",
+			);
+		for await (const page of run)
+			process.stdout.write(`${JSON.stringify(pageJson(page))}\n`);
+		process.stderr.write(`${JSON.stringify(await run.summary)}\n`);
+		return;
+	}
+	const { writeFolder } = await import("./write/folder.ts");
+	const { seed, scope } = await run.discovery;
+	const folder = await writeFolder(outDir, run, {
+		seedUrl: seed,
+		scope,
+		formats: wanted,
+		complete: async () => (await run.summary).complete,
+	});
+	const summary = await run.summary;
+	respond(
+		{
+			message: `Wrote ${folder.pages} pages to ${folder.dir}.`,
+			next: summary.complete
+				? "Read or grep the folder; docsnap.json maps files to URLs."
+				: "The crawl was incomplete; pages from earlier runs were kept. Rerun to fill gaps.",
+			warnings: crawlWarnings(summary),
+		},
+		{ data: { folder, crawl: summary } },
+	);
+}
+
+function crawlWarnings(summary: import("./crawl.ts").CrawlSummary) {
+	const warnings: string[] = [];
+	if (summary.failed) warnings.push(`${summary.failed} pages failed.`);
+	if (summary.maxReached)
+		warnings.push("Stopped at the page limit; raise --max for more.");
+	else if (summary.discoveryTruncated)
+		warnings.push(
+			"Discovery reached its URL limit; some pages were not tried.",
+		);
+	if (summary.stopReason === "rate_limited")
+		warnings.push(
+			`The site rate-limited the crawl${summary.retryAt ? ` until ${summary.retryAt}` : ""}.`,
+		);
+	if (summary.render?.unavailable)
+		warnings.push(`Chrome was unavailable: ${summary.render.unavailable}`);
+	return warnings;
+}
+
+async function runMap(parsed: Parsed, signal: AbortSignal) {
+	const { map } = await import("./index.ts");
+	const result = await map(
+		parsed.positionals[0]!,
+		fetchOptions(parsed.options, signal),
+	);
+	respond(
+		{
+			message: `Found ${result.urls.length} URLs under ${result.scope}.`,
+			next: "Run docsnap crawl to read them, or docsnap <url> for one page.",
+		},
+		{ data: result },
+	);
+}
+
+async function runArchive(parsed: Parsed, signal: AbortSignal) {
+	const { archive } = await import("./archive/archive.ts");
+	const formatsWanted = formatsOf(parsed.options);
+	const result = await archive(parsed.positionals[0]!, {
+		...fetchOptions(parsed.options, signal),
+		...(parsed.options["repo"]
+			? { repo: parsed.options["repo"] as string }
+			: {}),
+		...(formatsWanted.length ? { formats: formatsWanted } : {}),
+	});
+	const { added, modified, deleted } = result.changes;
+	respond(
+		{
+			message: result.commit
+				? `Archived ${result.crawl.pages} pages: ${added} added, ${modified} changed, ${deleted} removed.`
+				: `Archived ${result.crawl.pages} pages; nothing changed.`,
+			next: "Run docsnap history <url> to see a page's versions.",
+			warnings: crawlWarnings(result.crawl),
+		},
+		{ data: result },
+	);
+}
+
+async function runHistory(parsed: Parsed) {
+	const { history } = await import("./archive/archive.ts");
+	const result = await history(parsed.positionals[0]!, repoOption(parsed));
+	respond(
+		{
+			message: `${result.entries.length} archived versions of ${result.path}.`,
+			next: "Run docsnap at <url> <date|commit> to read one.",
+		},
+		{ data: result },
+	);
+}
+
+async function runAt(parsed: Parsed) {
+	const { at } = await import("./archive/archive.ts");
+	const [url, when] = parsed.positionals as [string, string];
+	const result = await at(url, when, repoOption(parsed));
+	process.stderr.write(
+		`${JSON.stringify({ path: result.path, commit: result.commit, date: result.date })}\n`,
+	);
+	process.stdout.write(result.content);
+}
+
+function repoOption(parsed: Parsed) {
+	const repo = parsed.options["repo"];
+	return typeof repo === "string" ? { repo } : {};
 }
 
 function helpData(details: string) {
@@ -451,16 +593,14 @@ function helpData(details: string) {
 	return {
 		tool: "docsnap",
 		commands: [
-			command("read", "Read one page without saving a corpus.", []),
-			command("capture", "Capture one page or a site.", ["local corpus"]),
-			command(
-				"map",
-				"Discover capture candidates without writing a corpus.",
-				[],
-			),
-			command("refresh", "Recapture an existing corpus from its stored URL.", [
-				"local corpus",
+			command("read", "Read one URL in any format; the default command.", []),
+			command("crawl", "Read every page under a URL.", ["folder with -o"]),
+			command("map", "List the pages a crawl would start from.", []),
+			command("archive", "Crawl into a git repository and commit changes.", [
+				"archive repository",
 			]),
+			command("history", "List a page's archived versions.", []),
+			command("at", "Print a page as archived at a date or commit.", []),
 		],
 		details,
 	};

@@ -1,8 +1,8 @@
 import type {
+	CrawlSettings,
 	DiscoveredUrl,
 	DiscoverySource,
 	FetchResult,
-	PipelineConfig,
 } from "../core/types.ts";
 import { filteredNonPageResult } from "../fetch/result.ts";
 import {
@@ -15,7 +15,7 @@ import { orderByTopic } from "./topic.ts";
 import { addDiscovered, inScope, normalizeUrl, pathAllowed } from "./url.ts";
 
 export type DiscoveryFrontierInput = {
-	config: PipelineConfig;
+	config: CrawlSettings;
 	attemptLimit: number;
 	inputSeed: string;
 	seed: string;
@@ -26,6 +26,7 @@ export type DiscoveryFrontierInput = {
 	seedIsLanguageSelector: boolean;
 	finalSeed: string | undefined;
 	indexUrls: DiscoveredUrl[];
+	indexTruncated?: boolean;
 };
 
 export type DiscoveryFrontier = {
@@ -86,7 +87,8 @@ export function createDiscoveryFrontier(
 	];
 	const crawlQueued = new Set<string>();
 	let emitted = 0;
-	let truncated = Boolean(input.seedResources.truncated);
+	let truncated =
+		Boolean(input.seedResources.truncated) || Boolean(input.indexTruncated);
 
 	const add = (
 		raw: string | undefined,

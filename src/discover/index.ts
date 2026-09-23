@@ -1,15 +1,11 @@
-import { maxGeneratedCapturePages } from "../core/config.ts";
+import { maxCrawlPages } from "../core/limits.ts";
 import type {
-	ConditionalRequest,
+	CrawlSettings,
 	DiscoveredUrl,
 	DiscoveryResourceSeed,
 	FetchResult,
-	PipelineConfig,
 } from "../core/types.ts";
-import {
-	classifyDiscoveryResource,
-	looksLikeSpecificContentUrl,
-} from "../core/url.ts";
+import { classifyDiscoveryResource } from "../core/url.ts";
 import { isLanguageSelector } from "../extract/app-shell.ts";
 import { fetchCandidate } from "../fetch/candidate.ts";
 import { fetchText, preferredMarkdownAccept } from "../fetch/fetcher.ts";
@@ -39,31 +35,21 @@ import {
 
 export type DiscoverySession = {
 	frontier: DiscoveryFrontier;
-	llmsCorpus?: true;
+	// The seed after redirects, and the path prefix the crawl stays under.
+	seed: string;
+	scope: string;
 	seedResource?: DiscoveryResourceSeed;
 };
 
-// The first source that yields a corpus wins: an llms.txt index, then
-// sitemaps, then the seed page's links expanded by crawling.
+// A crawl takes everything under the seed's scope from every source: the
+// seed page, an llms.txt index, sitemaps, and the links of every page it
+// reads. An explicit llms.txt seed is the one closed list.
 export async function startDiscovery(
-	config: PipelineConfig,
-	pageConditional?: ConditionalRequest,
-	attemptLimit = config.max,
+	config: CrawlSettings,
 ): Promise<DiscoverySession> {
 	const inputSeed = seedInputUrl(config.seedUrl);
-	if (config.pageOnly) {
-		return {
-			frontier: staticDiscoveryFrontier(
-				await pageOnlyDiscovery(config, inputSeed, pageConditional),
-			),
-		};
-	}
-
 	const cache = new Map<string, Promise<FetchResult>>();
 	const llmsOptions: LlmsDiscoveryOptions = { cache };
-	const llmsLimit = config.maxExplicit
-		? attemptLimit
-		: maxGeneratedCapturePages;
 
 	if (classifyDiscoveryResource(inputSeed)?.source === "llms") {
 		await loadRobots(new URL(inputSeed).origin, config);
@@ -76,22 +62,22 @@ export async function startDiscovery(
 			"/",
 			config,
 			llmsOptions,
-			llmsLimit,
-		);
-		const done = listed.map((item) =>
-			item.url === inputSeed ? { ...item, wasSeed: true as const } : item,
+			config.max,
 		);
 		const response = await seedResponse;
-		if (done.length === 0) {
+		if (listed.length === 0) {
 			return {
+				seed: inputSeed,
+				scope: "/",
 				frontier: staticDiscoveryFrontier([
 					explicitLlmsSeedFailure(inputSeed, response),
 				]),
 			};
 		}
 		return {
-			frontier: staticDiscoveryFrontier(done),
-			llmsCorpus: true,
+			seed: inputSeed,
+			scope: "/",
+			frontier: staticDiscoveryFrontier(listed),
 			seedResource: {
 				url: inputSeed,
 				finalUrl: normalizeDiscoveryResourceUrl(response.finalUrl) ?? inputSeed,
@@ -102,41 +88,83 @@ export async function startDiscovery(
 
 	// The explicit seed does not depend on robots. Only speculative alternates
 	// and discovered URLs must wait for that policy.
-	const [seedResponse] = await Promise.all([
-		fetchCandidate({ url: inputSeed, source: "seed", wasSeed: true }, config, {
+	const [seedResponse, robots] = await Promise.all([
+		fetchCandidate({ url: inputSeed }, config, {
 			alternateGate: (url) => resourceAllowed(url, config),
 		}),
 		loadRobots(new URL(inputSeed).origin, config),
 	]);
+	const inputScope = scopeFromSeed(inputSeed);
 	if (!seedResponse.ok) {
-		const failedSeed = seedEntry(inputSeed, "seed", seedResponse);
-		if (looksLikeSpecificContentUrl(inputSeed)) {
-			return { frontier: staticDiscoveryFrontier([failedSeed]) };
-		}
-		const listed = await discoverLlmsCorpus(
+		// The seed failed; an index in its scope may still list the pages.
+		const indexed = await indexUrls(
 			inputSeed,
-			scopeFromSeed(inputSeed),
+			inputScope,
+			robots,
 			config,
 			llmsOptions,
-			llmsLimit,
 		);
-		const corpus = isCorpus(listed, config);
 		return {
-			frontier: staticDiscoveryFrontier(
-				corpus ? seedFirstCorpus(failedSeed, listed, llmsLimit) : [failedSeed],
-			),
-			...(corpus ? { llmsCorpus: true as const } : {}),
+			seed: inputSeed,
+			scope: inputScope,
+			frontier: staticDiscoveryFrontier([
+				seedEntry(inputSeed, "seed", seedResponse),
+				...indexed.urls,
+			]),
 		};
 	}
 
-	return resolveHtmlSeed(
-		config,
-		inputSeed,
-		seedResponse,
-		llmsOptions,
-		attemptLimit,
-		llmsLimit,
+	const finalSeed = normalizeUrl(seedResponse.finalUrl);
+	const seed = finalSeed ?? inputSeed;
+	const seedResources = isHtmlResponse(seedResponse)
+		? discoverPageResources(seedResponse.body, seedResponse.finalUrl, true)
+		: discoverFetchedResources(seedResponse);
+	const seedIsLanguageSelector = isLanguageSelector(
+		seedResponse.finalUrl,
+		seedResponse.body,
 	);
+	const scope = seedIsLanguageSelector
+		? "/"
+		: chooseScope(inputScope, seed, seedResources.links);
+	const seedRobots =
+		new URL(seed).origin === new URL(inputSeed).origin
+			? robots
+			: await loadRobots(new URL(seed).origin, config);
+	const indexed = await indexUrls(seed, scope, seedRobots, config, llmsOptions);
+	return {
+		seed,
+		scope,
+		frontier: createDiscoveryFrontier({
+			config,
+			// Failures and duplicates must not use up the page limit.
+			attemptLimit: Math.min(maxCrawlPages, config.max * 2),
+			seed,
+			scope,
+			robots: seedRobots,
+			seedResponse,
+			seedResources,
+			seedIsLanguageSelector,
+			finalSeed,
+			inputSeed,
+			indexUrls: indexed.urls,
+			indexTruncated: indexed.truncated,
+		}),
+	};
+}
+
+// The pages an llms.txt index and the sitemaps list in scope, llms first.
+async function indexUrls(
+	seed: string,
+	scope: string,
+	robots: Robots,
+	config: CrawlSettings,
+	llmsOptions: LlmsDiscoveryOptions,
+) {
+	const [llms, sitemap] = await Promise.all([
+		discoverLlmsCorpus(seed, scope, config, llmsOptions, config.max),
+		discoverSitemapIndex(seed, scope, robots, config),
+	]);
+	return { urls: [...llms, ...sitemap.pages], truncated: sitemap.truncated };
 }
 
 function explicitLlmsSeedFailure(
@@ -155,90 +183,14 @@ function explicitLlmsSeedFailure(
 	);
 }
 
-async function resolveHtmlSeed(
-	config: PipelineConfig,
-	inputSeed: string,
-	seedResponse: FetchResult,
-	llmsOptions: LlmsDiscoveryOptions,
-	attemptLimit: number,
-	llmsLimit: number,
-): Promise<DiscoverySession> {
-	const inputScope = scopeFromSeed(inputSeed);
-	const finalSeed = normalizeUrl(seedResponse.finalUrl);
-	const seed = finalSeed ?? inputSeed;
-	const seedResources = isHtmlResponse(seedResponse)
-		? discoverPageResources(seedResponse.body, seedResponse.finalUrl, true)
-		: discoverFetchedResources(seedResponse);
-	const seedIsLanguageSelector = isLanguageSelector(
-		seedResponse.finalUrl,
-		seedResponse.body,
-	);
-	const scope = seedIsLanguageSelector
-		? "/"
-		: chooseScope(inputScope, seed, seedResources.links);
-	const robots = await loadRobots(new URL(seed).origin, config);
-	const seedPage = seedEntry(seed, "seed", seedResponse);
-	let llmsOut: DiscoveredUrl[] = [];
-	if (!looksLikeSpecificContentUrl(inputSeed)) {
-		llmsOut = await discoverLlmsCorpus(
-			seed,
-			scope,
-			config,
-			llmsOptions,
-			llmsLimit,
-		);
-		if (isCorpus(llmsOut, config)) {
-			return {
-				frontier: staticDiscoveryFrontier(
-					seedFirstCorpus(seedPage, llmsOut, llmsLimit),
-				),
-				llmsCorpus: true,
-			};
-		}
-	}
-
-	const sitemap = await discoverSitemapIndex(
-		seed,
-		scope,
-		robots,
-		config,
-		attemptLimit,
-	);
-	if (isCorpus(sitemap.pages, config)) {
-		return {
-			frontier: staticDiscoveryFrontier(
-				seedFirstCorpus(seedPage, sitemap.pages, attemptLimit),
-				sitemap.truncated,
-			),
-		};
-	}
-
-	return {
-		frontier: createDiscoveryFrontier({
-			config,
-			attemptLimit,
-			seed,
-			scope,
-			robots,
-			seedResponse,
-			seedResources,
-			seedIsLanguageSelector,
-			finalSeed,
-			inputSeed,
-			indexUrls: [...llmsOut, ...sitemap.pages],
-		}),
-	};
-}
-
 async function discoverSitemapIndex(
 	seed: string,
 	scope: string,
 	robots: Robots,
-	config: PipelineConfig,
-	attemptLimit: number,
+	config: CrawlSettings,
 ): Promise<{ pages: DiscoveredUrl[]; truncated: boolean }> {
 	const sitemap = await discoverSitemaps(seed, robots.sitemaps, config, {
-		limit: Math.max(attemptLimit * 4, 32),
+		limit: config.max,
 		scope,
 		accept: (url) => robots.allowed(url) && pathAllowed(url, config),
 		allowResource: (url) => resourceAllowed(url, config),
@@ -247,13 +199,9 @@ async function discoverSitemapIndex(
 	const seen = new Set<string>();
 	for (const url of orderByTopic(sitemap.urls, seed, scope)) {
 		addDiscovered(pages, seen, url, "sitemap", seed, scope);
-		if (pages.length >= attemptLimit) break;
+		if (pages.length >= config.max) break;
 	}
 	return { pages, truncated: sitemap.truncated };
-}
-
-function isCorpus(out: DiscoveredUrl[], config: PipelineConfig) {
-	return out.length >= Math.min(config.max, 3);
 }
 
 function seedEntry(
@@ -269,37 +217,6 @@ export function seedInputUrl(raw: string) {
 	if (resource) return resource.url;
 	const normalized = normalizeUrl(raw) ?? normalizeDiscoveryResourceUrl(raw);
 	return normalized ? withRequestedSearch(raw, normalized) : raw;
-}
-
-// The supplied page is always attempted; robots.txt only gates the Markdown
-// alternate docsnap chooses on its own.
-export async function pageOnlyDiscovery(
-	config: PipelineConfig,
-	inputSeed: string,
-	pageConditional?: ConditionalRequest,
-): Promise<DiscoveredUrl[]> {
-	const item: DiscoveredUrl = { url: inputSeed, source: "seed", wasSeed: true };
-	const fetched = await fetchCandidate(item, config, {
-		conditional: pageConditional,
-		alternateGate: (url) => resourceAllowed(url, config),
-	});
-	return [{ ...item, fetched }];
-}
-
-function seedFirstCorpus(
-	seed: DiscoveredUrl,
-	corpus: DiscoveredUrl[],
-	limit: number,
-): DiscoveredUrl[] {
-	const out: DiscoveredUrl[] = [{ ...seed }];
-	const seen = new Set([seed.url]);
-	for (const item of corpus) {
-		if (seen.has(item.url)) continue;
-		if (out.length >= limit) break;
-		seen.add(item.url);
-		out.push(item);
-	}
-	return out;
 }
 
 export function withRequestedSearch(raw: string, normalized: string) {

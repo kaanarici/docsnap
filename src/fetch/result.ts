@@ -72,8 +72,6 @@ function rejected(
 		error,
 		failureKind,
 	};
-	if (input.etag) result.etag = input.etag;
-	if (input.lastModified) result.lastModified = input.lastModified;
 	if (input.fetchedAt) result.fetchedAt = input.fetchedAt;
 	return result;
 }

@@ -5,83 +5,47 @@ import {
 	type JsonValue,
 	parseJsonValue,
 } from "../core/json.ts";
-import { awaitWithSignal } from "../core/parallel.ts";
 import { decodeEntities } from "../core/text.ts";
-import type { FetchResult, PipelineConfig } from "../core/types.ts";
+import type { FetchSuccess, Plugin, PluginContext } from "../core/types.ts";
 import { emptyAppMountMarker } from "../extract/app-shell.ts";
-import { requestPublicHttp } from "./transport.ts";
-
-type WritersideContext = {
-	config: PipelineConfig;
-	cookie?: string;
-	allowUrl?: (url: string) => boolean | Promise<boolean>;
-	signal?: AbortSignal;
-};
-
-type HtmlPage = Extract<FetchResult, { ok: true; notModified?: false }>;
 
 // JetBrains Writerside landing pages are empty app shells whose content
 // lives in a topic JSON document: a title, a subtitle, and groups of links
 // with descriptions. Rendering that JSON into the shell's mount lets the
 // structured extractor read the page and discovery follow its links. Any
 // other page comes back unchanged.
-export async function applyWriterside(
-	result: FetchResult,
-	context: WritersideContext,
-): Promise<FetchResult> {
-	if (
-		!result.ok ||
-		result.notModified ||
-		result.document ||
-		!/html/i.test(result.contentType)
-	) {
-		return result;
-	}
-	context.signal?.throwIfAborted();
-	const rendered = await renderTopic(result, context);
-	return rendered ? { ...rendered, adapter: "writerside" } : result;
-}
+export const writerside: Plugin = {
+	name: "writerside",
+	async afterFetch(result, context) {
+		if (result.document || !/html/i.test(result.contentType)) return;
+		return renderTopic(result, context);
+	},
+};
 
 async function renderTopic(
-	result: HtmlPage,
-	{ config, cookie, allowUrl, signal }: WritersideContext,
-): Promise<FetchResult | undefined> {
+	result: FetchSuccess,
+	{ settings, fetch }: PluginContext,
+): Promise<FetchSuccess | undefined> {
 	const html = result.body;
 	const topicUrl = writersideTopicUrl(html, result.finalUrl);
 	if (!topicUrl) return undefined;
-	signal?.throwIfAborted();
-	if (
-		allowUrl &&
-		!(await awaitWithSignal(Promise.resolve(allowUrl(topicUrl)), signal))
-	)
-		return undefined;
-	try {
-		const remainingBytes = config.maxBytes - Buffer.byteLength(html);
-		if (remainingBytes <= 0) return undefined;
-		const headers: Record<string, string> = {
-			accept: "application/json,text/plain;q=0.9,*/*;q=0.8",
-			"user-agent": config.userAgent,
-		};
-		if (cookie) headers["cookie"] = cookie;
-		const response = await requestPublicHttp(topicUrl, headers, config, {
-			...(signal ? { signal } : {}),
-			maxBytes: remainingBytes,
-		});
-		if (response.status < 200 || response.status > 299) return undefined;
-		const topic = new TextDecoder().decode(response.body);
-		const rendered = topicHtml(parseJsonValue(topic), result.finalUrl);
-		if (!rendered) return undefined;
-		const body = fillAppMount(html, rendered);
-		if (Buffer.byteLength(body) > config.maxBytes) return undefined;
-		return {
-			...result,
-			body,
-			sourceHash: hashContent(topic),
-			sourceUrl: topicUrl,
-		};
-	} catch {
-		return undefined;
-	}
+	const remainingBytes = settings.maxBytes - Buffer.byteLength(html);
+	if (remainingBytes <= 0) return undefined;
+	const response = await fetch(topicUrl, {
+		accept: "application/json,text/plain;q=0.9,*/*;q=0.8",
+		maxBytes: remainingBytes,
+	});
+	if (!response.ok || response.document) return undefined;
+	const rendered = topicHtml(parseJsonValue(response.body), result.finalUrl);
+	if (!rendered) return undefined;
+	const body = fillAppMount(html, rendered);
+	if (Buffer.byteLength(body) > settings.maxBytes) return undefined;
+	return {
+		...result,
+		body,
+		sourceHash: hashContent(response.body),
+		sourceUrl: topicUrl,
+	};
 }
 
 function writersideTopicUrl(html: string, base: string): string | undefined {

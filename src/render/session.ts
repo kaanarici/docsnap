@@ -2,8 +2,7 @@ import type {
 	FetchedUrl,
 	PageFailure,
 	PageRecord,
-	PipelineConfig,
-	PipelineResult,
+	Settings,
 } from "../core/types.ts";
 import type { ChromiumRenderer, ChromiumRenderResult } from "./chromium.ts";
 
@@ -11,7 +10,10 @@ export const maxConsecutiveRenderMisses = 3;
 
 export type ChromeStopReason = "budget" | "no_recovery";
 
+// One local Chrome for a read or a crawl, opened on first use. Renders stop
+// after the time budget or after repeated renders that recover nothing.
 export type ChromeSession = {
+	budgetMs: number;
 	attempted: number;
 	rendered: number;
 	recovered: number;
@@ -25,8 +27,18 @@ export type ChromeSession = {
 	browser?: ChromiumRenderer;
 };
 
-export function createChromeSession(): ChromeSession {
+export type ChromeSummary = {
+	recovered: number;
+	failed: number;
+	skipped: number;
+	truncated: boolean;
+	stopReason?: ChromeStopReason;
+	unavailable?: string;
+};
+
+export function createChromeSession(budgetMs: number): ChromeSession {
 	return {
+		budgetMs,
 		attempted: 0,
 		rendered: 0,
 		recovered: 0,
@@ -38,8 +50,9 @@ export function createChromeSession(): ChromeSession {
 	};
 }
 
-export function chromeBudgetMs(config: PipelineConfig) {
-	return Math.min(120_000, Math.max(config.timeoutMs, config.max * 5_000));
+// A crawl may spend five seconds of Chrome per page, up to two minutes.
+export function crawlChromeBudgetMs(settings: Settings, pages: number) {
+	return Math.min(120_000, Math.max(settings.timeoutMs, pages * 5_000));
 }
 
 export function chromeStopped(session: ChromeSession) {
@@ -74,33 +87,37 @@ export async function closeChromeSession(session: ChromeSession) {
 export async function renderChromePage(
 	session: ChromeSession,
 	input: FetchedUrl,
-	config: PipelineConfig,
-	remainingMs: number,
+	settings: Settings,
+	capture?: { screenshot?: boolean; pdf?: boolean },
 ): Promise<ChromiumRenderResult | undefined> {
+	const remainingMs = session.budgetMs - session.renderMs;
 	if (remainingMs <= 0) {
 		session.truncated = true;
 		session.stopReason = "budget";
 		return;
 	}
-	if (!(await ensureChrome(session, config)) || !session.browser) return;
+	if (!(await ensureChrome(session, settings)) || !session.browser) return;
 	session.attempted++;
 	const timeout = AbortSignal.timeout(
-		Math.max(1, Math.min(config.timeoutMs, Math.ceil(remainingMs))),
+		Math.max(1, Math.min(settings.timeoutMs, Math.ceil(remainingMs))),
 	);
 	const rendered = await session.browser.renderPage(input.result, {
 		explicitSeed: input.wasSeed === true,
-		signal: config.signal ? AbortSignal.any([timeout, config.signal]) : timeout,
+		...(capture ? { capture } : {}),
+		signal: settings.signal
+			? AbortSignal.any([timeout, settings.signal])
+			: timeout,
 	});
 	session.renderMs += rendered.metrics.renderMs;
 	session.truncated ||= rendered.metrics.truncated;
 	return rendered;
 }
 
-export function chromeRunSummary(
+export function chromeSummary(
 	session: ChromeSession,
-): PipelineResult["summary"]["render"] {
+): ChromeSummary | undefined {
 	if (session.attempted === 0) return;
-	const summary: NonNullable<PipelineResult["summary"]["render"]> = {
+	const summary: ChromeSummary = {
 		recovered: session.recovered,
 		failed: session.failed,
 		skipped: session.skipped,
@@ -111,11 +128,11 @@ export function chromeRunSummary(
 	return summary;
 }
 
-async function ensureChrome(session: ChromeSession, config: PipelineConfig) {
+async function ensureChrome(session: ChromeSession, settings: Settings) {
 	if (session.unavailable || session.stopReason) return false;
 	if (session.browser) return true;
 	const { openChromiumRenderer } = await import("./chromium.ts");
-	const opened = await openChromiumRenderer(config);
+	const opened = await openChromiumRenderer(settings);
 	if (!opened.ok) {
 		session.attempted++;
 		session.failed++;

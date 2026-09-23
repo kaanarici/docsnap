@@ -1,261 +1,90 @@
-import { captureDiscovered } from "./core/capture.ts";
 import {
-	buildPipelineConfig,
-	buildRefreshConfig,
-	type ConfigInput,
-} from "./core/config.ts";
-import { errorMessage, InputError } from "./core/errors.ts";
-import { runPipeline } from "./core/pipeline.ts";
-import {
-	type DiscoverySource,
-	type FailureKind,
-	failureCanRetry,
-	type PipelineConfig,
-	type RunRecord,
-	type RunSummary,
-} from "./core/types.ts";
-import { recoverInterruptedOutput } from "./output/writer.ts";
-import { closeChromeSession, createChromeSession } from "./render/session.ts";
-import {
-	readRefreshSummary,
-	summaryFailure,
-	summaryOutcome,
-} from "./report/summary.ts";
+	type CrawlOptions,
+	type FetchOptions,
+	resolveCrawlSettings,
+	resolveSettings,
+} from "./core/settings.ts";
+import type { DiscoverySource, FetchResult } from "./core/types.ts";
+import { startDiscovery } from "./discover/index.ts";
+import { fetchText } from "./fetch/fetcher.ts";
 
-export { type ReadOptions, type ReadResult, readPage } from "./core/read.ts";
 export type {
-	DiscoverySource,
+	ArchiveOptions,
+	ArchiveResult,
+	HistoryEntry,
+} from "./archive/archive.ts";
+export { archive, at, history } from "./archive/archive.ts";
+export { InputError } from "./core/errors.ts";
+export type { CrawlOptions, FetchOptions } from "./core/settings.ts";
+export { defaultPlugins } from "./core/settings.ts";
+export type {
 	FailureKind,
+	FetchResult,
 	FragmentSelection,
-	PageExtractor,
-	PageFailure,
-	PageKind,
-	PageOutput,
-	PageRecord,
+	Image,
+	Page,
 	PageSection,
-	PageSuccess,
-	RefreshSummary,
-	RunRecord,
-	RunSummary,
-	SeedSummary,
+	Plugin,
+	PluginContext,
+	PluginPage,
+	ReadFailure,
+	ReadResult,
+	RenderMode,
 } from "./core/types.ts";
-export { InputError };
-
-export type CaptureOptions = {
-	url: string;
-	outDir?: string;
-	max?: number;
-	concurrency?: number;
-	clean?: boolean;
-	// Capture only the supplied page. Site discovery is the default for
-	// section and site roots; specific page URLs are captured alone.
-	page?: boolean;
-	preferMarkdown?: boolean;
-	site?: boolean;
-	include?: string[];
-	exclude?: string[];
-	userAgent?: string;
-	timeoutMs?: number;
-	maxBytes?: number;
-	render?: boolean;
-	signal?: AbortSignal;
-};
-
-export type RefreshOptions = {
-	outDir: string;
-	max?: number;
-	concurrency?: number;
-	timeoutMs?: number;
-	render?: boolean;
-	signal?: AbortSignal;
-};
-
-export type MapOptions = Omit<
-	CaptureOptions,
-	"outDir" | "clean" | "page" | "site"
->;
-
-export type ResultError = { code: string; retryable: boolean };
-
-export type PlanRenderSummary = {
-	attempted: number;
-	rendered: number;
-	failed: number;
-	skipped: number;
-	truncated: boolean;
-	stopReason?: "budget" | "no_new_urls";
-	unavailable?: string;
-	errors?: Array<{ url: string; kind: "timeout" | "render"; error: string }>;
-};
-
-export type CaptureResult = {
-	ok: boolean;
-	message: string;
-	next: string;
-	warnings: string[];
-	outDir: string;
-	summary: RunSummary;
-	pages: RunRecord[];
-	error?: ResultError;
-};
+export type { CrawlRun, CrawlSummary } from "./crawl.ts";
+export { crawl } from "./crawl.ts";
+export type { ReadOptions } from "./read.ts";
+export { read } from "./read.ts";
+export type { FolderOptions, FolderSummary } from "./write/folder.ts";
+export { writeFolder } from "./write/folder.ts";
+export type { Format } from "./write/formats.ts";
+export {
+	formats,
+	markdownTables,
+	pageJson,
+	plainText,
+	render,
+} from "./write/formats.ts";
 
 export type MapResult = {
-	ok: boolean;
-	message: string;
-	next: string;
-	warnings: string[];
-	seedUrl: string;
-	complete: boolean;
-	discoveryTruncated: boolean;
-	limit: number;
-	maxReached: boolean;
-	entries: Array<{ url: string; source: DiscoverySource }>;
-	errors: Array<{ url: string; failureKind?: FailureKind; error?: string }>;
-	errorsOmitted?: number;
-	render?: PlanRenderSummary;
-	error?: ResultError;
+	seed: string;
+	scope: string;
+	urls: Array<{ url: string; source: DiscoverySource }>;
+	truncated: boolean;
 };
 
-// Captures one page or a site into outDir and returns the run summary, the
-// page records, and the same message, next step, and warnings the CLI prints.
-export async function capture(options: CaptureOptions): Promise<CaptureResult> {
-	const { url, page, signal, ...rest } = options;
-	const input: ConfigInput = { seedUrl: url, ...rest };
-	if (page !== undefined) input.pageOnly = page;
-	return runCapture(buildPipelineConfig(input), signal);
-}
-
-// Recaptures an existing corpus from the URL and filters stored in its
-// summary.json and reports what changed.
-export async function refresh(options: RefreshOptions): Promise<CaptureResult> {
-	options.signal?.throwIfAborted();
-	let prior: Awaited<ReturnType<typeof readRefreshSummary>>;
-	try {
-		await recoverInterruptedOutput(options.outDir);
-		prior = await readRefreshSummary(options.outDir);
-	} catch (error) {
-		throw new InputError(
-			errorMessage(error),
-			"Pass a readable DocSnap corpus directory containing summary.json, or capture it first.",
-		);
+// The URLs a crawl starts from: the seed, its llms.txt and sitemap
+// entries, and the seed page's links, without reading any of them.
+export async function map(
+	url: string,
+	options: CrawlOptions = {},
+): Promise<MapResult> {
+	const settings = resolveCrawlSettings(url, options);
+	const session = await startDiscovery(settings);
+	const urls: MapResult["urls"] = [];
+	for (
+		let batch = session.frontier.take(256);
+		batch.length && urls.length < settings.max;
+		batch = session.frontier.take(256)
+	) {
+		for (const item of batch) urls.push({ url: item.url, source: item.source });
 	}
-	const config = buildRefreshConfig(prior, {
-		outDir: options.outDir,
-		max: options.max,
-		concurrency: options.concurrency,
-		timeoutMs: options.timeoutMs,
-		render: options.render,
-	});
-	return runCapture(config, options.signal);
-}
-
-// Plans a site capture and returns the candidate list without writing files.
-// It walks the same traversal as capture, previewing static indexes without
-// fetching every listed page.
-export async function map(options: MapOptions): Promise<MapResult> {
-	const { url, signal, ...rest } = options;
-	const config = buildPipelineConfig({ seedUrl: url, ...rest, site: true });
-	if (signal) config.signal = signal;
-	const chrome = createChromeSession();
-	let captured: Awaited<ReturnType<typeof captureDiscovered>>;
-	try {
-		captured = await captureDiscovered(config, chrome);
-	} finally {
-		await closeChromeSession(chrome);
-	}
-	const failures = captured.records.flatMap((record) =>
-		record.ok
-			? []
-			: [
-					{
-						url: record.url,
-						failureKind: record.failureKind,
-						error: record.error,
-					},
-				],
-	);
-	const errors = failures.slice(0, 3);
-	const entries = [
-		...captured.records.filter((record) => record.ok),
-		...captured.listed,
-	].map(({ url, source }) => ({ url, source }));
-	const discoveryTruncated =
-		captured.discoveryTruncated || !!captured.stopReason || chrome.truncated;
-	const limit = captured.captureLimit;
-	const maxReached = entries.length >= limit;
-	const complete =
-		captured.exhausted &&
-		!discoveryTruncated &&
-		failures.length === 0 &&
-		!chrome.failed;
-	const warnings = [
-		...(failures.length
-			? [
-					`${failures.length} discovered URL${failures.length === 1 ? " failed" : "s failed"}.`,
-				]
-			: []),
-		...(discoveryTruncated && !maxReached
-			? ["Discovery stopped at its safety limit."]
-			: []),
-	];
-	const result: MapResult = {
-		ok: entries.length > 0,
-		message: entries.length
-			? `Found ${entries.length} capture candidate${entries.length === 1 ? "" : "s"}.`
-			: (errors[0]?.error ?? "DocSnap found no usable URLs."),
-		next: entries.length
-			? complete
-				? "Capture the site when you are ready."
-				: maxReached
-					? "Use this map. Increase the page limit only if broader coverage matters."
-					: "Use this map for the current task; capture a specific missing page only if it matters."
-			: "Check that the URL is public and reachable, then retry.",
-		warnings,
-		seedUrl: config.seedUrl,
-		complete,
-		discoveryTruncated,
-		limit,
-		maxReached,
-		entries,
-		errors,
+	return {
+		seed: session.seed,
+		scope: session.scope,
+		urls: urls.slice(0, settings.max),
+		truncated: session.frontier.truncated || urls.length > settings.max,
 	};
-	if (failures.length > errors.length)
-		result.errorsOmitted = failures.length - errors.length;
-	if (chrome.attempted > 0 || chrome.truncated) {
-		result.render = {
-			attempted: chrome.attempted,
-			rendered: chrome.rendered,
-			failed: chrome.failed,
-			skipped: chrome.skipped,
-			truncated: chrome.truncated,
-		};
-		if (chrome.stopReason)
-			result.render.stopReason =
-				chrome.stopReason === "budget" ? "budget" : "no_new_urls";
-		if (chrome.unavailable) result.render.unavailable = chrome.unavailable;
-	}
-	if (!result.ok) {
-		result.error = {
-			code: errors[0]?.failureKind?.toUpperCase() ?? "MAP_FAILED",
-			retryable: failureCanRetry(errors[0]?.failureKind),
-		};
-	}
-	return result;
 }
 
-async function runCapture(
-	config: PipelineConfig,
-	signal?: AbortSignal,
-): Promise<CaptureResult> {
-	const { summary, records } = await runPipeline(config, signal);
-	const { ok } = summary;
-	const result: CaptureResult = {
-		ok,
-		...summaryOutcome(summary),
-		outDir: summary.outDir,
-		summary,
-		pages: records,
-	};
-	if (!ok) result.error = summaryFailure(summary);
-	return result;
+// A raw fetch with every public-network safety check: the building block for
+// a custom scraper that wants bytes, not Markdown.
+export function fetchUrl(
+	url: string,
+	options: FetchOptions & { accept?: string } = {},
+): Promise<FetchResult> {
+	const { accept, ...rest } = options;
+	return fetchText(url, resolveSettings(rest), accept ? { accept } : {});
 }
+
+export { parseHTML } from "linkedom";

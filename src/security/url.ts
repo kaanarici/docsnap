@@ -42,9 +42,6 @@ export function validatePublicHttpUrl(raw: string): string | undefined {
 	if (url.username || url.password) {
 		return "URL credentials are not allowed";
 	}
-	if (hasSensitiveQuery(url)) {
-		return "credential-like query parameters are not allowed";
-	}
 	if (allowsExactTestOrigin(url)) return undefined;
 	const hostname = normalizedHostname(url);
 	if (!hostname || blockedHostname.test(hostname)) {
@@ -153,10 +150,13 @@ export function setTestOriginForTests(origin: string | undefined) {
 	testOrigin = origin;
 }
 
+// Query names that usually carry a credential or a signature. Such URLs may
+// be read, but their values are never written to a folder or archive.
+export const isSensitiveQueryName = (name: string) =>
+	sensitiveQueryName.test(name);
+
 export function hasSensitiveQuery(url: URL): boolean {
-	return [...url.searchParams.keys()].some((name) =>
-		sensitiveQueryName.test(name),
-	);
+	return [...url.searchParams.keys()].some(isSensitiveQueryName);
 }
 
 // Public means globally routable: any IPv4 address or IPv6 global unicast

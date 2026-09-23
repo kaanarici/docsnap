@@ -1,0 +1,213 @@
+import { candidateKey, identityKeys } from "./core/identity.ts";
+import { type CrawlOptions, resolveCrawlSettings } from "./core/settings.ts";
+import type {
+	CrawlSettings,
+	DiscoveredUrl,
+	FailureKind,
+	ReadResult,
+} from "./core/types.ts";
+import { type DiscoverySession, startDiscovery } from "./discover/index.ts";
+import { resourceAllowed } from "./discover/robots.ts";
+import { type Inspection, inspect, toPage } from "./read.ts";
+import {
+	type ChromeSummary,
+	chromeSummary,
+	closeChromeSession,
+	crawlChromeBudgetMs,
+	createChromeSession,
+} from "./render/session.ts";
+
+export type CrawlSummary = {
+	seedUrl: string;
+	// The path prefix the crawl stayed under.
+	scope: string;
+	pages: number;
+	failed: number;
+	duplicates: number;
+	byFailureKind: Partial<Record<FailureKind, number>>;
+	// Every page in scope was reached and read without a transient failure.
+	// Only a complete crawl may be trusted to show that a page is gone.
+	complete: boolean;
+	maxReached: boolean;
+	discoveryTruncated: boolean;
+	stopReason?: "rate_limited";
+	retryAt?: string;
+	render?: ChromeSummary;
+};
+
+// Pages arrive as they are read. Iterate to drive the crawl; summary settles
+// when iteration ends.
+export type CrawlRun = AsyncIterable<ReadResult> & {
+	readonly settings: CrawlSettings;
+	// Settles once discovery has read the seed, before any page arrives.
+	readonly discovery: Promise<{ seed: string; scope: string }>;
+	readonly summary: Promise<CrawlSummary>;
+};
+
+// Failures that say nothing about whether the page still exists.
+const transientFailures = new Set<FailureKind>(["fetch", "timeout", "http"]);
+
+export function crawl(url: string, options: CrawlOptions = {}): CrawlRun {
+	const settings = resolveCrawlSettings(url, options);
+	// Discovery starts now, so callers can place output before iterating.
+	const session = startDiscovery(settings);
+	const discovery = session.then(({ seed, scope }) => ({ seed, scope }));
+	discovery.catch(() => {});
+	let settle: (summary: CrawlSummary) => void = () => {};
+	let fail: (error: unknown) => void = () => {};
+	const summary = new Promise<CrawlSummary>((resolve, reject) => {
+		settle = resolve;
+		fail = reject;
+	});
+	summary.catch(() => {});
+	const pages = (async function* () {
+		try {
+			settle(yield* run(settings, await session));
+		} catch (error) {
+			fail(error);
+			throw error;
+		}
+	})();
+	return {
+		settings,
+		discovery,
+		summary,
+		[Symbol.asyncIterator]: () => pages,
+	};
+}
+
+async function* run(
+	settings: CrawlSettings,
+	session: DiscoverySession,
+): AsyncGenerator<ReadResult, CrawlSummary> {
+	const chrome = createChromeSession(
+		crawlChromeBudgetMs(settings, Math.min(settings.max, 100)),
+	);
+	const gate = (url: string) => resourceAllowed(url, settings);
+	const seen = new Set<string>();
+	const captured = new Set<string>();
+	const rateLimited = new Set<string>();
+	const summary: CrawlSummary = {
+		seedUrl: settings.seedUrl,
+		scope: session.scope,
+		pages: 0,
+		failed: 0,
+		duplicates: 0,
+		byFailureKind: {},
+		complete: false,
+		maxReached: false,
+		discoveryTruncated: false,
+	};
+	let transient = false;
+	type Done = { id: number; item: DiscoveredUrl; inspection: Inspection };
+	const active = new Map<number, { origin: string; task: Promise<Done> }>();
+	let nextId = 0;
+
+	const originOf = (item: DiscoveredUrl) => new URL(item.url).origin;
+	const busy = (origin: string) => {
+		let count = 0;
+		for (const entry of active.values()) if (entry.origin === origin) count++;
+		return count >= settings.perOrigin;
+	};
+	// URLs whose origin is at its concurrency limit wait here, in order.
+	const waiting: DiscoveredUrl[] = [];
+	const nextUnseen = (): DiscoveredUrl | undefined => {
+		for (;;) {
+			const [item] = session.frontier.take(1);
+			if (!item) return undefined;
+			const key = candidateKey(item.url);
+			if (seen.has(key)) continue;
+			seen.add(key);
+			if (!rateLimited.has(originOf(item))) return item;
+			transient = true;
+		}
+	};
+	const takeNext = (): DiscoveredUrl | undefined => {
+		const ready = waiting.findIndex((item) => !busy(originOf(item)));
+		if (ready >= 0) return waiting.splice(ready, 1)[0];
+		for (let item = nextUnseen(); item; item = nextUnseen()) {
+			if (!busy(originOf(item))) return item;
+			waiting.push(item);
+		}
+		return undefined;
+	};
+	const start = (item: DiscoveredUrl) => {
+		const id = nextId++;
+		const task = inspect(item, settings, {
+			chrome,
+			...(item.wasSeed ? {} : { gate }),
+			filters: settings,
+		}).then((inspection) => ({ id, item, inspection }));
+		active.set(id, { origin: originOf(item), task });
+	};
+
+	try {
+		for (;;) {
+			settings.signal?.throwIfAborted();
+			while (
+				active.size < settings.concurrency &&
+				summary.pages + active.size < settings.max
+			) {
+				const item = takeNext();
+				if (!item) break;
+				start(item);
+			}
+			if (active.size === 0) break;
+			const { id, item, inspection } = await Promise.race(
+				[...active.values()].map((entry) => entry.task),
+			);
+			active.delete(id);
+			const { record, resources } = inspection;
+			if (record.ok)
+				session.frontier.observeLinks(record.finalUrl, record.links);
+			session.frontier.observeLinks(record.finalUrl, resources.links);
+			if (resources.next)
+				session.frontier.observeLinks(record.finalUrl, [resources.next]);
+			summary.discoveryTruncated ||= Boolean(resources.truncated);
+			if (!record.ok) {
+				if (record.status === 429) {
+					rateLimited.add(originOf(item));
+					summary.stopReason = "rate_limited";
+					if (
+						record.retryAt &&
+						(!summary.retryAt ||
+							Date.parse(record.retryAt) > Date.parse(summary.retryAt))
+					)
+						summary.retryAt = record.retryAt;
+				}
+				if (transientFailures.has(record.failureKind)) transient = true;
+				summary.failed++;
+				summary.byFailureKind[record.failureKind] =
+					(summary.byFailureKind[record.failureKind] ?? 0) + 1;
+				yield { ...record, contentTrust: "unverified_web" };
+				continue;
+			}
+			const keys = identityKeys(record);
+			if (keys.some((key) => captured.has(key))) {
+				summary.duplicates++;
+				continue;
+			}
+			for (const key of keys) captured.add(key);
+			summary.pages++;
+			yield toPage(record, inspection);
+		}
+	} finally {
+		// Abandoned iteration: let in-flight reads finish before Chrome closes.
+		await Promise.allSettled([...active.values()].map((entry) => entry.task));
+		await closeChromeSession(chrome);
+	}
+	const exhausted = waiting.length === 0 && nextUnseen() === undefined;
+	summary.maxReached = summary.pages >= settings.max;
+	summary.discoveryTruncated ||= session.frontier.truncated;
+	const render = chromeSummary(chrome);
+	if (render) summary.render = render;
+	summary.complete =
+		exhausted &&
+		!summary.maxReached &&
+		!summary.discoveryTruncated &&
+		!summary.stopReason &&
+		!transient &&
+		!render?.truncated &&
+		!render?.unavailable;
+	return summary;
+}

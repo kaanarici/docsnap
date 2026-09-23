@@ -1,5 +1,5 @@
 import { parseHTML } from "linkedom";
-import { maxGeneratedCapturePages } from "../core/config.ts";
+import { maxLinksPerPage } from "../core/limits.ts";
 import type { FetchResult } from "../core/types.ts";
 import {
 	normalizeDiscoveryResourceUrl,
@@ -35,7 +35,7 @@ export function discoverPageResources(
 		if (isControlLink(link)) continue;
 		const url = normalizeUrl(link.getAttribute("href") ?? "", base);
 		if (!url) continue;
-		if (links.size >= maxGeneratedCapturePages && !links.has(url)) {
+		if (links.size >= maxLinksPerPage && !links.has(url)) {
 			truncated = true;
 			break;
 		}
@@ -73,11 +73,7 @@ export function discoverFetchedResources(
 			/\.mdx?$/i.test(new URL(result.finalUrl).pathname))
 	) {
 		return {
-			links: sameScopeLinks(
-				result.body,
-				result.finalUrl,
-				maxGeneratedCapturePages,
-			),
+			links: sameScopeLinks(result.body, result.finalUrl, maxLinksPerPage),
 		};
 	}
 	return { links: [] };
@@ -99,7 +95,7 @@ function discoverLinks(document: Document, base: string) {
 			const href = link.getAttribute("href");
 			const url = href ? normalizeUrl(href, base) : undefined;
 			if (url) urls.add(url);
-			if (urls.size >= maxGeneratedCapturePages) return [...urls];
+			if (urls.size >= maxLinksPerPage) return [...urls];
 		}
 	}
 	return [...urls];

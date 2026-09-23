@@ -28,6 +28,7 @@ export const pageExtractors = [
 	"text",
 	"fallback",
 	"structured",
+	"plugin",
 ] as const;
 
 export type PageExtractor = (typeof pageExtractors)[number];
@@ -38,6 +39,7 @@ export const pageKinds = [
 	"article-html",
 	"app-shell",
 	"binary",
+	"data",
 	"feed",
 	"empty",
 	"blocked",
@@ -48,10 +50,6 @@ export type PageKind = (typeof pageKinds)[number];
 export const byteSources = ["http", "chrome"] as const;
 
 type ByteSource = (typeof byteSources)[number];
-
-export const siteAdapterNames = ["writerside"] as const;
-
-export type SiteAdapterName = (typeof siteAdapterNames)[number];
 
 const failureKinds = [
 	"app_shell",
@@ -87,24 +85,29 @@ export type HttpResponse = {
 	body: Uint8Array;
 };
 
-export type PipelineConfig = {
-	seedUrl: string;
-	outDir: string;
-	max: number;
-	maxExplicit: boolean;
-	concurrency: number;
-	perOrigin: number;
-	clean: boolean;
-	pageOnly: boolean;
-	preferMarkdown?: boolean;
-	include: string[];
-	exclude: string[];
+// When local Chrome may load a page: only for app shells no other path
+// could read, for every page, or never.
+export type RenderMode = "auto" | "always" | "never";
+
+// What every fetch, extraction, and render needs. Crawls add their scope.
+export type Settings = {
 	userAgent: string;
 	timeoutMs: number;
 	maxBytes: number;
-	// Allow local Chrome for app shells that no other path could read.
-	render: boolean;
+	preferMarkdown: boolean;
+	render: RenderMode;
+	concurrency: number;
+	perOrigin: number;
+	plugins: readonly Plugin[];
 	signal?: AbortSignal;
+};
+
+export type CrawlSettings = Settings & {
+	seedUrl: string;
+	// Page limit for the crawl.
+	max: number;
+	include: string[];
+	exclude: string[];
 };
 
 type FetchBase = {
@@ -117,12 +120,11 @@ type FetchBase = {
 	// SHA-256 of the document bytes, or of the decoded text for text pages.
 	sourceHash?: string;
 	// The resource sourceHash covers when it is not finalUrl: a Markdown
-	// alternate or an adapter's data route.
+	// alternate or a plugin's data route.
 	sourceUrl?: string;
-	adapter?: SiteAdapterName;
+	// The plugin that changed the response.
+	plugin?: string;
 	redirects?: RedirectHop[];
-	etag?: string;
-	lastModified?: string;
 	fetchedAt?: string;
 };
 
@@ -135,15 +137,7 @@ export type RedirectHop = {
 
 export type FetchResult = FetchBase &
 	(
-		| { ok: true; notModified?: false; error?: never; failureKind?: never }
-		| {
-				ok: true;
-				notModified: true;
-				status: 304;
-				body: "";
-				error?: never;
-				failureKind?: never;
-		  }
+		| { ok: true; error?: never; failureKind?: never }
 		| {
 				ok: false;
 				error: string;
@@ -152,11 +146,7 @@ export type FetchResult = FetchBase &
 		  }
 	);
 
-export type ConditionalRequest = {
-	etag?: string;
-	lastModified?: string;
-	urls: string[];
-};
+export type FetchSuccess = Extract<FetchResult, { ok: true }>;
 
 export type DiscoveryResourceSeed = {
 	url: string;
@@ -184,8 +174,6 @@ type PageBase = {
 	source: DiscoverySource;
 	wasSeed?: true;
 	redirects: RedirectHop[];
-	etag?: string;
-	lastModified?: string;
 	fetchedAt: string;
 };
 
@@ -205,19 +193,21 @@ export type PageSuccess = PageBase & {
 	links: string[];
 	linksTruncated?: true;
 	sourceHash: string;
-	// Hash of the extracted Markdown before local links are rewritten.
+	// Hash of the extracted Markdown.
 	contentHash: string;
 	extractor: PageExtractor;
 	extractorVersion: string;
 	sourceUrl?: string;
-	adapter?: SiteAdapterName;
+	plugin?: string;
 	kind?: PageKind;
 	byteSource?: ByteSource;
 	qualityReasons: string[];
 	selection?: FragmentSelection;
+	// Structured data the page publishes as JSON-LD.
+	jsonLd?: unknown[];
+	// Structured data a plugin extracted.
+	data?: unknown;
 };
-
-export type PathedPage = PageSuccess & { outputPath: string };
 
 // One heading and the text beneath it, with an estimated token count.
 export type PageSection = {
@@ -227,107 +217,60 @@ export type PageSection = {
 	tokens: number;
 };
 
-export type PageOutput = PathedPage & {
-	rendered: string;
-	outputHash: string;
-	sections: PageSection[];
-};
-
 export type PageFailure = PageBase & {
 	ok: false;
-	markdown: "";
-	links: [];
 	sourceHash?: string;
-	contentHash: "";
-	extractor: "none";
-	qualityReasons: [];
 	error: string;
 	failureKind: FailureKind;
+	retryAt?: string;
 };
 
 export type PageRecord = PageSuccess | PageFailure;
 
-export type RunRecord = PageOutput | PageFailure;
+export type Image = { url: string; alt: string };
 
-export type RunSummary = {
-	ok: boolean;
-	generator: string;
-	// SHA-256 over every written page's output path and output hash.
-	corpusHash: string;
-	seedUrl: string;
-	seed: SeedSummary;
-	outDir: string;
-	captureMode: "page" | "site";
-	renderRequested?: true;
-	preferMarkdown?: boolean;
-	userAgent: string;
-	include?: string[];
-	exclude?: string[];
-	generatedAt: string;
+// What read returns: the page plus views derived from its Markdown, and the
+// captures the caller asked for.
+export type Page = PageSuccess & {
 	contentTrust: "unverified_web";
-	max: number;
-	maxExplicit?: true;
-	maxReached: boolean;
-	discoveryTruncated?: boolean;
-	stopReason?: "rate_limited";
-	retryAt?: string;
-	written: number;
-	failed: number;
-	lowQuality: number;
-	qualityWarnings: number;
-	byFailureKind: Partial<Record<FailureKind, number>>;
-	errors: Array<{ url: string; error: string; failureKind: FailureKind }>;
-	errorsOmitted?: number;
-	render?: {
-		recovered: number;
-		failed: number;
-		skipped: number;
-		truncated: boolean;
-		stopReason?: "budget" | "no_recovery";
-		unavailable?: string;
-	};
-	robots?: { origin: string; unavailable: string };
-	refresh?: RefreshSummary;
+	sections: PageSection[];
+	images: Image[];
+	imagesTruncated?: true;
+	section?: string;
+	// The fetched source text (HTML, Markdown, JSON...), when requested.
+	raw?: string;
+	// PNG and PDF captures from local Chrome, when requested.
+	screenshot?: Uint8Array;
+	pdf?: Uint8Array;
 };
 
-export type SeedSummary = {
-	attempted: boolean;
-	included: boolean;
-	url?: string;
-	finalUrl?: string;
-	redirected?: true;
-	source?: DiscoverySource;
-	kind?: "page" | "discovery_resource";
-	outputPath?: string;
-	pagesWritten?: number;
-	omissionReason?:
-		| "not_discovered"
-		| "failed"
-		| "not_written"
-		| "empty_resource";
-	failureKind?: FailureKind;
-	error?: string;
+export type ReadFailure = PageFailure & { contentTrust: "unverified_web" };
+
+export type ReadResult = Page | ReadFailure;
+
+// A plugin adapts one kind of site. afterFetch may replace a successful
+// response before extraction (for example, fill an app shell from the data
+// route it loads). extract may take over extraction for responses it
+// recognizes; returning undefined falls through to the built-in extractors.
+export type Plugin = {
+	name: string;
+	afterFetch?(
+		result: FetchSuccess,
+		context: PluginContext,
+	): Promise<FetchResult | undefined>;
+	extract?(
+		input: { result: FetchSuccess; document?: Document },
+		context: PluginContext,
+	): Promise<PluginPage | undefined>;
 };
 
-export type RefreshChangedPage = {
-	change: "new" | "changed" | "removed";
-	url: string;
-	finalUrl: string;
-	outputPath: string;
-	previousOutputPath?: string;
-};
+export type PluginPage = { markdown: string; title?: string; data?: unknown };
 
-export type RefreshSummary = {
-	enabled: boolean;
-	reason?: "clean" | "missing_manifest" | "invalid_manifest" | "seed_mismatch";
-	new: number;
-	changed: number;
-	unchanged: number;
-	removed: number;
-	changedPages: RefreshChangedPage[];
-};
-
-export type PipelineResult = {
-	records: RunRecord[];
-	summary: RunSummary;
+export type PluginContext = {
+	settings: Settings;
+	// Fetches through the same public-network safety checks, without plugins.
+	fetch(
+		url: string,
+		options?: { accept?: string; maxBytes?: number },
+	): Promise<FetchResult>;
 };

@@ -1,14 +1,17 @@
 import { parseHTML } from "linkedom";
-import { maxGeneratedCapturePages } from "../core/config.ts";
 import { errorMessage } from "../core/errors.ts";
+import { maxLinksPerPage } from "../core/limits.ts";
 import { markdownLinkHrefs } from "../core/markdown.ts";
 import { wordCount } from "../core/text.ts";
 import type {
 	FetchedUrl,
 	FetchResult,
+	FetchSuccess,
 	PageExtractor,
 	PageKind,
 	PageRecord,
+	Plugin,
+	PluginContext,
 } from "../core/types.ts";
 import { urlWithoutFragment } from "../core/url.ts";
 import {
@@ -58,6 +61,7 @@ type HtmlClass =
 export type ExtractionOptions = {
 	allowPartialDocuments?: boolean;
 	fragment?: string;
+	plugins?: { list: readonly Plugin[]; context: PluginContext };
 };
 
 export async function extractPage(
@@ -100,6 +104,8 @@ export async function extractPage(
 			);
 		const document =
 			textAsset || markdownLike ? undefined : parseDocument(result.body);
+		const jsonLd = document ? readJsonLd(document) : [];
+		const plugged = await pluginExtract(result, document, options?.plugins);
 		const resources: PageResources =
 			options?.fragment === undefined
 				? discoverFetchedResources(result, document)
@@ -109,12 +115,31 @@ export async function extractPage(
 		const withLinks = (record: PageRecord): PageRecord => {
 			if (record.ok) {
 				const merged = [...new Set([...record.links, ...links])];
-				if (resources.truncated || merged.length > maxGeneratedCapturePages)
+				if (resources.truncated || merged.length > maxLinksPerPage)
 					record.linksTruncated = true;
-				record.links = merged.slice(0, maxGeneratedCapturePages);
+				record.links = merged.slice(0, maxLinksPerPage);
 			}
 			return record;
 		};
+		if (plugged) {
+			const title = plugged.page.title ?? (document && documentTitle(document));
+			return withLinks(
+				recordFromExtracted(
+					input,
+					{
+						markdown: plugged.page.markdown,
+						extractor: "plugin",
+						plugin: plugged.name,
+						...(title ? { title } : {}),
+						...(plugged.page.data !== undefined
+							? { data: plugged.page.data }
+							: {}),
+						jsonLd,
+					},
+					document ? "article-html" : "markdown",
+				),
+			);
+		}
 		if (textAsset || markdownLike) {
 			return withLinks(
 				recordFromExtracted(
@@ -156,6 +181,7 @@ export async function extractPage(
 		}
 
 		const extracted = await extractBody(result, document, classified.kind);
+		extracted.jsonLd = jsonLd;
 		return withLinks(recordFromExtracted(input, extracted, classified.kind));
 	} catch (error) {
 		return failedRecord(
@@ -525,4 +551,43 @@ function meta(document: Document, name: string) {
 		if (content) return content;
 	}
 	return undefined;
+}
+
+// The first plugin that recognizes the response extracts it.
+async function pluginExtract(
+	result: FetchSuccess,
+	document: Document | undefined,
+	plugins: ExtractionOptions["plugins"],
+) {
+	for (const plugin of plugins?.list ?? []) {
+		if (!plugin.extract) continue;
+		plugins?.context.settings.signal?.throwIfAborted();
+		try {
+			const page = await plugin.extract(
+				document ? { result, document } : { result },
+				plugins!.context,
+			);
+			if (page) return { name: plugin.name, page };
+		} catch {}
+	}
+	return undefined;
+}
+
+const maxJsonLdBlocks = 32;
+const maxJsonLdChars = 256 * 1024;
+
+// JSON-LD blocks the page publishes, read before scripts are removed.
+function readJsonLd(document: Document): unknown[] {
+	const blocks: unknown[] = [];
+	for (const script of document.querySelectorAll(
+		'script[type="application/ld+json" i]',
+	)) {
+		if (blocks.length >= maxJsonLdBlocks) break;
+		const text = script.textContent?.trim();
+		if (!text || text.length > maxJsonLdChars) continue;
+		try {
+			blocks.push(JSON.parse(text));
+		} catch {}
+	}
+	return blocks;
 }

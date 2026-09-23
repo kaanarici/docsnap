@@ -10,7 +10,7 @@ import {
 } from "../core/json.ts";
 import { awaitWithSignal } from "../core/parallel.ts";
 import { setOf } from "../core/text.ts";
-import type { FetchResult, HeaderMap, PipelineConfig } from "../core/types.ts";
+import type { FetchResult, HeaderMap, Settings } from "../core/types.ts";
 import { loadRobots, maxRobotsBytes, type Robots } from "../discover/robots.ts";
 import { declaredCharset } from "../fetch/body.ts";
 import { ResponseTooLargeError } from "../fetch/errors.ts";
@@ -42,6 +42,9 @@ const chromeFlags = (
 ).split("\0");
 
 const allowedTypes = setOf("Document Script Worker XHR Fetch Stylesheet");
+const visualTypes = setOf("Image Font");
+// Tallest full-page screenshot, in CSS pixels.
+const maxCaptureHeight = 16_384;
 const fetchPatterns = ["http://*", "https://*"].map((urlPattern) => ({
 	urlPattern,
 	requestStage: "Request",
@@ -65,10 +68,14 @@ export type ChromiumRenderMetrics = {
 	truncated: boolean;
 };
 
+// PNG and PDF bytes of the rendered page.
+export type RenderCapture = { screenshot?: Uint8Array; pdf?: Uint8Array };
+
 export type ChromiumRenderResult =
 	| {
 			ok: true;
 			result: FetchResult;
+			capture?: RenderCapture;
 			metrics: ChromiumRenderMetrics;
 	  }
 	| {
@@ -83,6 +90,8 @@ type ChromiumOpenResult =
 	| { ok: false; error: string };
 type Run = {
 	shell: FetchResult;
+	// Screenshots need the images and fonts a text render skips.
+	visual: boolean;
 	shellFulfillment?: { contentType?: string };
 	signal: AbortSignal;
 	origins: Set<string>;
@@ -101,7 +110,7 @@ type Run = {
 };
 
 export async function openChromiumRenderer(
-	config: PipelineConfig,
+	config: Settings,
 ): Promise<ChromiumOpenResult> {
 	let view: Bun.WebView | undefined;
 	let renderer: ChromiumRenderer | undefined;
@@ -147,7 +156,7 @@ export class ChromiumRenderer {
 	private evaluationQueue: Promise<void> = Promise.resolve();
 	constructor(
 		private readonly view: BrowserView,
-		private readonly config: PipelineConfig,
+		private readonly config: Settings,
 	) {
 		view.addEventListener("Network.requestWillBeSent", (event) =>
 			this.onRequest(event.data),
@@ -167,13 +176,14 @@ export class ChromiumRenderer {
 		options: {
 			signal?: AbortSignal;
 			explicitSeed?: boolean;
+			capture?: { screenshot?: boolean; pdf?: boolean };
 		} = {},
 	): Promise<ChromiumRenderResult> {
 		const started = performance.now();
 		if (this.closed)
 			return this.failure("render", "Renderer is closed", started);
 		if (this.run) return this.failure("render", "Renderer is busy", started);
-		if (!shell.ok || shell.notModified || !shell.body) {
+		if (!shell.ok || !shell.body) {
 			return this.failure("render", "Fetched HTML required", started);
 		}
 		const startUrl = shell.redirects?.length ? shell.url : shell.finalUrl;
@@ -189,6 +199,7 @@ export class ChromiumRenderer {
 		const fulfillment = responseHeadersFor(shell) && shellFulfillment(shell);
 		const run: Run = {
 			shell,
+			visual: Boolean(options.capture?.screenshot || options.capture?.pdf),
 			signal: AbortSignal.any(signals),
 			inflight: 0,
 			intercepted: 0,
@@ -255,9 +266,13 @@ export class ChromiumRenderer {
 							error: `HTTP ${document.status}`,
 							failureKind: failureKind(document.status),
 						};
+			const capture = options.capture
+				? await this.capture(options.capture, run.signal)
+				: undefined;
 			return {
 				ok: true,
 				result,
+				...(capture ? { capture } : {}),
 				metrics: this.metrics(performance.now() - started, run),
 			};
 		} catch (error) {
@@ -345,7 +360,9 @@ export class ChromiumRenderer {
 			if (
 				run.intercepted > maxInterceptedRequests ||
 				request.method !== "GET" ||
-				(!allowedTypes.has(type) && !(type === "Other" && workerScript)) ||
+				(!allowedTypes.has(type) &&
+					!(run.visual && visualTypes.has(type)) &&
+					!(type === "Other" && workerScript)) ||
 				!parsed ||
 				validatePublicHttpUrl(request.url) ||
 				sensitivePath.test(parsed.pathname)
@@ -423,6 +440,45 @@ export class ChromiumRenderer {
 		} finally {
 			run.inflight--;
 		}
+	}
+
+	private async capture(
+		wanted: { screenshot?: boolean; pdf?: boolean },
+		signal: AbortSignal,
+	): Promise<RenderCapture> {
+		const capture: RenderCapture = {};
+		if (wanted.screenshot) {
+			const metrics = await this.send("Page.getLayoutMetrics", {}, signal);
+			const size = isJsonObject(metrics["cssContentSize"])
+				? metrics["cssContentSize"]
+				: {};
+			const width = Math.ceil(Number(size["width"]) || 1280);
+			const height = Math.min(
+				maxCaptureHeight,
+				Math.ceil(Number(size["height"]) || 800),
+			);
+			const shot = await this.send(
+				"Page.captureScreenshot",
+				{
+					format: "png",
+					captureBeyondViewport: true,
+					clip: { x: 0, y: 0, width, height, scale: 1 },
+				},
+				signal,
+			);
+			if (typeof shot["data"] === "string")
+				capture.screenshot = Buffer.from(shot["data"], "base64");
+		}
+		if (wanted.pdf) {
+			const pdf = await this.send(
+				"Page.printToPDF",
+				{ printBackground: true },
+				signal,
+			);
+			if (typeof pdf["data"] === "string")
+				capture.pdf = Buffer.from(pdf["data"], "base64");
+		}
+		return capture;
 	}
 
 	private async configure() {
