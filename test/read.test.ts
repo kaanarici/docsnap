@@ -116,6 +116,22 @@ test("read only probes a Markdown alternate when the direct page is unreadable",
 	expect(requests).toEqual(["/app", "/app.md"]);
 });
 
+test("a page's links and images list only public URLs", async () => {
+	const { origin } = serve((path) =>
+		path === "/links"
+			? htmlResponse(
+					`<main><h1>Links</h1><p>${"Links to public and private places. ".repeat(6)}</p><p><a href="https://docs.example.com/public">Public</a> <a href="http://localhost:3000/admin">Local</a> <a href="http://10.0.0.1/internal">Internal</a> <a href="file:///etc/passwd">File</a> <img src="http://127.0.0.1/pixel.png" alt="Pixel"> <img src="https://docs.example.com/logo.png" alt="Logo"></p></main>`,
+				)
+			: undefined,
+	);
+	const page = await read(`${origin}/links`);
+	if (!page.ok) throw new Error(page.error);
+	expect(page.links).toEqual(["https://docs.example.com/public"]);
+	expect(page.images).toEqual([
+		{ url: "https://docs.example.com/logo.png", alt: "Logo" },
+	]);
+});
+
 test("read follows redirects and records every hop", async () => {
 	const { origin } = fixture();
 	expect(await read(`${origin}/moved`)).toMatchObject({

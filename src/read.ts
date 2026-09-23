@@ -340,6 +340,9 @@ export function toPage(
 	});
 	const page: Page = {
 		...record,
+		// Discovery keeps every link it can follow; a page lists only the
+		// public ones, as it does its images, for readers that follow them.
+		links: publicHrefs(record.links, record.finalUrl, maxLinksPerPage),
 		contentTrust: "unverified_web",
 		sections: sectionsOf(record.markdown),
 		images,
