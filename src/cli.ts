@@ -514,6 +514,10 @@ function crawlWarnings(summary: import("./crawl.ts").CrawlSummary) {
 		warnings.push(
 			`The site rate-limited the crawl${summary.retryAt ? ` until ${summary.retryAt}` : ""}.`,
 		);
+	if (summary.robots)
+		warnings.push(
+			`robots.txt at ${summary.robots.origin} could not be read (${summary.robots.unavailable}), so no discovered page was tried. Retry, or raise --timeout.`,
+		);
 	if (summary.render?.unavailable)
 		warnings.push(`Chrome was unavailable: ${summary.render.unavailable}`);
 	return warnings;

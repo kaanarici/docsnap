@@ -63,6 +63,9 @@ type InspectContext = {
 	chrome: ChromeSession;
 	// Robots gate for pages DocSnap chose itself; the explicit seed has none.
 	gate?: FetchUrlGate;
+	// Robots gate for a guessed Markdown alternate; defaults to gate. A crawl
+	// gates the seed's alternate too, since DocSnap chose that URL itself.
+	alternateGate?: FetchUrlGate;
 	// Crawl path filters, applied to where a discovered page finally landed.
 	filters?: Pick<CrawlSettings, "include" | "exclude">;
 	extraction?: ExtractionOptions;
@@ -181,7 +184,7 @@ export async function inspect(
 		// An unreadable page may still publish its content as Markdown.
 		const alternate = await fetchCandidate(item, settings, {
 			gate: context.gate,
-			alternateGate: context.gate,
+			alternateGate: context.alternateGate ?? context.gate,
 			fallback: input.result,
 		});
 		if (alternate !== input.result) {

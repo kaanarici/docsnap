@@ -7,7 +7,7 @@ import type {
 	ReadResult,
 } from "./core/types.ts";
 import { type DiscoverySession, startDiscovery } from "./discover/index.ts";
-import { resourceAllowed } from "./discover/robots.ts";
+import { loadedRobots, resourceAllowed } from "./discover/robots.ts";
 import { type Inspection, inspect, toPage } from "./read.ts";
 import {
 	type ChromeSummary,
@@ -32,6 +32,9 @@ export type CrawlSummary = {
 	discoveryTruncated: boolean;
 	stopReason?: "rate_limited";
 	retryAt?: string;
+	// Set when the seed origin's robots.txt could not be read. Discovered
+	// pages were then never tried, so the crawl cannot be complete.
+	robots?: { origin: string; unavailable: string };
 	render?: ChromeSummary;
 };
 
@@ -136,6 +139,7 @@ async function* run(
 		const task = inspect(item, settings, {
 			chrome,
 			...(item.wasSeed ? {} : { gate }),
+			alternateGate: gate,
 			filters: settings,
 		}).then((inspection) => ({ id, item, inspection }));
 		active.set(id, { origin: originOf(item), task });
@@ -197,6 +201,10 @@ async function* run(
 		await closeChromeSession(chrome);
 	}
 	const exhausted = waiting.length === 0 && nextUnseen() === undefined;
+	const origin = new URL(session.seed).origin;
+	const robots = await loadedRobots(origin, settings);
+	if (robots?.unavailable)
+		summary.robots = { origin, unavailable: robots.unavailable };
 	summary.maxReached = summary.pages >= settings.max;
 	summary.discoveryTruncated ||= session.frontier.truncated;
 	const render = chromeSummary(chrome);
@@ -206,6 +214,7 @@ async function* run(
 		!summary.maxReached &&
 		!summary.discoveryTruncated &&
 		!summary.stopReason &&
+		!summary.robots &&
 		!transient &&
 		!render?.truncated &&
 		!render?.unavailable;
