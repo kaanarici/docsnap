@@ -26,6 +26,7 @@ import {
 import { type SourceFormat, sourceFormat } from "./content.ts";
 import { readCode, readData } from "./data.ts";
 import { extractDocument } from "./document.ts";
+import { entryLinks, parseFeed, readFeed } from "./feed.ts";
 import { extractFragment } from "./fragment.ts";
 import { headingIdMap, stripPermalinks } from "./headings.ts";
 import {
@@ -81,15 +82,6 @@ export async function extractPage(
 			throw new Error("Fragment selection requires source HTML");
 		if (result.document) return await extractDocument(input, reading);
 		const format = sourceFormat(result);
-		if (format === "feed") {
-			return failedRecord(
-				result,
-				source,
-				"feed resource, not a content page",
-				"empty",
-				wasSeed,
-			);
-		}
 		if (options?.fragment !== undefined && format !== "html")
 			throw new Error(
 				"Fragment selection requires source HTML; Markdown heading IDs are not source fragments",
@@ -97,10 +89,13 @@ export async function extractPage(
 		const document = format === "html" ? parseDocument(result.body) : undefined;
 		const jsonLd = document ? readJsonLd(document) : [];
 		const plugged = await pluginExtract(result, document, options?.plugins);
+		const feed = format === "feed" ? parseFeed(result) : undefined;
 		const resources: PageResources =
-			options?.fragment === undefined
-				? discoverFetchedResources(result, document)
-				: { links: [] };
+			options?.fragment !== undefined
+				? { links: [] }
+				: feed
+					? { links: entryLinks(feed) }
+					: discoverFetchedResources(result, document);
 		observe?.(resources);
 		const { links } = resources;
 		const withLinks = (record: PageRecord): PageRecord => {
@@ -131,6 +126,17 @@ export async function extractPage(
 				),
 			);
 		}
+		// A crawl follows a feed's entries; only a read wants the feed itself.
+		if (feed)
+			return reading
+				? withLinks(recordFromExtracted(input, readFeed(feed, result), "feed"))
+				: failedRecord(
+						result,
+						source,
+						"feed resource, not a content page",
+						"empty",
+						wasSeed,
+					);
 		if (format !== "html") return withLinks(readSource(format, input, result));
 		if (!document) {
 			return failedRecord(result, source, "empty content", "empty", wasSeed);
@@ -327,11 +333,18 @@ function htmlFallback(
 
 // Text sources DocSnap reads without an HTML extractor.
 function readSource(
-	format: Exclude<SourceFormat, "html" | "feed">,
+	format: Exclude<SourceFormat, "html">,
 	input: FetchedUrl,
 	result: FetchSuccess,
 ): PageRecord {
 	switch (format) {
+		// A feed that does not parse as one is still XML or JSON.
+		case "feed":
+			return readSource(
+				/^\s*</.test(result.body) ? "xml" : "json",
+				input,
+				result,
+			);
 		case "markdown":
 			return recordFromExtracted(input, markdownAssetBody(result), "markdown");
 		case "code":

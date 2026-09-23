@@ -277,3 +277,62 @@ test("reads CSV and TSV as tables that write back as CSV", async () => {
 	);
 	expect(render(tsv, "csv")).toBe('name,note\nJane,"a, b, c"\nBob,x|y\n');
 });
+
+test("reads RSS and Atom feeds as their entries, with the feed as data", async () => {
+	const rss = `<?xml version="1.0"?><rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/"><channel>
+		<title>Release notes</title><link>https://example.com/</link><description>What shipped</description>
+		<item><title>v2 &amp; more</title><link>/blog/v2</link><pubDate>Tue, 01 Sep 2026 10:00:00 GMT</pubDate><dc:creator>Ada</dc:creator><description>&lt;p&gt;Faster &lt;b&gt;builds&lt;/b&gt;.&lt;/p&gt;</description></item>
+		<item><title># not a heading</title><link>/blog/v1</link></item>
+	</channel></rss>`;
+	const atom = `<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"><title>Changes</title>
+		<entry><title type="html">&lt;i&gt;Beta&lt;/i&gt; opens</title><link rel="alternate" href="/news/beta"/><updated>2026-09-02T00:00:00Z</updated><summary>Try it.</summary></entry>
+	</feed>`;
+	const origin = serve({
+		"/feed.xml": [rss, "application/rss+xml"],
+		"/atom": [atom, "application/atom+xml"],
+	});
+	const feed = page(await readUrl(`${origin}/feed.xml`));
+	expect(feed.kind).toBe("feed");
+	expect(feed.title).toBe("Release notes");
+	expect(feed.markdown).toContain(`## [v2 & more](${origin}/blog/v2)`);
+	expect(feed.markdown).toContain("2026-09-01 · Ada");
+	expect(feed.markdown).toContain("Faster builds.");
+	// Entry titles stay link text; they never become Markdown structure.
+	expect(feed.markdown).toContain(`## [# not a heading](${origin}/blog/v1)`);
+	expect(feed.data).toMatchObject({
+		format: "rss",
+		entries: [
+			{ title: "v2 & more", link: `${origin}/blog/v2`, author: "Ada" },
+			{ link: `${origin}/blog/v1` },
+		],
+	});
+	const changes = page(await readUrl(`${origin}/atom`));
+	expect(changes.data).toMatchObject({
+		format: "atom",
+		entries: [{ title: "Beta opens", link: `${origin}/news/beta` }],
+	});
+});
+
+test("a crawl from a feed follows its entries without keeping the feed as a page", async () => {
+	const { crawl } = await import("../src/index.ts");
+	const rss = `<rss version="2.0"><channel><title>Posts</title>
+		<item><title>One</title><link>/posts/one</link></item></channel></rss>`;
+	const origin = serve({
+		"/posts/": [
+			'<main><h1>Posts</h1><p>All the posts we have written about the project.</p><a href="/posts/feed.xml">Feed</a></main>',
+			"text/html",
+		],
+		"/posts/feed.xml": [rss, "application/rss+xml"],
+		"/posts/one": [
+			"<main><h1>One</h1><p>The first post explains why the project exists.</p></main>",
+			"text/html",
+		],
+		"/robots.txt": ["User-agent: *\nAllow: /\n", "text/plain"],
+	});
+	const pages: string[] = [];
+	for await (const result of crawl(`${origin}/posts/feed.xml`, {
+		render: "never",
+	}))
+		if (result.ok) pages.push(new URL(result.finalUrl).pathname);
+	expect(pages).toEqual(["/posts/one"]);
+});
