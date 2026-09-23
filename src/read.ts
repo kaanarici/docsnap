@@ -99,7 +99,7 @@ export async function read(
 		const inspection = await inspect(item, settings, {
 			chrome,
 			extraction: {
-				allowPartialDocuments: true,
+				purpose: "read",
 				...(fragment === undefined ? {} : { fragment }),
 			},
 			...(options.raw ? { keepRaw: true } : {}),

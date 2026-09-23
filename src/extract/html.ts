@@ -23,14 +23,10 @@ import {
 	isLanguageSelector,
 	isRecoverableAppShell,
 } from "./app-shell.ts";
-import {
-	isCodeTextAsset,
-	isMarkdownLike,
-	isStructuredTextAsset,
-	languageForPath,
-	languageFromContentType,
-} from "./content.ts";
+import { type SourceFormat, sourceFormat } from "./content.ts";
+import { readCode, readData } from "./data.ts";
 import { extractDocument } from "./document.ts";
+import { entryLinks, parseFeed, readFeed } from "./feed.ts";
 import { extractFragment } from "./fragment.ts";
 import { headingIdMap, stripPermalinks } from "./headings.ts";
 import {
@@ -41,7 +37,6 @@ import {
 import { structuredFallback } from "./structured-fallback.ts";
 import {
 	isHiddenElement,
-	maxBacktickRun,
 	maxOutputChars,
 	maxSerializeVisits,
 	walkText,
@@ -59,7 +54,10 @@ type HtmlClass =
 	| { kind: "blocked"; error: string };
 
 export type ExtractionOptions = {
-	allowPartialDocuments?: boolean;
+	// Why the page is read. A read takes whatever the URL holds, such as a
+	// partial PDF with a warning. A crawl keeps only whole content pages.
+	// Extraction without a purpose behaves as for a crawl.
+	purpose?: "read" | "crawl";
 	fragment?: string;
 	plugins?: { list: readonly Plugin[]; context: PluginContext };
 };
@@ -70,6 +68,7 @@ export async function extractPage(
 	options?: ExtractionOptions,
 ): Promise<PageRecord> {
 	const { result, source, wasSeed } = input;
+	const reading = options?.purpose === "read";
 	try {
 		if (!result.ok)
 			return failedRecord(
@@ -81,35 +80,22 @@ export async function extractPage(
 			);
 		if (options?.fragment !== undefined && result.document)
 			throw new Error("Fragment selection requires source HTML");
-		if (result.document)
-			return await extractDocument(
-				input,
-				options?.allowPartialDocuments === true,
-			);
-		if (shouldCheckFeedResponse(result) && isFeedResponse(result)) {
-			return failedRecord(
-				result,
-				source,
-				"feed resource, not a content page",
-				"empty",
-				wasSeed,
-			);
-		}
-
-		const textAsset = isStructuredTextAsset(result) || isCodeTextAsset(result);
-		const markdownLike = isMarkdownLike(result);
-		if (options?.fragment !== undefined && (textAsset || markdownLike))
+		if (result.document) return await extractDocument(input, reading);
+		const format = sourceFormat(result);
+		if (options?.fragment !== undefined && format !== "html")
 			throw new Error(
 				"Fragment selection requires source HTML; Markdown heading IDs are not source fragments",
 			);
-		const document =
-			textAsset || markdownLike ? undefined : parseDocument(result.body);
+		const document = format === "html" ? parseDocument(result.body) : undefined;
 		const jsonLd = document ? readJsonLd(document) : [];
 		const plugged = await pluginExtract(result, document, options?.plugins);
+		const feed = format === "feed" ? parseFeed(result) : undefined;
 		const resources: PageResources =
-			options?.fragment === undefined
-				? discoverFetchedResources(result, document)
-				: { links: [] };
+			options?.fragment !== undefined
+				? { links: [] }
+				: feed
+					? { links: entryLinks(feed) }
+					: discoverFetchedResources(result, document);
 		observe?.(resources);
 		const { links } = resources;
 		const withLinks = (record: PageRecord): PageRecord => {
@@ -140,15 +126,18 @@ export async function extractPage(
 				),
 			);
 		}
-		if (textAsset || markdownLike) {
-			return withLinks(
-				recordFromExtracted(
-					input,
-					textAsset ? textAssetBody(result) : markdownAssetBody(result),
-					"markdown",
-				),
-			);
-		}
+		// A crawl follows a feed's entries; only a read wants the feed itself.
+		if (feed)
+			return reading
+				? withLinks(recordFromExtracted(input, readFeed(feed, result), "feed"))
+				: failedRecord(
+						result,
+						source,
+						"feed resource, not a content page",
+						"empty",
+						wasSeed,
+					);
+		if (format !== "html") return withLinks(readSource(format, input, result));
 		if (!document) {
 			return failedRecord(result, source, "empty content", "empty", wasSeed);
 		}
@@ -250,29 +239,6 @@ const docsHtmlMarker =
 const docsGenerator =
 	/docusaurus|sphinx|mkdocs|vitepress|starlight|gitbook|antora|jsdoc|typedoc|docfx|writerside/i;
 
-function isFeedResponse(result: FetchResult): boolean {
-	const type = result.contentType.toLowerCase().split(";")[0]?.trim() ?? "";
-	if (type === "application/rss+xml" || type === "application/atom+xml")
-		return true;
-	return /<(?:[a-z][\w.-]*:)?(?:feed|rss|rdf)\b/i.test(
-		result.body.slice(0, 4096),
-	);
-}
-
-function shouldCheckFeedResponse(result: FetchResult): boolean {
-	if (/(?:rss|atom)\+xml|\bxml\b/i.test(result.contentType)) return true;
-	const prefix = result.body
-		.slice(0, 2048)
-		.replace(/^\uFEFF/, "")
-		.trimStart();
-	if (/^<(?:rss|feed)\b/i.test(prefix) || /^<rdf:RDF\b/i.test(prefix)) {
-		return true;
-	}
-	return (
-		/^<\?xml\b/i.test(prefix) && /<\s*(?:rss|feed|rdf:RDF)\b/i.test(prefix)
-	);
-}
-
 async function extractBody(
 	result: FetchResult,
 	document: Document,
@@ -365,13 +331,32 @@ function htmlFallback(
 	);
 }
 
-function textAssetBody(result: FetchResult): ExtractedBody {
-	const title = titleFromMarkdown("", new URL(result.finalUrl).pathname);
-	return extractedBody(
-		renderTextAsset(title, result.body, result.finalUrl, result.contentType),
-		"text",
-		title,
-	);
+// Text sources DocSnap reads without an HTML extractor.
+function readSource(
+	format: Exclude<SourceFormat, "html">,
+	input: FetchedUrl,
+	result: FetchSuccess,
+): PageRecord {
+	switch (format) {
+		// A feed that does not parse as one is still XML or JSON.
+		case "feed":
+			return readSource(
+				/^\s*</.test(result.body) ? "xml" : "json",
+				input,
+				result,
+			);
+		case "markdown":
+			return recordFromExtracted(input, markdownAssetBody(result), "markdown");
+		case "code":
+			return recordFromExtracted(input, readCode(result), "markdown");
+		// Until notebooks and SVG images have readers, they are JSON and XML.
+		case "notebook":
+			return recordFromExtracted(input, readData("json", result), "data");
+		case "svg":
+			return recordFromExtracted(input, readData("xml", result), "data");
+		default:
+			return recordFromExtracted(input, readData(format, result), "data");
+	}
 }
 
 function markdownAssetBody(result: FetchResult): ExtractedBody {
@@ -501,19 +486,6 @@ function readableText(node: Node) {
 			.trim(),
 		truncated,
 	};
-}
-
-function renderTextAsset(
-	title: string,
-	body: string,
-	url: string,
-	contentType: string,
-) {
-	const language =
-		languageForPath(new URL(url).pathname) ||
-		languageFromContentType(contentType);
-	const fence = "`".repeat(Math.max(3, maxBacktickRun(body) + 1));
-	return `# ${title}\n\n${fence}${language}\n${body.trim()}\n${fence}`;
 }
 
 function resolveCanonical(href: string | null | undefined, base: string) {

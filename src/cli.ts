@@ -437,7 +437,9 @@ function failRead(
 					? "Retry without --render never to let local Chrome load the page."
 					: result.failureKind === "blocked"
 						? "The site refused automated access. Use its API, docs repository, or llms.txt instead."
-						: "Inspect the source URL and reported failure.",
+						: result.failureKind === "unsupported"
+							? "DocSnap reads web pages, documents, and data files; fetch this file with another tool."
+							: "Inspect the source URL and reported failure.",
 		},
 		{
 			error: {

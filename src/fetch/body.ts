@@ -1,29 +1,32 @@
+import { looksBinary, mediaType, sniffMediaType } from "../core/media.ts";
 import type { HttpResponse } from "../core/types.ts";
 import { isDocumentPath } from "../core/url.ts";
 
-const documentContentType =
-	/^(?:application\/(?:pdf|rtf|epub\+zip|msword|vnd\.(?:ms-[^;]+|openxmlformats-officedocument\.[^;]+|oasis\.opendocument\.[^;]+))|text\/(?:csv|rtf))(?:;|$)/i;
+const documentType =
+	/^(?:application\/(?:pdf|rtf|epub\+zip|msword|vnd\.(?:ms-.+|openxmlformats-officedocument\..+|oasis\.opendocument\..+))|text\/(?:csv|rtf|tab-separated-values))$/;
+// Types that never carry text. SVG is XML text, and octet-stream is decided
+// by the bytes: object stores serve JSON and CSV under it.
+const binaryType =
+	/^(?:image\/(?!svg\+xml$).+|audio\/.+|video\/.+|font\/.+|application\/(?:zip|gzip|x-gzip|x-tar|x-7z-compressed|vnd\.rar|x-rar-compressed|x-xz|zstd|x-bzip2|wasm|vnd\.sqlite3|x-sqlite3|java-archive|x-msdownload|x-apple-diskimage))$/;
 
+// The response bytes when they must not be decoded as text: documents,
+// images, and any other binary payload. Extraction reads them or refuses
+// them by type.
 export function documentPayload(
 	response: HttpResponse,
 	body: Uint8Array,
 ): Uint8Array | undefined {
-	const contentType = (response.headers.get("content-type") ?? "").trim();
-	const path = new URL(response.url).pathname;
-	const signature = hasDocumentSignature(body);
+	const type = mediaType(response.headers.get("content-type"));
+	if (sniffMediaType(body)) return body;
+	if (type === "text/html" || type === "application/xhtml+xml") return;
 	if (
-		/^(?:text\/html|application\/xhtml\+xml)(?:;|$)/i.test(contentType) &&
-		!signature
+		isDocumentPath(new URL(response.url).pathname) ||
+		documentType.test(type) ||
+		binaryType.test(type) ||
+		looksBinary(body)
 	)
-		return;
-	if (
-		!isDocumentPath(path) &&
-		!documentContentType.test(contentType) &&
-		!signature
-	) {
-		return;
-	}
-	return body;
+		return body;
+	return;
 }
 
 export function decodeResponseBody(response: HttpResponse, body: Uint8Array) {
@@ -55,20 +58,6 @@ function bomEncoding(body: Uint8Array): string | undefined {
 	if (body[0] === 0xff && body[1] === 0xfe) return "utf-16le";
 	if (body[0] === 0xfe && body[1] === 0xff) return "utf-16be";
 	return undefined;
-}
-
-function hasDocumentSignature(body: Uint8Array) {
-	return (
-		asciiPrefix(body, "%PDF-") ||
-		asciiPrefix(body, "{\\rtf") ||
-		[0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1].every(
-			(byte, index) => body[index] === byte,
-		)
-	);
-}
-
-function asciiPrefix(body: Uint8Array, prefix: string) {
-	return [...prefix].every((char, index) => body[index] === char.charCodeAt(0));
 }
 
 function charsetFromContentType(

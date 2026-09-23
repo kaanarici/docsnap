@@ -155,6 +155,7 @@ async function* run(
 			...(item.wasSeed ? {} : { gate }),
 			alternateGate: gate,
 			filters: settings,
+			extraction: { purpose: "crawl" },
 		}).then((inspection) => ({ id, item, inspection }));
 		active.set(id, { origin: originOf(item), task });
 	};

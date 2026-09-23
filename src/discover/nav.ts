@@ -1,6 +1,7 @@
 import { parseHTML } from "linkedom";
 import { maxLinksPerPage } from "../core/limits.ts";
 import type { FetchResult } from "../core/types.ts";
+import { feedLinks, isFeedResponse } from "../extract/feed.ts";
 import {
 	normalizeDiscoveryResourceUrl,
 	normalizeUrl,
@@ -59,6 +60,7 @@ export function discoverFetchedResources(
 	result: FetchResult,
 	parsedDocument?: Document,
 ): PageResources {
+	if (isFeedResponse(result)) return { links: feedLinks(result) };
 	if (isHtmlResponse(result)) {
 		return discoverPageResources(
 			result.body,
@@ -79,11 +81,13 @@ export function discoverFetchedResources(
 	return { links: [] };
 }
 
+// Feeds carry HTML in their summaries but are not pages.
 export function isHtmlResponse(result: FetchResult) {
 	return (
 		result.ok &&
 		(/html|xhtml/i.test(result.contentType) ||
-			/<(?:html|body|main|article|a)\b/i.test(result.body.slice(0, 4096)))
+			/<(?:html|body|main|article|a)\b/i.test(result.body.slice(0, 4096))) &&
+		!isFeedResponse(result)
 	);
 }
 
