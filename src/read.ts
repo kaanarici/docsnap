@@ -19,6 +19,7 @@ import type {
 } from "./core/types.ts";
 import type { PageResources } from "./discover/nav.ts";
 import { normalizeUrl, pathAllowed } from "./discover/url.ts";
+import { isMarkdownLike } from "./extract/content.ts";
 import { sectionMarkdown, sectionsOf } from "./extract/headings.ts";
 import { type ExtractionOptions, extractPage } from "./extract/html.ts";
 import { markdownPublicLinks, publicHrefs } from "./extract/page-record.ts";
@@ -170,6 +171,23 @@ export async function inspect(
 		},
 	};
 	let inspection = await extractInput(input, extraction);
+	if (
+		!inspection.record.ok &&
+		inspection.record.failureKind === "empty" &&
+		negotiatedMarkdown(input.result)
+	) {
+		// A site's Markdown export can be empty where its HTML page is not
+		// (Next.js versioned docs export only frontmatter).
+		const html = await fetchText(input.result.url, settings, {
+			gate: context.gate,
+		});
+		if (html.ok && !isMarkdownLike(html)) {
+			input.result = context.filters
+				? rejectFiltered(html, item.wasSeed === true, context.filters)
+				: html;
+			inspection = await extractInput(input, extraction);
+		}
+	}
 	const { record } = inspection;
 	if (
 		!record.ok &&
@@ -353,6 +371,18 @@ export function toPage(
 		page.screenshot = inspection.capture.screenshot;
 	if (inspection.capture?.pdf) page.pdf = inspection.capture.pdf;
 	return page;
+}
+
+// Markdown the server chose through content negotiation for a URL that
+// did not ask for a Markdown file.
+function negotiatedMarkdown(result: FetchResult) {
+	return (
+		result.ok &&
+		!result.document &&
+		!result.sourceUrl &&
+		isMarkdownLike(result) &&
+		!/\.(?:md|mdx|txt)$/i.test(new URL(result.url).pathname)
+	);
 }
 
 function validateSelection(section?: string, fragment?: string) {
