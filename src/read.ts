@@ -29,13 +29,14 @@ import {
 	pluginContext,
 } from "./fetch/fetcher.ts";
 import { failed, filteredNonPageResult } from "./fetch/result.ts";
-import type { RenderCapture } from "./render/chromium.ts";
+import type { CaptureRequest, RenderCapture } from "./render/chromium.ts";
 import {
 	type ChromeSession,
 	chromeStopped,
 	closeChromeSession,
 	createChromeSession,
 	needsChrome,
+	readChromeBudgetMs,
 	renderChromePage,
 	skipChrome,
 } from "./render/session.ts";
@@ -57,6 +58,8 @@ export type Inspection = {
 	resources: PageResources;
 	raw?: string;
 	capture?: RenderCapture;
+	// Why the Chrome render behind a requested capture failed.
+	captureError?: string;
 };
 
 type InspectContext = {
@@ -67,7 +70,7 @@ type InspectContext = {
 	filters?: Pick<CrawlSettings, "include" | "exclude">;
 	extraction?: ExtractionOptions;
 	keepRaw?: boolean;
-	capture?: { screenshot?: boolean; pdf?: boolean };
+	capture?: CaptureRequest;
 };
 
 // Reads one URL into a page: Markdown plus the sections, links, and images
@@ -80,7 +83,9 @@ export async function read(
 	validateSelection(section, fragment);
 	const settings = resolveSettings(options);
 	const seedUrl = publicUrl(url);
-	const chrome = createChromeSession(Math.max(settings.timeoutMs, 10_000));
+	const chrome = createChromeSession(
+		readChromeBudgetMs(settings, Boolean(options.screenshot || options.pdf)),
+	);
 	const item: DiscoveredUrl = { url: seedUrl, source: "seed", wasSeed: true };
 	try {
 		if (fragment !== undefined) {
@@ -207,6 +212,27 @@ export async function inspect(
 	}
 	if (context.keepRaw && input.result.ok && !input.result.document)
 		inspection.raw ??= input.result.body;
+	if (wantsCapture) {
+		const reason =
+			inspection.captureError ??
+			(settings.render === "never"
+				? "rendering is off (--render never)"
+				: !renderable
+					? "the page is not HTML"
+					: context.chrome.unavailable
+						? `Chrome unavailable: ${context.chrome.unavailable}`
+						: "the Chrome render was skipped");
+		inspection.capture ??= {};
+		const capture = inspection.capture;
+		for (const [key, label] of [
+			["screenshot", "Screenshot"],
+			["pdf", "PDF"],
+		] as const)
+			if (context.capture?.[key] && !capture[key]) {
+				capture.warnings ??= [];
+				capture.warnings.push(`${label} unavailable: ${reason}`);
+			}
+	}
 	return inspection;
 }
 
@@ -254,6 +280,8 @@ async function renderInto(
 	if (!rendered.ok) {
 		chrome.failed++;
 		chrome.misses++;
+		if (context.capture)
+			inspection.captureError = `Chrome render failed: ${rendered.error.slice(0, 300)}`;
 		if (!inspection.record.ok) {
 			inspection.record.error = `client render: ${rendered.error.slice(0, 300)}`;
 			if (rendered.kind === "timeout")
@@ -342,6 +370,11 @@ export function toPage(
 		images,
 	};
 	if (found.length > maxLinksPerPage) page.imagesTruncated = true;
+	if (inspection.capture?.warnings?.length)
+		page.qualityReasons = [
+			...record.qualityReasons,
+			...inspection.capture.warnings,
+		];
 	if (inspection.raw !== undefined) page.raw = inspection.raw;
 	if (inspection.capture?.screenshot)
 		page.screenshot = inspection.capture.screenshot;

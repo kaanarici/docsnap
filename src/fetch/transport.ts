@@ -19,6 +19,11 @@ import {
 
 export type RequestBudget = { remaining: number };
 
+// Bytes several responses share. Each body draws on the pool as it arrives
+// and again for what decoding adds, so concurrent responses together never
+// read past it, and none has to reserve its worst case up front.
+export type BytePool = { remaining: number };
+
 const httpAgent = new HttpAgent({ keepAlive: true, maxSockets: 64 });
 const httpsAgent = new HttpsAgent({ keepAlive: true, maxSockets: 64 });
 // A body may take the idle timeout plus this throughput floor; slower
@@ -33,6 +38,7 @@ export async function requestPublicHttp(
 		signal?: AbortSignal;
 		maxBytes?: number;
 		budget?: RequestBudget;
+		pool?: BytePool;
 	} = {},
 ): Promise<HttpResponse> {
 	options.signal?.throwIfAborted();
@@ -54,7 +60,7 @@ export async function requestPublicHttp(
 				config,
 				resolved,
 				address,
-				maxBytes,
+				{ maxBytes, pool: options.pool },
 				options.signal,
 			);
 		} catch (error) {
@@ -81,7 +87,7 @@ function requestAddress(
 	config: Pick<Settings, "maxBytes" | "timeoutMs">,
 	resolved: PublicHttpAddress,
 	address: PublicAddress,
-	maxBytes: number,
+	limits: BodyLimits,
 	signal?: AbortSignal,
 ): Promise<HttpResponse> {
 	const request =
@@ -132,7 +138,7 @@ function requestAddress(
 					resolveOnce({ url: raw, status, headers, body: new Uint8Array() });
 					return;
 				}
-				void readIncoming(res, maxBytes, idleMs)
+				void readIncoming(res, limits, idleMs)
 					.then((body) =>
 						resolveOnce({
 							url: raw,
@@ -141,10 +147,10 @@ function requestAddress(
 							body:
 								status === 304
 									? body
-									: decodeContent(
+									: decodePooled(
 											body,
 											res.headers["content-encoding"]?.toString(),
-											maxBytes,
+											limits,
 										),
 						}),
 					)
@@ -233,6 +239,44 @@ function isOutputLimit(error: unknown) {
 	return errorCode(error) === "ERR_BUFFER_TOO_LARGE";
 }
 
+type BodyLimits = { maxBytes: number; pool?: BytePool | undefined };
+
+// Takes bytes from the pool, if any; false once the pool is overdrawn.
+function draw(pool: BytePool | undefined, bytes: number) {
+	if (!pool) return true;
+	pool.remaining -= bytes;
+	return pool.remaining >= 0;
+}
+
+function poolExhausted(maxBytes: number) {
+	return new ResponseTooLargeError(
+		maxBytes,
+		"responses exceed their shared byte budget",
+	);
+}
+
+// Decoding may not grow a body past what the pool still holds.
+function decodePooled(
+	body: Uint8Array,
+	contentEncoding: string | undefined,
+	{ maxBytes, pool }: BodyLimits,
+): Uint8Array {
+	const limit = pool
+		? Math.min(maxBytes, body.byteLength + Math.max(0, pool.remaining))
+		: maxBytes;
+	let decoded: Uint8Array;
+	try {
+		decoded = decodeContent(body, contentEncoding, limit);
+	} catch (error) {
+		if (pool && limit < maxBytes && error instanceof ResponseTooLargeError)
+			throw poolExhausted(maxBytes);
+		throw error;
+	}
+	if (!draw(pool, decoded.byteLength - body.byteLength))
+		throw poolExhausted(maxBytes);
+	return decoded;
+}
+
 function responseHeaders(response: IncomingMessage): HeaderMap {
 	const headers = new Headers();
 	for (const [name, value] of Object.entries(response.headers)) {
@@ -247,7 +291,7 @@ function responseHeaders(response: IncomingMessage): HeaderMap {
 
 async function readIncoming(
 	response: IncomingMessage,
-	maxBytes: number,
+	{ maxBytes, pool }: BodyLimits,
 	idleMs: number,
 ): Promise<Uint8Array> {
 	const started = Date.now();
@@ -259,6 +303,10 @@ async function readIncoming(
 		if (bytes > maxBytes) {
 			response.destroy();
 			throw new ResponseTooLargeError(maxBytes);
+		}
+		if (!draw(pool, buffer.byteLength)) {
+			response.destroy();
+			throw poolExhausted(maxBytes);
 		}
 		chunks.push(buffer);
 		if (Date.now() - started > bodyDeadlineMs(idleMs, bytes)) {

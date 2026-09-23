@@ -2,6 +2,17 @@ import { appShellDom } from "../extract/app-shell.ts";
 import { srcsetCandidates } from "../extract/structured-fallback-shared.ts";
 
 const maxRenderedDomNodes = 100_000;
+// Auto-scroll moves one viewport per step and pauses long enough for
+// IntersectionObserver callbacks and lazy image requests to start.
+const scrollStepMs = 60;
+// At the bottom, load-on-scroll content gets this long to arrive.
+const scrollBottomMs = 400;
+
+// Where DocSnap's isolated world attaches what the page's own scripts cannot
+// reach: a cross-origin frame's parsed HTML on its <iframe>, and a closed
+// shadow root on its host. Only that world sees these properties.
+const frameKey = `Symbol.for("docsnap.frame")`;
+const shadowKey = `Symbol.for("docsnap.shadowRoot")`;
 
 export const blockerSource = `(() => {
 	const blocked = name => class { constructor() { throw new DOMException(name + " disabled", "SecurityError"); } };
@@ -10,11 +21,14 @@ export const blockerSource = `(() => {
 	try { if (globalThis.Navigator) delete Navigator.prototype.serviceWorker; } catch {}
 })();`;
 
+// The last field counts custom elements without an open shadow root: the
+// hosts a closed root could hide behind.
 export const shellStateExpression = `(() => {
 	const roots = [document];
-	let pendingFrames = 0, embeddedFingerprint = "";
+	let pendingFrames = 0, embeddedFingerprint = "", closedHosts = 0;
 	for (let index = 0; index < roots.length; index++) for (const element of roots[index].querySelectorAll("*")) {
 		if (element.shadowRoot) roots.push(element.shadowRoot);
+		else if (element.localName.includes("-")) closedHosts++;
 		try { if (element.tagName === "IFRAME") {
 			const frame = element.contentDocument, src = element.getAttribute("src");
 			if (src && new URL(src, element.baseURI).origin === location.origin) {
@@ -30,12 +44,72 @@ export const shellStateExpression = `(() => {
 	const loadingHits = text.slice(0, 180).match(new RegExp(${JSON.stringify(appShellDom.loading)}, "gi"))?.length ?? 0;
 	let fingerprint = 2166136261;
 	for (const char of text + embeddedFingerprint + Array.from(primary?.querySelectorAll("a[href],img[src],source[src],source[srcset],video[src],audio[src]") ?? [], node => [node.tagName, node.getAttribute("href"), node.getAttribute("src"), node.getAttribute("srcset")].join(":")).join("|")) fingerprint = Math.imul(fingerprint ^ char.charCodeAt(0), 16777619);
-	return [document.readyState !== "loading", text.length, meaningful, loadingHits > 0 && (text.length < 180 || loadingHits > 1), fingerprint >>> 0, pendingFrames];
+	// A page with hundreds of characters of text is not a loading placeholder,
+	// even when it is about loading.
+	return [document.readyState !== "loading", text.length, meaningful, loadingHits > 0 && (text.length < 180 || loadingHits > 1 && text.length < 500), fingerprint >>> 0, pendingFrames, closedHosts];
 })()`;
+
+// Scrolls the page (or, in app layouts, its largest scrolling pane) one
+// viewport at a time, so lazy images and load-on-scroll content arrive, and
+// stops at the bottom once the page stops growing, or at the time budget.
+// Returns to the top and reports [steps, starting height, final height,
+// whether the bottom was reached].
+export const autoScrollExpression = (budgetMs: number) => `(async () => {
+	const started = performance.now();
+	const page = document.scrollingElement ?? document.documentElement;
+	const scrolls = element => element.scrollHeight - element.clientHeight > 64;
+	let scroller = page;
+	if (!scrolls(page)) for (const element of document.body?.querySelectorAll("*") ?? []) {
+		if (element.clientHeight >= innerHeight / 2 && scrolls(element) && (scroller === page || element.scrollHeight > scroller.scrollHeight) && /^(auto|scroll|overlay)$/.test(getComputedStyle(element).overflowY)) scroller = element;
+	}
+	const initial = scroller.scrollHeight;
+	if (!scrolls(scroller)) return [0, initial, initial, true];
+	let steps = 0, height = initial, still = 0;
+	while (still < ${scrollBottomMs} && performance.now() - started < ${budgetMs}) {
+		scroller.scrollTo({ top: scroller.scrollTop + scroller.clientHeight, behavior: "instant" });
+		steps++;
+		await new Promise(resolve => setTimeout(resolve, ${scrollStepMs}));
+		const grew = scroller.scrollHeight > height;
+		height = scroller.scrollHeight;
+		still = !grew && scroller.scrollTop + scroller.clientHeight >= height - 1 ? still + ${scrollStepMs} : 0;
+	}
+	scroller.scrollTo({ top: 0, behavior: "instant" });
+	return [steps, initial, height, still >= ${scrollBottomMs}];
+})()`;
+
+// Before a screenshot or PDF: fonts ready and loaded images decoded, within
+// the budget, and finite animations (the fade-ins that scrolling started)
+// skipped to their end. Reports [images, loaded images].
+export const visualReadyExpression = (budgetMs: number) => `(async () => {
+	const deadline = new Promise(resolve => setTimeout(resolve, ${budgetMs}));
+	const images = Array.from(document.images);
+	const loaded = images.filter(image => image.complete && image.naturalWidth > 0);
+	await Promise.race([Promise.allSettled([document.fonts?.ready, ...loaded.map(image => image.decode())]), deadline]);
+	for (const animation of document.getAnimations?.() ?? []) {
+		try { if (animation.playState === "running" && Number.isFinite(animation.effect?.getComputedTiming().endTime)) animation.finish(); } catch {}
+	}
+	await Promise.race([new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))), deadline]);
+	return [images.length, loaded.length];
+})()`;
+
+// Called on an <iframe>: whether it shows anything. Hidden and one-pixel
+// frames are trackers, not content.
+const frameShown = `box => box.width > 1 && box.height > 1`;
+export const frameShownSource = `function () { return (${frameShown})(this.getBoundingClientRect()); }`;
+
+// Called on an <iframe> in DocSnap's isolated world with the frame's
+// serialized HTML. DOMParser documents are inert: nothing in them runs or
+// loads.
+export const attachFrameSource = `function (html) { this[${frameKey}] = new DOMParser().parseFromString(html, "text/html"); }`;
+
+// Called on a closed shadow root's host with the root.
+export const attachShadowSource = `function (root) { this[${shadowKey}] = root; }`;
 
 export const renderedPageExpression = (maxBytes: number) => `(() => {
 	const parseSrcset = ${srcsetCandidates.toString()};
 	const primarySelector = ${JSON.stringify(`${appShellDom.mount},${appShellDom.primary}`)};
+	const shadowRootOf = node => node.shadowRoot ?? node[${shadowKey}];
+	const frameDocument = node => { try { return node.contentDocument ?? node[${frameKey}]; } catch { return node[${frameKey}]; } };
 	const roots = [document.documentElement];
 	const nodeLimit = Math.min(${maxRenderedDomNodes}, Math.max(1000, Math.floor(${maxBytes} / 64)));
 	let nodes = 0, estimatedBytes = 0;
@@ -44,6 +118,12 @@ export const renderedPageExpression = (maxBytes: number) => `(() => {
 	const rewrittenAttribute = (name, value, base) => name === "srcset"
 		? parseSrcset(value).map(candidate => [absoluteUrl(candidate.url, base), candidate.descriptor].filter(Boolean).join(" ")).join(", ")
 		: name === "href" || name === "src" || name === "poster" ? absoluteUrl(value, base) : value;
+	const frameLink = frame => {
+		const link = document.createElement("a");
+		link.href = frame.src;
+		link.textContent = frame.title ? "Embedded frame: " + frame.title : "Embedded frame";
+		return link;
+	};
 	const add = (value, overhead = 0, quoted = false) => {
 		estimatedBytes += overhead;
 		for (let index = 0; index < value.length && estimatedBytes <= ${maxBytes}; index++) {
@@ -74,15 +154,17 @@ export const renderedPageExpression = (maxBytes: number) => `(() => {
 				if (!add(attribute.name, 4)) return exceeded("DOM byte budget");
 				if (!add(rewrittenAttribute(attribute.name, attribute.value, node.baseURI), 0, true)) return exceeded("DOM byte budget");
 			}
-			if (node.shadowRoot) {
-				roots.push(node.shadowRoot);
+			const shadow = shadowRootOf(node);
+			if (shadow) {
+				roots.push(shadow);
 				if (!add("shadow", 48, true)) return exceeded("DOM byte budget");
 			}
 			if (node.tagName === "TEMPLATE") roots.push(node.content);
-			try { if (node.tagName === "IFRAME" && node.contentDocument?.documentElement) {
-				roots.push(node.contentDocument.documentElement);
+			if (node.tagName === "IFRAME") {
+				const frame = frameDocument(node)?.documentElement;
+				if (frame) roots.push(frame);
 				if (!add(absoluteUrl(node.getAttribute("src") ?? "", node.baseURI), 96, true)) return exceeded("DOM byte budget");
-			} } catch {}
+			}
 		}
 	}
 	const copyRoots = (sourceRoot, targetRoot) => {
@@ -92,17 +174,19 @@ export const renderedPageExpression = (maxBytes: number) => `(() => {
 			const source = sources[index], target = targets[index];
 			if (!target) continue;
 			for (const name of ["href", "src", "poster", "srcset"]) if (source.hasAttribute(name)) target.setAttribute(name, rewrittenAttribute(name, source.getAttribute(name), source.baseURI));
-			let embedded = source.shadowRoot, kind = "shadow";
-			try { if (!embedded && source.tagName === "IFRAME") { embedded = source.contentDocument?.body; kind = "frame"; } } catch {}
-			if (!embedded) continue;
+			let embedded = shadowRootOf(source), kind = "shadow";
+			if (!embedded && source.tagName === "IFRAME") { embedded = frameDocument(source)?.body; kind = "frame"; }
+			if (!embedded) {
+				// A frame DocSnap could not read still names its source.
+				if (source.tagName === "IFRAME" && /^https?:/i.test(source.src) && (${frameShown})(source.getBoundingClientRect())) target.replaceWith(frameLink(source));
+				continue;
+			}
 			const section = document.createElement("section");
 			section.setAttribute("data-docsnap-root", kind);
 			section.append(...Array.from(embedded.childNodes, node => node.cloneNode(true)));
 			copyRoots(embedded, section);
 			if (kind === "frame") {
-				const link = document.createElement("a");
-				link.href = source.src; link.textContent = "Embedded frame";
-				section.prepend(link);
+				section.prepend(frameLink(source));
 				const primary = target.closest(primarySelector) ?? targetRoot.querySelector(primarySelector);
 				if (primary && !primary.contains(target)) { target.remove(); primary.append(section); }
 				else target.replaceWith(section);
