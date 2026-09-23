@@ -8,35 +8,39 @@ if (!cli) throw new Error("packed CLI path is required");
 const target = "https://example.com/";
 const outputDir = await mkdtemp(join(tmpdir(), "docsnap-packed-smoke-"));
 
-try {
-	const child = Bun.spawn(
-		[cli, target, "--page", "--out", outputDir, "--clean"],
-		{
-			env: process.env,
-			stdout: "pipe",
-			stderr: "pipe",
-		},
-	);
+async function run(args: string[]) {
+	const child = Bun.spawn([cli!, ...args], {
+		env: process.env,
+		stdout: "pipe",
+		stderr: "pipe",
+	});
 	const [exitCode, stdout, stderr] = await Promise.all([
 		child.exited,
 		new Response(child.stdout).text(),
 		new Response(child.stderr).text(),
 	]);
 	if (exitCode !== 0) throw new Error(stderr || stdout || "packed CLI failed");
-	const result = JSON.parse(stdout);
-	if (!result.ok || result.data?.written !== 1) {
-		throw new Error(`unexpected packed CLI result: ${stdout}`);
-	}
-	const [summary, manifest, page] = await Promise.all([
-		readFile(join(outputDir, "summary.json"), "utf8"),
-		readFile(join(outputDir, "manifest.jsonl"), "utf8"),
-		readFile(join(outputDir, "index.md"), "utf8"),
+	return stdout;
+}
+
+try {
+	const markdown = await run([target]);
+	if (!markdown.includes("documentation examples"))
+		throw new Error(`read is missing expected content: ${markdown}`);
+
+	const folder = join(outputDir, "example");
+	const result = JSON.parse(
+		await run(["crawl", target, "-m", "1", "-o", folder]),
+	);
+	if (!result.ok || result.data?.folder?.pages !== 1)
+		throw new Error(`unexpected crawl result: ${JSON.stringify(result)}`);
+	const [index, page] = await Promise.all([
+		readFile(join(folder, "docsnap.json"), "utf8"),
+		readFile(join(folder, "index.md"), "utf8"),
 	]);
-	if (!JSON.parse(summary).ok) throw new Error("invalid summary");
-	if (!manifest.includes('"ok":true')) throw new Error("invalid manifest");
-	if (!page.includes("Example Domain")) {
-		throw new Error("captured page is missing expected content");
-	}
+	if (JSON.parse(index).pages?.length !== 1) throw new Error("invalid index");
+	if (!page.includes("Example Domain"))
+		throw new Error("crawled page is missing expected content");
 } finally {
 	await rm(outputDir, { recursive: true, force: true });
 }
