@@ -29,6 +29,7 @@ import { extractDocument } from "./document.ts";
 import { entryLinks, parseFeed, readFeed } from "./feed.ts";
 import { extractFragment } from "./fragment.ts";
 import { headingIdMap, stripPermalinks } from "./headings.ts";
+import { readNotebook } from "./notebook.ts";
 import {
 	type ExtractedBody,
 	failedRecord,
@@ -41,6 +42,7 @@ import {
 	maxSerializeVisits,
 	walkText,
 } from "./structured-fallback-shared.ts";
+import { readSvg } from "./svg.ts";
 import { titleFromMarkdown } from "./title.ts";
 
 type HtmlExtractKind = Extract<
@@ -60,6 +62,9 @@ export type ExtractionOptions = {
 	purpose?: "read" | "crawl";
 	fragment?: string;
 	plugins?: { list: readonly Plugin[]; context: PluginContext };
+	// Read text in images and scanned PDF pages; on unless false.
+	ocr?: boolean | undefined;
+	signal?: AbortSignal | undefined;
 };
 
 export async function extractPage(
@@ -80,7 +85,12 @@ export async function extractPage(
 			);
 		if (options?.fragment !== undefined && result.document)
 			throw new Error("Fragment selection requires source HTML");
-		if (result.document) return await extractDocument(input, reading);
+		if (result.document)
+			return await extractDocument(input, {
+				partial: reading,
+				ocr: options?.ocr,
+				signal: options?.signal,
+			});
 		const format = sourceFormat(result);
 		if (options?.fragment !== undefined && format !== "html")
 			throw new Error(
@@ -349,11 +359,19 @@ function readSource(
 			return recordFromExtracted(input, markdownAssetBody(result), "markdown");
 		case "code":
 			return recordFromExtracted(input, readCode(result), "markdown");
-		// Until notebooks and SVG images have readers, they are JSON and XML.
-		case "notebook":
-			return recordFromExtracted(input, readData("json", result), "data");
-		case "svg":
-			return recordFromExtracted(input, readData("xml", result), "data");
+		// A notebook or SVG that does not parse as one is still JSON or XML.
+		case "notebook": {
+			const notebook = readNotebook(result);
+			return notebook
+				? recordFromExtracted(input, notebook, "markdown")
+				: readSource("json", input, result);
+		}
+		case "svg": {
+			const svg = readSvg(result);
+			return svg
+				? recordFromExtracted(input, svg, "image")
+				: readSource("xml", input, result);
+		}
 		default:
 			return recordFromExtracted(input, readData(format, result), "data");
 	}

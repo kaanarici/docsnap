@@ -219,9 +219,9 @@ test("section reads preserve subheadings, code, table labels and matching links"
 	expect(missing).not.toHaveProperty("markdown");
 });
 
-test("partial document reads return native text with explicit missing-page warnings", async () => {
+test("without OCR, partial document reads return native text with explicit missing-page warnings", async () => {
 	const { origin } = fixture();
-	const result = await read(`${origin}/mixed.pdf`);
+	const result = await read(`${origin}/mixed.pdf`, { ocr: false });
 	expect(result.ok).toBe(true);
 	if (!result.ok) throw new Error(result.error);
 	expect(result.markdown).toContain("Readable native page.");
@@ -229,7 +229,7 @@ test("partial document reads return native text with explicit missing-page warni
 		"Partial PDF content: PDF pages 2 of 2 require OCR",
 	);
 	expect(result.markdown).not.toContain("require OCR");
-	expect(await read(`${origin}/scan.pdf`)).toMatchObject({
+	expect(await read(`${origin}/scan.pdf`, { ocr: false })).toMatchObject({
 		ok: false,
 		failureKind: "extract",
 	});

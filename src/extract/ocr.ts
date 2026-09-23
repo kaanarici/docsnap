@@ -1,0 +1,324 @@
+import { existsSync } from "node:fs";
+import { availableParallelism } from "node:os";
+
+// Reads the text in images and scanned PDF pages on this machine. On macOS
+// that is Apple's Vision framework, driven through osascript so there is
+// nothing to install or compile. The helper parses untrusted bytes outside
+// any browser sandbox, so sandbox-exec takes away its network, its file
+// writes, and every process but itself. Elsewhere tesseract reads images when
+// it is installed. The bytes never leave the machine.
+
+export type OcrEngine = "vision" | "tesseract";
+
+export type OcrPage = { text: string; confidence: number };
+
+// Recognized text by page: 1-based PDF page numbers, or 0 for an image.
+// Pages OCR could not read are missing, and failure says why.
+export type OcrResult = {
+	engine: OcrEngine;
+	pages: Map<number, OcrPage>;
+	failure?: string;
+};
+
+export const ocrEngineNames: Record<OcrEngine, string> = {
+	vision: "Apple Vision",
+	tesseract: "tesseract",
+};
+
+const osascript = "/usr/bin/osascript";
+const sandboxExec = "/usr/bin/sandbox-exec";
+const sandboxProfile = `(version 1)(allow default)(deny network*)(deny file-write* (require-not (literal "/dev/null")))(deny process-fork)(deny process-exec (require-not (literal "${osascript}")))`;
+
+// Rendered PDF pages: 144 dpi, and no side longer than this.
+const maxPageSide = 4_000;
+
+// Reads stdin as an image, or as a PDF whose listed pages it renders, and
+// prints each page's lines as [text, confidence, x, y, width, height] in
+// unit coordinates with the origin at the bottom left. Language correction
+// stays off: it rewrites code toward words ("Client({" read as "Client ({").
+const visionScript = `
+ObjC.import("Vision");
+ObjC.import("Quartz");
+ObjC.import("AppKit");
+function lines(handler) {
+	const request = $.VNRecognizeTextRequest.alloc.init;
+	request.recognitionLevel = 0;
+	request.usesLanguageCorrection = false;
+	request.automaticallyDetectsLanguage = true;
+	const error = $();
+	if (!handler.performRequestsError($([request]), error))
+		throw new Error(ObjC.unwrap(error.localizedDescription));
+	const results = request.results;
+	const found = [];
+	for (let index = 0; index < results.count; index++) {
+		const observation = results.objectAtIndex(index);
+		const box = observation.boundingBox;
+		const candidate = observation.topCandidates(1).objectAtIndex(0);
+		found.push([ObjC.unwrap(candidate.string), candidate.confidence, box.origin.x, box.origin.y, box.size.width, box.size.height]);
+	}
+	return found;
+}
+// Vision fails a page now and then and reads it on a second try.
+function attempt(read) {
+	try {
+		return [read()];
+	} catch (first) {
+		try {
+			return [read()];
+		} catch (error) {
+			return [null, String(error.message)];
+		}
+	}
+}
+function run(argv) {
+	const data = $.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile;
+	if (argv[0] === "image")
+		return JSON.stringify([[0, ...attempt(() => lines($.VNImageRequestHandler.alloc.initWithDataOptions(data, $())))]]);
+	const pdf = $.PDFDocument.alloc.initWithData(data);
+	if (pdf.isNil()) throw new Error("unreadable PDF");
+	return JSON.stringify(argv.slice(1).map(Number).map((number) => {
+		if (number < 1 || number > pdf.pageCount) return [number, []];
+		return [number, ...attempt(() => {
+			const page = pdf.pageAtIndex(number - 1);
+			const size = page.boundsForBox(0).size;
+			const scale = Math.min(2, ${maxPageSide} / Math.max(size.width, size.height));
+			const image = page.thumbnailOfSizeForBox($.NSMakeSize(size.width * scale, size.height * scale), 0);
+			// Encoded pixels: Vision cannot read the lazy image of some scans.
+			return lines($.VNImageRequestHandler.alloc.initWithDataOptions(image.TIFFRepresentation, $()));
+		})];
+	}));
+}
+`;
+
+type VisionLine = [
+	text: string,
+	confidence: number,
+	x: number,
+	y: number,
+	width: number,
+	height: number,
+];
+
+// The engine that would read this kind of source here, if any.
+export function ocrEngine(kind: "image" | "pdf"): OcrEngine | undefined {
+	if (
+		process.platform === "darwin" &&
+		existsSync(osascript) &&
+		existsSync(sandboxExec)
+	)
+		return "vision";
+	if (kind === "image" && Bun.which("tesseract")) return "tesseract";
+	return undefined;
+}
+
+export async function recognizeImage(
+	bytes: Uint8Array,
+	signal?: AbortSignal,
+	engine = ocrEngine("image"),
+): Promise<OcrResult | undefined> {
+	if (engine === "vision") return vision(bytes, ["image"], signal);
+	if (engine === "tesseract") return tesseract(bytes, signal);
+	return undefined;
+}
+
+// Pages are 1-based, as PDF readers number them. Long documents split
+// across helpers; each starts in half a second, so a share is 4+ pages.
+export async function recognizePdfPages(
+	bytes: Uint8Array,
+	pages: number[],
+	signal?: AbortSignal,
+): Promise<OcrResult | undefined> {
+	if (ocrEngine("pdf") !== "vision" || pages.length === 0) return undefined;
+	const share = Math.max(4, Math.ceil(pages.length / maxHelpers));
+	const shares: number[][] = [];
+	for (let start = 0; start < pages.length; start += share)
+		shares.push(pages.slice(start, start + share));
+	const results = await Promise.all(
+		shares.map((part) =>
+			vision(bytes, ["pdf", ...part.map(String)], signal, part.length),
+		),
+	);
+	const failure = results.find((result) => result.failure)?.failure;
+	return {
+		engine: "vision",
+		pages: new Map(results.flatMap((result) => [...result.pages])),
+		...(failure ? { failure } : {}),
+	};
+}
+
+async function vision(
+	bytes: Uint8Array,
+	args: string[],
+	signal: AbortSignal | undefined,
+	pageCount = 1,
+): Promise<OcrResult> {
+	const output = await helper(
+		[
+			sandboxExec,
+			"-p",
+			sandboxProfile,
+			osascript,
+			"-l",
+			"JavaScript",
+			"-e",
+			visionScript,
+			...args,
+		],
+		bytes,
+		pageCount,
+		signal,
+	);
+	const result: OcrResult = { engine: "vision", pages: new Map() };
+	for (const [page, lines, failure] of JSON.parse(output) as [
+		number,
+		VisionLine[] | null,
+		string?,
+	][]) {
+		if (lines) result.pages.set(page, visionPage(lines));
+		else result.failure ??= `OCR failed: ${failure}`;
+	}
+	return result;
+}
+
+async function tesseract(
+	bytes: Uint8Array,
+	signal: AbortSignal | undefined,
+): Promise<OcrResult> {
+	// Leptonica's readers vary by build; PNG is the one every build has.
+	const png = await new Bun.Image(bytes).png().bytes();
+	const tsv = await helper(
+		["tesseract", "stdin", "stdout", "tsv"],
+		png,
+		1,
+		signal,
+	);
+	return { engine: "tesseract", pages: new Map([[0, tesseractPage(tsv)]]) };
+}
+
+// OCR is bound by the CPU and Neural Engine: a helper per four cores, up to
+// four, and more only queue.
+const maxHelpers = Math.max(
+	1,
+	Math.min(4, Math.floor(availableParallelism() / 4)),
+);
+let helpers = 0;
+const waiting: Array<() => void> = [];
+
+async function helper(
+	argv: string[],
+	input: Uint8Array,
+	pages: number,
+	signal: AbortSignal | undefined,
+): Promise<string> {
+	while (helpers >= maxHelpers)
+		await new Promise<void>((resolve) => waiting.push(resolve));
+	helpers++;
+	try {
+		signal?.throwIfAborted();
+		const child = Bun.spawn(argv, {
+			stdin: input,
+			stdout: "pipe",
+			stderr: "pipe",
+			timeout: 20_000 + pages * 10_000,
+			killSignal: "SIGKILL",
+			...(signal ? { signal } : {}),
+		});
+		const [stdout, stderr, code] = await Promise.all([
+			new Response(child.stdout).text(),
+			new Response(child.stderr).text(),
+			child.exited,
+		]);
+		signal?.throwIfAborted();
+		if (code !== 0) {
+			if (child.signalCode) throw new Error("OCR timed out");
+			// osascript reports "execution error: Error: <message> (-2700)".
+			const message = stderr
+				.trim()
+				.split("\n")
+				.at(-1)
+				?.replace(/^execution error: (?:Error: )*/, "")
+				.replace(/ \(-?\d+\)$/, "");
+			throw new Error(`OCR failed: ${message || `exit ${code}`}`);
+		}
+		return stdout;
+	} finally {
+		helpers--;
+		waiting.shift()?.();
+	}
+}
+
+// Vision returns lines in reading order, margin notes and all; this only
+// decides what comes before each line. A line level with the one before
+// continues it. A gap wider than the page's usual gap between lines, or a
+// jump back up (a new column), starts a paragraph.
+export function visionPage(lines: VisionLine[]): OcrPage {
+	const boxes = lines.map(([text, , x, y, width, height]) => ({
+		text,
+		x,
+		right: x + width,
+		top: 1 - y - height,
+		bottom: 1 - y,
+	}));
+	// Level: overlapping by half the shorter line, of like height (a tall
+	// stamp beside a line is not on it), and to its right.
+	const level = (a: (typeof boxes)[0], b: (typeof boxes)[0]) => {
+		const [short, tall] = [a.bottom - a.top, b.bottom - b.top].sort(
+			(x, y) => x - y,
+		) as [number, number];
+		const overlap = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+		return tall < short * 2 && overlap > short / 2 && b.x >= a.x;
+	};
+	const lower = (values: number[]) =>
+		values.sort((a, b) => a - b)[(values.length - 1) >> 1] ?? 0;
+	const lineHeight = lower(boxes.map((box) => box.bottom - box.top));
+	const usualGap = lower(
+		boxes
+			.slice(1)
+			.flatMap((box, index) =>
+				level(boxes[index]!, box) ? [] : [box.top - boxes[index]!.bottom],
+			)
+			.filter((gap) => gap > 0),
+	);
+	let text = "";
+	boxes.forEach((box, index) => {
+		const previous = boxes[index - 1];
+		if (previous) {
+			const gap = box.top - previous.bottom;
+			text += level(previous, box)
+				? " "
+				: gap < -lineHeight || gap > Math.max(usualGap * 1.6, lineHeight * 0.6)
+					? "\n\n"
+					: "\n";
+		}
+		text += box.text;
+	});
+	return { text, confidence: mean(lines.map((line) => line[1])) };
+}
+
+// Tesseract's TSV has one row per word with its block, paragraph, and line.
+export function tesseractPage(tsv: string): OcrPage {
+	let text = "";
+	let paragraph = "";
+	let line = "";
+	const confidences: number[] = [];
+	for (const row of tsv.split("\n")) {
+		const cells = row.split("\t");
+		const word = cells[11]?.trim();
+		if (cells[0] !== "5" || !word) continue;
+		const wordParagraph = `${cells[1]}.${cells[2]}.${cells[3]}`;
+		const wordLine = `${wordParagraph}.${cells[4]}`;
+		if (wordLine === line) text += " ";
+		else if (line) text += wordParagraph === paragraph ? "\n" : "\n\n";
+		paragraph = wordParagraph;
+		line = wordLine;
+		text += word;
+		confidences.push(Number(cells[10]) / 100);
+	}
+	return { text, confidence: mean(confidences) };
+}
+
+function mean(values: number[]) {
+	return values.length
+		? values.reduce((sum, value) => sum + value, 0) / values.length
+		: 0;
+}

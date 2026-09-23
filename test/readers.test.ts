@@ -336,3 +336,152 @@ test("a crawl from a feed follows its entries without keeping the feed as a page
 		if (result.ok) pages.push(new URL(result.finalUrl).pathname);
 	expect(pages).toEqual(["/posts/one"]);
 });
+
+// A PNG of width by height transparent pixels, or only its header.
+function png(width: number, height: number, pixels = true) {
+	const chunk = (type: string, data: Uint8Array) => {
+		const body = new Uint8Array([...new TextEncoder().encode(type), ...data]);
+		const out = new DataView(new ArrayBuffer(12 + data.length));
+		out.setUint32(0, data.length);
+		new Uint8Array(out.buffer).set(body, 4);
+		out.setUint32(8 + data.length, Bun.hash.crc32(body));
+		return new Uint8Array(out.buffer);
+	};
+	const header = new DataView(new ArrayBuffer(13));
+	header.setUint32(0, width);
+	header.setUint32(4, height);
+	header.setUint8(8, 8); // bit depth
+	header.setUint8(9, 6); // RGBA
+	const rows = new Uint8Array(height * (1 + width * 4));
+	return Uint8Array.from([
+		0x89,
+		0x50,
+		0x4e,
+		0x47,
+		0x0d,
+		0x0a,
+		0x1a,
+		0x0a,
+		...chunk("IHDR", new Uint8Array(header.buffer)),
+		...(pixels
+			? chunk("IDAT", Bun.deflateSync(rows, { library: "zlib" }))
+			: []),
+		...chunk("IEND", new Uint8Array()),
+	]);
+}
+
+test("reads an image's format and size from its header", async () => {
+	const origin = serve({
+		"/dot.png": [png(3, 2), "image/png"],
+		"/huge.png": [png(20_000, 20_000, false), "image/png"],
+		"/cut.png": [png(3, 2).subarray(0, 20), "image/png"],
+	});
+	const dot = page(
+		await read(`${origin}/dot.png`, { render: "never", ocr: false }),
+	);
+	expect(dot).toMatchObject({
+		kind: "image",
+		title: "dot.png",
+		markdown: `# dot.png {#dotpng}\n\n![dot.png](${origin}/dot.png)`,
+		data: { format: "png", width: 3, height: 2 },
+	});
+	// A header can claim a canvas no one should decode.
+	expect(await readUrl(`${origin}/huge.png`)).toMatchObject({
+		ok: false,
+		failureKind: "too_large",
+		error: "image exceeds 100000000 pixels",
+	});
+	expect(await readUrl(`${origin}/cut.png`)).toMatchObject({
+		ok: false,
+		failureKind: "extract",
+		error: expect.stringMatching(/^unreadable image: /),
+	});
+});
+
+test("reads a notebook as its cells and their text output", async () => {
+	const notebook = {
+		nbformat: 4,
+		metadata: { kernelspec: { language: "python" } },
+		cells: [
+			{
+				cell_type: "markdown",
+				source: ["# Loading data\n", "\n", "First we load."],
+			},
+			{
+				cell_type: "code",
+				source: "rows = load()\nlen(rows)",
+				outputs: [
+					{ output_type: "stream", name: "stdout", text: ["loaded\n"] },
+					{
+						output_type: "execute_result",
+						data: { "text/plain": "3", "text/html": "<b>3</b>" },
+					},
+					{
+						output_type: "display_data",
+						data: { "image/png": "iVBORw0KGgo=" },
+					},
+				],
+			},
+			{
+				cell_type: "code",
+				source: "rows[9]",
+				outputs: [
+					{
+						output_type: "error",
+						ename: "IndexError",
+						evalue: "list index out of range",
+						traceback: [
+							"\u001b[0;31mIndexError\u001b[0m: list index out of range",
+						],
+					},
+				],
+			},
+		],
+	};
+	const origin = serve({
+		"/analysis.ipynb": [JSON.stringify(notebook), "application/x-ipynb+json"],
+	});
+	const notes = page(await readUrl(`${origin}/analysis.ipynb`));
+	expect(notes).toMatchObject({ kind: "markdown", title: "Loading data" });
+	expect(notes.markdown).toBe(
+		[
+			"# Loading data {#loading-data}",
+			"First we load.",
+			"```python\nrows = load()\nlen(rows)\n```",
+			"```output\nloaded\n```",
+			"```output\n3\n```",
+			"```python\nrows[9]\n```",
+			"```output\nIndexError: list index out of range\n```",
+		].join("\n\n"),
+	);
+});
+
+test("reads an SVG image as its title, description, and drawn text", async () => {
+	const svg = `<?xml version="1.0"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="200" viewBox="0 0 400 200">
+	<title>Request flow</title>
+	<desc>How a request reaches a server</desc>
+	<style>text { font: 12px sans-serif }</style>
+	<text x="10" y="20">Client</text>
+	<text x="10" y="60"><tspan x="10" dy="0">Load</tspan><tspan x="10" dy="14">balancer</tspan></text>
+	<switch>
+		<foreignObject width="100" height="40"><div xmlns="http://www.w3.org/1999/xhtml">Server <b>pool</b><div>primary</div></div></foreignObject>
+		<text>Server pool</text>
+	</switch>
+</svg>`;
+	const origin = serve({ "/flow.svg": [svg, "image/svg+xml"] });
+	const image = page(await readUrl(`${origin}/flow.svg`));
+	expect(image).toMatchObject({
+		kind: "image",
+		title: "Request flow",
+		data: { width: "400", height: "200", viewBox: "0 0 400 200" },
+	});
+	expect(image.markdown).toBe(
+		[
+			"# Request flow {#request-flow}",
+			`![Request flow](${origin}/flow.svg)`,
+			"How a request reaches a server",
+			"Client\nLoad\nbalancer\nServer pool\nprimary",
+		].join("\n\n"),
+	);
+});

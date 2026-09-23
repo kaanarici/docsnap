@@ -41,6 +41,7 @@ export const pageKinds = [
 	"binary",
 	"data",
 	"feed",
+	"image",
 	"empty",
 	"blocked",
 ] as const;
@@ -98,6 +99,8 @@ export type Settings = {
 	maxBytes: number;
 	preferMarkdown: boolean;
 	render: RenderMode;
+	// Read the text in images and scanned PDF pages on this machine.
+	ocr: boolean;
 	concurrency: number;
 	perOrigin: number;
 	plugins: readonly Plugin[];

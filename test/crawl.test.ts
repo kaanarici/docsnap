@@ -6,9 +6,11 @@ import type { ReadResult } from "../src/core/types.ts";
 import { type CrawlRun, crawl } from "../src/crawl.ts";
 import { map } from "../src/index.ts";
 import { type FolderSummary, writeFolder } from "../src/write/folder.ts";
+import { documentFixtures } from "./document-binaries.ts";
 import {
 	collect,
 	docPage,
+	htmlResponse,
 	linksTo,
 	markdownResponse,
 	serve,
@@ -76,6 +78,32 @@ describe("crawl", () => {
 			maxReached: false,
 			discoveryTruncated: false,
 		});
+	});
+
+	test("reads the PDFs under the scope and lists images without reading them", async () => {
+		const pdf = documentFixtures.find((fixture) => fixture.name === "PDF")!;
+		const { origin, requests } = serve((path) => {
+			if (path === "/robots.txt") return robotsOpen();
+			if (path === "/docs/")
+				return htmlResponse(
+					`<main><h1>Docs</h1><p>${"The product documentation home. ".repeat(8)}</p><img src="/docs/flow.png" alt="Request flow"><p>${linksTo("/docs/spec.pdf", "/docs/flow.png")}</p></main>`,
+				);
+			if (path === "/docs/spec.pdf")
+				return new Response(pdf.bytes.slice(), {
+					headers: { "content-type": pdf.mediaType },
+				});
+			return undefined;
+		});
+		const { pages, summary } = await crawled(`${origin}/docs/`);
+		expect(paths(pages)).toEqual(["/docs/", "/docs/spec.pdf"]);
+		expect(summary.complete).toBe(true);
+		const page = (path: string) =>
+			pages.find((found) => found.url === `${origin}${path}`);
+		expect(page("/docs/spec.pdf")).toMatchObject({ ok: true, kind: "binary" });
+		expect(page("/docs/")).toMatchObject({
+			images: [{ url: `${origin}/docs/flow.png`, alt: "Request flow" }],
+		});
+		expect(requests).not.toContain("/docs/flow.png");
 	});
 
 	test("takes the union of llms.txt, sitemap, and links", async () => {

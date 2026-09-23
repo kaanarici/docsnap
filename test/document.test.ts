@@ -66,7 +66,7 @@ test("accepts short native PDF text without requiring OCR", async () => {
 	if (record.ok) expect(record.markdown).toContain("Short PDF text.");
 });
 
-test("keeps PDF inspection local and rejects scanned pages", async () => {
+test("keeps PDF inspection local and, without OCR, rejects scanned pages", async () => {
 	const originalFetch = globalThis.fetch;
 	let fetches = 0;
 	globalThis.fetch = Object.assign(
@@ -85,6 +85,7 @@ test("keeps PDF inspection local and rejects scanned pages", async () => {
 	).rejects.toMatchObject({ code: "needsOcr", pages: [1], pageCount: 1 });
 	const record = await extractDocument(
 		fetchedDocument(scannedPdf, "scan.pdf", "application/pdf"),
+		{ ocr: false },
 	);
 	expect(record).toMatchObject({
 		ok: false,
@@ -94,7 +95,7 @@ test("keeps PDF inspection local and rejects scanned pages", async () => {
 	expect(
 		await extractDocument(
 			fetchedDocument(scannedPdf, "scan.pdf", "application/pdf"),
-			true,
+			{ partial: true, ocr: false },
 		),
 	).toMatchObject({ ok: false, failureKind: "extract" });
 	expect(fetches).toBe(0);
@@ -106,12 +107,12 @@ test("partial PDF reads preserve native text and keep OCR warnings out of Markdo
 		"mixed.pdf",
 		"application/pdf",
 	);
-	expect(await extractDocument(input)).toMatchObject({
+	expect(await extractDocument(input, { ocr: false })).toMatchObject({
 		ok: false,
 		failureKind: "extract",
-		error: "PDF pages 1, 2 of 2 require OCR",
+		error: "PDF pages 2 of 2 require OCR",
 	});
-	const record = await extractDocument(input, true);
+	const record = await extractDocument(input, { partial: true, ocr: false });
 	expect(record.ok).toBe(true);
 	if (!record.ok) throw new Error("partial PDF read failed");
 	expect(record.markdown).toContain("Readable native page.");

@@ -202,7 +202,7 @@ function relationships(type: string, target: string) {
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${type}" Target="${target}"/></Relationships>`;
 }
 
-function textPdf(text: string) {
+export function textPdf(text: string) {
 	const stream = `BT /F1 18 Tf 72 720 Td (${text}) Tj ET`;
 	return pdf([
 		"<< /Type /Catalog /Pages 2 0 R >>",

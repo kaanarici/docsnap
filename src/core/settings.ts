@@ -20,6 +20,8 @@ export type FetchOptions = {
 	// Probe a Markdown alternate (page.md) before the requested page.
 	preferMarkdown?: boolean;
 	render?: RenderMode | boolean;
+	// Read the text in images and scanned PDF pages; on by default.
+	ocr?: boolean;
 	concurrency?: number;
 	plugins?: readonly Plugin[];
 	signal?: AbortSignal;
@@ -53,6 +55,7 @@ export function resolveSettings(options: FetchOptions = {}): Settings {
 		maxBytes: positiveInteger(options.maxBytes ?? 32 * 1024 * 1024, "maxBytes"),
 		preferMarkdown: options.preferMarkdown ?? false,
 		render: renderMode(options.render),
+		ocr: options.ocr ?? true,
 		concurrency,
 		perOrigin: Math.min(concurrency, 8),
 		plugins: options.plugins ?? defaultPlugins,

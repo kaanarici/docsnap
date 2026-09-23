@@ -213,7 +213,7 @@ function tableCell(value: string) {
 		.trim();
 }
 
-function fenced(text: string, language: string) {
+export function fenced(text: string, language: string) {
 	let body = text
 		.replace(/\r\n?/g, "\n")
 		.replace(/^(?:[ \t]*\n)+/, "")

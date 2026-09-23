@@ -49,6 +49,7 @@ export type ScheduledArchiveOptions = Pick<
 	| "concurrency"
 	| "render"
 	| "preferMarkdown"
+	| "ocr"
 	| "timeoutMs"
 	| "maxBytes"
 	| "userAgent"
@@ -349,6 +350,7 @@ function archiveFlags(options: ScheduledArchiveOptions): string[] {
 					: options.render,
 		);
 	if (options.preferMarkdown) flags.push("--prefer-markdown");
+	if (options.ocr === false) flags.push("--no-ocr");
 	if (options.timeoutMs !== undefined)
 		flags.push("--timeout", String(options.timeoutMs / 1000));
 	if (options.maxBytes !== undefined)

@@ -1,17 +1,32 @@
 import { createRequire } from "node:module";
-import { errorCode } from "../core/errors.ts";
-import { mediaType, sniffMediaType } from "../core/media.ts";
-import type { FetchedUrl, FetchResult } from "../core/types.ts";
+import { errorCode, errorMessage } from "../core/errors.ts";
+import { maxOcrPages } from "../core/limits.ts";
+import { isRasterImageType, mediaType, sniffMediaType } from "../core/media.ts";
+import type { FetchedUrl, FetchResult, PageRecord } from "../core/types.ts";
+import { type OcrOptions, readImage } from "./image.ts";
+import { ocrEngineNames, recognizePdfPages } from "./ocr.ts";
 import { failedRecord, recordFromExtracted } from "./page-record.ts";
 import { titleFromMarkdown } from "./title.ts";
 
+export type DocumentOptions = OcrOptions & {
+	// Keep a PDF's readable pages when others cannot be read.
+	partial?: boolean;
+};
+
+type PdfInspector = typeof import("@firecrawl/pdf-inspector");
+
 // Converts document bytes (PDF, Office, OpenDocument, RTF, EPUB, CSV, TSV)
-// to Markdown. Bytes that are none of these fail as unsupported, named by
-// their content type.
-export async function extractDocument(input: FetchedUrl, allowPartial = false) {
+// and images to Markdown. Bytes that are none of these fail as unsupported,
+// named by their content type.
+export async function extractDocument(
+	input: FetchedUrl,
+	options: DocumentOptions = {},
+): Promise<PageRecord> {
 	const { result } = input;
 	const bytes = result.document;
 	if (!bytes) throw new Error("missing document payload");
+	if (isRasterImageType(sniffMediaType(bytes) ?? mediaType(result.contentType)))
+		return readImage(input, bytes, options);
 	const path = new URL(result.finalUrl).pathname;
 	try {
 		const anydoc =
@@ -33,10 +48,9 @@ export async function extractDocument(input: FetchedUrl, allowPartial = false) {
 				input.wasSeed,
 			);
 		let markdown: string;
-		let partialWarning: string | undefined;
-		const inspector =
-			format === anydoc.Format.pdf ? await loadPdfInspector() : undefined;
+		let warnings: string[] = [];
 		if (format === anydoc.Format.pdf) {
+			const inspector = await loadPdfInspector();
 			if (!inspector) {
 				return failedRecord(
 					result,
@@ -46,45 +60,16 @@ export async function extractDocument(input: FetchedUrl, allowPartial = false) {
 					input.wasSeed,
 				);
 			}
-			const buffer = Buffer.from(bytes);
-			const pdf = await inspector.processPdfAsync(buffer);
-			markdown = pdf.markdown ?? "";
-			let needingOcr = pdf.pagesNeedingOcr;
-			if (needingOcr.length > 0 && (markdown.trim() || allowPartial)) {
-				// The coarse detector also flags short, valid text pages. Ask the
-				// extractor about those pages before rejecting usable native text.
-				const checked = await inspector.extractPagesMarkdownAsync(
-					buffer,
-					markdown.trim() ? needingOcr.map((page) => page - 1) : undefined,
+			const pdf = await pdfMarkdown(inspector, bytes, options);
+			if ("error" in pdf)
+				return failedRecord(
+					result,
+					input.source,
+					pdf.error,
+					"extract",
+					input.wasSeed,
 				);
-				if (!markdown.trim()) {
-					markdown = checked.pages
-						.filter((page) => !page.needsOcr)
-						.map((page) => page.markdown)
-						.join("\n\n");
-				}
-				needingOcr = checked.pages
-					.filter((page) => page.needsOcr)
-					.map((page) => page.page + 1);
-			}
-			if (needingOcr.length > 0) {
-				const pages = needingOcr.slice(0, 12).join(", ");
-				const omitted = needingOcr.length - 12;
-				const warning = `PDF pages ${pages}${omitted > 0 ? ` and ${omitted} more` : ""} of ${pdf.pageCount} require OCR`;
-				if (
-					!allowPartial ||
-					!markdown.trim() ||
-					needingOcr.length === pdf.pageCount
-				)
-					return failedRecord(
-						result,
-						input.source,
-						warning,
-						"extract",
-						input.wasSeed,
-					);
-				partialWarning = `Partial PDF content: ${warning}`;
-			}
+			({ markdown, warnings } = pdf);
 			if (!markdown.trim()) throw new Error("PDF contains no extractable text");
 		} else {
 			markdown = await anydoc.toMarkdownBytes(bytes, format);
@@ -96,11 +81,12 @@ export async function extractDocument(input: FetchedUrl, allowPartial = false) {
 				extractor: "markdown",
 				engine: format === anydoc.Format.pdf ? "pdf-inspector" : "anydoc",
 				title: titleFromMarkdown(markdown, path.replace(/\.[^./]+$/, "")),
-				...(partialWarning ? { warnings: [partialWarning] } : {}),
+				...(warnings.length ? { warnings } : {}),
 			},
 			format === anydoc.Format.csv ? "data" : "binary",
 		);
 	} catch (error) {
+		if (options.signal?.aborted) throw error;
 		const failure = error instanceof Error ? error : new Error(String(error));
 		const code = errorCode(failure);
 		return failedRecord(
@@ -117,6 +103,74 @@ export async function extractDocument(input: FetchedUrl, allowPartial = false) {
 	}
 }
 
+// A PDF's native text, with its scanned pages read by OCR in page order
+// when this machine can. Pages left unread fail the document, unless the
+// caller keeps partial content.
+async function pdfMarkdown(
+	inspector: PdfInspector,
+	bytes: Uint8Array,
+	options: DocumentOptions,
+): Promise<{ markdown: string; warnings: string[] } | { error: string }> {
+	const buffer = Buffer.from(bytes);
+	const pdf = await inspector.processPdfAsync(buffer);
+	if (pdf.pagesNeedingOcr.length === 0)
+		return { markdown: pdf.markdown ?? "", warnings: [] };
+	// The coarse detector also flags short, valid text pages; the per-page
+	// extractor decides which pages have no usable text.
+	const { pages } = await inspector.extractPagesMarkdownAsync(buffer);
+	let missing = pages
+		.filter((page) => page.needsOcr)
+		.map((page) => page.page + 1);
+	const native = () =>
+		pages
+			.filter((page) => !page.needsOcr)
+			.map((page) => page.markdown)
+			.join("\n\n");
+	let markdown = pdf.markdown?.trim() ? pdf.markdown : native();
+	const warnings: string[] = [];
+	let ocrFailure = "";
+	if (missing.length > 0 && options.ocr !== false) {
+		try {
+			const recognized = await recognizePdfPages(
+				bytes,
+				missing.slice(0, maxOcrPages),
+				options.signal,
+			);
+			if (recognized) {
+				markdown = pages
+					.map((page) =>
+						page.needsOcr
+							? (recognized.pages.get(page.page + 1)?.text ?? "")
+							: page.markdown,
+					)
+					.filter((text) => text.trim())
+					.join("\n\n");
+				const read = missing.filter((page) => recognized.pages.has(page));
+				if (read.length)
+					warnings.push(
+						`PDF pages ${pageList(read)} of ${pdf.pageCount} read by OCR (${ocrEngineNames[recognized.engine]})`,
+					);
+				missing = missing.filter((page) => !recognized.pages.has(page));
+				if (recognized.failure) ocrFailure = `; ${recognized.failure}`;
+			}
+		} catch (error) {
+			if (options.signal?.aborted) throw error;
+			ocrFailure = `; ${errorMessage(error)}`;
+		}
+	}
+	if (missing.length > 0) {
+		const warning = `PDF pages ${pageList(missing)} of ${pdf.pageCount} require OCR${ocrFailure}`;
+		if (!options.partial || !markdown.trim()) return { error: warning };
+		warnings.push(`Partial PDF content: ${warning}`);
+	}
+	return { markdown, warnings };
+}
+
+function pageList(pages: number[]) {
+	const omitted = pages.length - 12;
+	return `${pages.slice(0, 12).join(", ")}${omitted > 0 ? ` and ${omitted} more` : ""}`;
+}
+
 // Names what the bytes are, by header and by signature when they disagree.
 function unsupportedError(result: FetchResult, bytes: Uint8Array) {
 	const declared = mediaType(result.contentType) || "none";
@@ -128,9 +182,7 @@ function unsupportedError(result: FetchResult, bytes: Uint8Array) {
 
 async function loadPdfInspector() {
 	if (process.platform === "darwin" && process.arch === "x64") return;
-	return loadNative<typeof import("@firecrawl/pdf-inspector")>(
-		"@firecrawl/pdf-inspector",
-	);
+	return loadNative<PdfInspector>("@firecrawl/pdf-inspector");
 }
 
 // Load the package-selected native binding directly. The generated wrapper

@@ -175,6 +175,8 @@ export async function inspect(
 	};
 	const extraction: ExtractionOptions = {
 		...context.extraction,
+		ocr: settings.ocr,
+		signal: settings.signal,
 		plugins: {
 			list: settings.plugins,
 			context: pluginContext(settings, context.gate),

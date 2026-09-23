@@ -23,6 +23,7 @@ export const cliEntry = fileURLToPath(new URL("./entry.ts", import.meta.url));
 
 const fetchHelp = `  --render [auto|always|never]  use local Chrome for app shells (auto, the default), every page, or never
   --prefer-markdown             probe a page's Markdown alternate (page.md) first
+  --no-ocr                      skip reading text in images and scanned PDF pages
   --timeout <seconds>           idle timeout per request; default 10
   --max-size <MB>               largest response to read; default 32
   --user-agent <value>          custom User-Agent`;
@@ -114,7 +115,7 @@ ${fetchHelp}`,
 };
 
 type Command = keyof typeof usage;
-type Kind = "text" | "list" | "count" | "seconds" | "megabytes" | "on";
+type Kind = "text" | "list" | "count" | "seconds" | "megabytes" | "on" | "off";
 type Flag = {
 	key: string;
 	kind: Kind;
@@ -136,6 +137,7 @@ const fetchFlags = {
 		optional: { bare: "always", accepts: /^(?:auto|always|never)$/ },
 	}),
 	"--prefer-markdown": flag("preferMarkdown"),
+	"--no-ocr": flag("ocr", "off"),
 	"--timeout": flag("timeoutMs", "seconds"),
 	"--max-size": flag("maxBytes", "megabytes"),
 	"--user-agent": flag("userAgent", "text"),
@@ -230,8 +232,8 @@ export function parseArgs(argv: string[]): ParsedArgs {
 			positionals.push(arg);
 			continue;
 		}
-		if (spec.kind === "on") {
-			options[spec.key] = true;
+		if (spec.kind === "on" || spec.kind === "off") {
+			options[spec.key] = spec.kind === "on";
 			continue;
 		}
 		const count = spec.values ?? 1;
@@ -319,6 +321,8 @@ function parseValue(spec: Flag, arg: string, value: string, prior: unknown) {
 		}
 		case "on":
 			return true;
+		case "off":
+			return false;
 	}
 }
 
