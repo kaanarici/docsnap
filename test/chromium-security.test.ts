@@ -129,7 +129,12 @@ test("intercepts browser networking before navigation", async () => {
 test("clears browser state before reusing the view", async () => {
 	const url = "https://docs.example.com/guide";
 	const view = new FakeView(url);
-	const renderer = new ChromiumRenderer(view, testSettings());
+	// A render settles, scrolls, and waits for a quiet network: over a second
+	// even against a fake view.
+	const renderer = new ChromiumRenderer(
+		view,
+		testSettings({ timeoutMs: 5_000 }),
+	);
 	try {
 		for (let attempt = 0; attempt < 2; attempt++) {
 			const result = await renderer.renderPage(

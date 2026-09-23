@@ -111,6 +111,8 @@ async function fetchNegotiated(
 	settings: Settings,
 	gate: FetchUrlGate | undefined,
 ): Promise<FetchResult> {
+	// Rendering every page in Chrome needs the HTML page itself.
+	if (settings.render === "always") return fetchText(url, settings, { gate });
 	let result = await fetchText(url, settings, {
 		gate,
 		accept: preferredMarkdownAccept,

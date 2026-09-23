@@ -92,7 +92,9 @@ export async function read(
 	);
 	const item: DiscoveredUrl = { url: seedUrl, source: "seed", wasSeed: true };
 	try {
-		if (fragment !== undefined) {
+		// Fragments, screenshots, and PDFs need the HTML page, not the
+		// Markdown a site may serve when asked for it.
+		if (fragment !== undefined || options.screenshot || options.pdf) {
 			item.fetched = await fetchText(seedUrl, settings, {
 				accept: "text/html,application/xhtml+xml;q=0.9",
 			});
