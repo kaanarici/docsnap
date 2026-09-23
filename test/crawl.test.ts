@@ -321,6 +321,21 @@ describe("crawl", () => {
 		});
 	});
 
+	test("a crawl that reads every page within its limit is complete", async () => {
+		const { origin } = serve((path) => {
+			if (path === "/robots.txt") return robotsOpen();
+			if (path === "/docs/") return docPage("Docs", linksTo("/docs/a"));
+			if (path === "/docs/a") return docPage("A");
+			return undefined;
+		});
+		expect(
+			(await crawled(`${origin}/docs/`, { max: 2 })).summary,
+		).toMatchObject({ pages: 2, maxReached: false, complete: true });
+		expect(
+			(await crawled(`${origin}/docs/`, { max: 1 })).summary,
+		).toMatchObject({ pages: 1, maxReached: true, complete: false });
+	});
+
 	test("a missing page does not make a crawl incomplete; a server error does", async () => {
 		let failing = false;
 		const { origin } = serve((path) => {

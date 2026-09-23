@@ -225,13 +225,13 @@ async function* run(
 	const robots = await loadedRobots(origin, settings);
 	if (robots?.unavailable)
 		summary.robots = { origin, unavailable: robots.unavailable };
-	summary.maxReached = summary.pages >= settings.max;
+	// The limit matters only if it left pages unread.
+	summary.maxReached = !exhausted && summary.pages >= settings.max;
 	summary.discoveryTruncated ||= session.frontier.truncated;
 	const render = chromeSummary(chrome);
 	if (render) summary.render = render;
 	summary.complete =
 		exhausted &&
-		!summary.maxReached &&
 		!summary.discoveryTruncated &&
 		!summary.stopReason &&
 		!summary.robots &&
