@@ -12,9 +12,29 @@ import { fetchText } from "./fetch/fetcher.ts";
 export type {
 	ArchiveOptions,
 	ArchiveResult,
+	ArchiveRun,
 	HistoryEntry,
 } from "./archive/archive.ts";
 export { archive, at, history } from "./archive/archive.ts";
+export type { CalendarEntry, ScheduleWhen } from "./archive/calendar.ts";
+export type {
+	CommandResult,
+	Launchctl,
+	LaunchdOptions,
+	ScheduledArchive,
+	ScheduleList,
+	ScheduleOptions,
+	SchedulePlan,
+	ScheduleRef,
+	ScheduleStatus,
+} from "./archive/schedule.ts";
+export {
+	addSchedule,
+	listSchedules,
+	planSchedule,
+	removeSchedule,
+	runScheduleNow,
+} from "./archive/schedule.ts";
 export { InputError } from "./core/errors.ts";
 export type { CrawlOptions, FetchOptions } from "./core/settings.ts";
 export { defaultPlugins } from "./core/settings.ts";

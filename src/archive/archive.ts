@@ -1,8 +1,10 @@
 import { appendFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, relative, resolve } from "node:path";
+import { z } from "zod";
 import { errorCode, InputError, isNotFound } from "../core/errors.ts";
 import { identityKeys } from "../core/identity.ts";
+import { parseWith } from "../core/json.ts";
 import type { CrawlOptions } from "../core/settings.ts";
 import { type CrawlSummary, crawl } from "../crawl.ts";
 import {
@@ -34,6 +36,25 @@ export type ArchiveResult = {
 };
 
 export type HistoryEntry = { commit: string; date: string; subject: string };
+
+const archiveRun = z.object({
+	at: z.string(),
+	seed: z.string(),
+	// Folder of the crawl inside the repository.
+	dir: z.string(),
+	commit: z.string().nullable(),
+	changes: z.object({
+		added: z.number(),
+		modified: z.number(),
+		deleted: z.number(),
+	}),
+	pages: z.number(),
+	failed: z.number(),
+	complete: z.boolean(),
+});
+
+// One line of the repository's .docsnap/runs.jsonl.
+export type ArchiveRun = z.infer<typeof archiveRun>;
 
 // Crawls a site into its folder of the archive repository and commits what
 // changed. Unchanged pages produce no commit; an incomplete crawl never
@@ -230,10 +251,11 @@ function commitMessage(
 	return `${new URL(seed).host}: ${counts} files from ${summary.pages} pages${note}\n\n${seed}`;
 }
 
+const runLog = (repo: string) => join(repo, ".docsnap", "runs.jsonl");
+
 async function logRun(repo: string, result: ArchiveResult) {
-	const dir = join(repo, ".docsnap");
-	await mkdir(dir, { recursive: true });
-	const entry = {
+	await mkdir(join(repo, ".docsnap"), { recursive: true });
+	const run: ArchiveRun = {
 		at: new Date().toISOString(),
 		seed: result.crawl.seedUrl,
 		dir: relative(repo, result.dir),
@@ -243,7 +265,33 @@ async function logRun(repo: string, result: ArchiveResult) {
 		failed: result.crawl.failed,
 		complete: result.crawl.complete,
 	};
-	await appendFile(join(dir, "runs.jsonl"), `${JSON.stringify(entry)}\n`);
+	await appendFile(runLog(repo), `${JSON.stringify(run)}\n`);
+}
+
+// The newest logged run of a seed URL. A run that failed before committing
+// is not logged.
+export async function lastRun(
+	repo: string,
+	seed: string,
+): Promise<ArchiveRun | undefined> {
+	let text: string;
+	try {
+		text = await readFile(runLog(repo), "utf8");
+	} catch (error) {
+		if (isNotFound(error)) return undefined;
+		throw error;
+	}
+	for (const line of text.split("\n").reverse()) {
+		let run: ArchiveRun | undefined;
+		try {
+			run = parseWith(archiveRun, JSON.parse(line));
+		} catch {
+			// A line cut short by a crash mid-append.
+			continue;
+		}
+		if (run?.seed === seed) return run;
+	}
+	return undefined;
 }
 
 // One archive run at a time per repository. A lock left by a process that

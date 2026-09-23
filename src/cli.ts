@@ -1,6 +1,9 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { basename, extname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import packageJson from "../package.json";
+import type { ScheduleWhen } from "./archive/calendar.ts";
+import type { ScheduleOptions } from "./archive/schedule.ts";
 import { errorCode, errorMessage, InputError } from "./core/errors.ts";
 import { maxCrawlPages } from "./core/limits.ts";
 import type { CrawlOptions, FetchOptions } from "./core/settings.ts";
@@ -13,6 +16,10 @@ import {
 	formats,
 	isFormat,
 } from "./write/formats.ts";
+
+// The script bun runs for this CLI, from source or from dist; a scheduled
+// job starts it by path.
+export const cliEntry = fileURLToPath(new URL("./entry.ts", import.meta.url));
 
 const fetchHelp = `  --render [auto|always|never]  use local Chrome for app shells (auto, the default), every page, or never
   --prefer-markdown             probe a page's Markdown alternate (page.md) first
@@ -78,15 +85,56 @@ Lists the archived versions of a page, newest first.`,
   docsnap at <url> <date|commit> [--repo <dir>]
 
 Prints a page as it was archived at a date (for example 2026-09-01) or commit.`,
+	schedule: `Usage:
+  docsnap schedule add <url> <when> [flags]
+  docsnap schedule list
+  docsnap schedule remove <id>
+  docsnap schedule run <id>
+
+Runs docsnap archive on a schedule as a macOS launchd agent; nothing keeps
+running between runs. A run missed while the Mac sleeps happens on wake, and
+several missed runs happen once. Times are local. run starts a job now,
+restarting it if it is running. remove unloads a job and deletes its plist;
+the archive and the log stay. Adding the same URL, repo, and flags again
+replaces its schedule.
+
+When (add takes one):
+  --daily <HH:MM>               every day
+  --hourly [MM]                 every hour at this minute; default 00
+  --weekly <day> <HH:MM>        every week; day is mon, tue, ... sun
+  --cron "<m h dom mon dow>"    five cron fields: numbers, names, *, lists, ranges, steps
+
+Flags for add:
+  --name <id>                   job id; default from the URL, repo, and flags
+  --dry-run                     print the launchd plist without installing it
+  --repo <dir>                  archive repository; default ~/docsnap-archive
+  -f, --format <list>           files per page; default markdown
+${crawlHelp}
+${fetchHelp}`,
 };
 
 type Command = keyof typeof usage;
 type Kind = "text" | "list" | "count" | "seconds" | "megabytes" | "on";
-type Flag = { key: string; kind: Kind };
-const flag = (key: string, kind: Kind = "on"): Flag => ({ key, kind });
+type Flag = {
+	key: string;
+	kind: Kind;
+	// Arguments the value spans; --weekly takes a day and a time.
+	values?: number;
+	// A value that may be left out: what the bare flag means, and which next
+	// arguments count as its value.
+	optional?: { bare: string; accepts: RegExp };
+};
+const flag = (
+	key: string,
+	kind: Kind = "on",
+	more: Omit<Flag, "key" | "kind"> = {},
+): Flag => ({ key, kind, ...more });
 
 const fetchFlags = {
-	"--render": flag("render", "text"),
+	// A bare --render means Chrome for every page.
+	"--render": flag("render", "text", {
+		optional: { bare: "always", accepts: /^(?:auto|always|never)$/ },
+	}),
 	"--prefer-markdown": flag("preferMarkdown"),
 	"--timeout": flag("timeoutMs", "seconds"),
 	"--max-size": flag("maxBytes", "megabytes"),
@@ -103,6 +151,12 @@ const crawlFlags = {
 const format = flag("format", "list");
 const out = flag("out", "text");
 const repo = { "--repo": flag("repo", "text") };
+const archiveFlags = {
+	...crawlFlags,
+	...repo,
+	"-f": format,
+	"--format": format,
+};
 const flags: Record<Command, Record<string, Flag>> = {
 	read: {
 		...fetchFlags,
@@ -122,13 +176,29 @@ const flags: Record<Command, Record<string, Flag>> = {
 		"--format": format,
 	},
 	map: crawlFlags,
-	archive: { ...crawlFlags, ...repo, "-f": format, "--format": format },
+	archive: archiveFlags,
 	history: repo,
 	at: repo,
+	// schedule add's flags; list, remove, and run take none.
+	schedule: {
+		...archiveFlags,
+		"--daily": flag("daily", "text"),
+		"--hourly": flag("hourly", "text", {
+			optional: { bare: "0", accepts: /^\d{1,2}$/ },
+		}),
+		"--weekly": flag("weekly", "text", { values: 2 }),
+		"--cron": flag("cron", "text"),
+		"--name": flag("name", "text"),
+		"--dry-run": flag("dryRun"),
+	},
 };
+
+const scheduleActions = ["add", "list", "remove", "run"] as const;
+type ScheduleAction = (typeof scheduleActions)[number];
 
 type Parsed = { options: Record<string, unknown>; positionals: string[] };
 
+// A schedule command's first positional is its action.
 export type ParsedArgs =
 	| { command: "help"; topic: Command }
 	| { command: "version" }
@@ -139,19 +209,24 @@ export function parseArgs(argv: string[]): ParsedArgs {
 		(command) => command === argv[0],
 	);
 	const command = named ?? "read";
-	const args = named ? argv.slice(1) : argv;
+	let args = named ? argv.slice(1) : argv;
 	if (args.includes("-h") || args.includes("--help") || args.length === 0)
 		return { command: "help", topic: command };
 	if (!named && (args[0] === "-v" || args[0] === "--version"))
 		return { command: "version" };
+	const action = command === "schedule" ? scheduleAction(args[0]!) : undefined;
+	if (action) args = args.slice(1);
+	const table = action && action !== "add" ? {} : flags[command];
 	const options: Record<string, unknown> = {};
 	const positionals: string[] = [];
 	for (let index = 0; index < args.length; index++) {
 		const arg = args[index]!;
-		const spec = flags[command][arg];
+		const spec = table[arg];
 		if (!spec) {
 			if (arg.startsWith("-") && arg !== "-")
-				throw new InputError(`Unknown ${command} argument: ${arg}`);
+				throw new InputError(
+					`Unknown ${action ? `schedule ${action}` : command} argument: ${arg}`,
+				);
 			positionals.push(arg);
 			continue;
 		}
@@ -159,29 +234,56 @@ export function parseArgs(argv: string[]): ParsedArgs {
 			options[spec.key] = true;
 			continue;
 		}
-		const value = args[index + 1];
-		// A bare --render means Chrome for every page.
-		if (
-			arg === "--render" &&
-			!["auto", "always", "never"].includes(value ?? "")
-		) {
-			options["render"] = "always";
+		const count = spec.values ?? 1;
+		const values = args.slice(index + 1, index + 1 + count);
+		if (spec.optional && !spec.optional.accepts.test(values[0] ?? "")) {
+			options[spec.key] = spec.optional.bare;
 			continue;
 		}
-		if (value === undefined || value.startsWith("-"))
-			throw new InputError(`${arg} requires a value`);
-		index++;
-		options[spec.key] = parseValue(spec, arg, value, options[spec.key]);
+		if (values.length < count || values.some((value) => value.startsWith("-")))
+			throw new InputError(
+				`${arg} requires ${count === 1 ? "a value" : `${count} values`}`,
+			);
+		index += count;
+		options[spec.key] = parseValue(
+			spec,
+			arg,
+			values.join(" "),
+			options[spec.key],
+		);
 	}
-	const expected = command === "at" ? 2 : 1;
-	if (positionals.length < expected)
+	const names = positionalNames(command, action);
+	if (positionals.length < names.length)
 		throw new InputError(
-			command === "at" ? "Missing URL or date" : "Missing URL",
+			`Missing ${names.slice(positionals.length).join(" or ")}`,
 			`Run docsnap ${command === "read" ? "" : `${command} `}--help for usage.`,
 		);
-	if (positionals.length > expected)
-		throw new InputError(`Unexpected argument: ${positionals[expected]}`);
-	return { command, options, positionals };
+	if (positionals.length > names.length)
+		throw new InputError(`Unexpected argument: ${positionals[names.length]}`);
+	return {
+		command,
+		options,
+		positionals: action ? [action, ...positionals] : positionals,
+	};
+}
+
+function scheduleAction(text: string): ScheduleAction {
+	const action = scheduleActions.find((name) => name === text);
+	if (!action)
+		throw new InputError(
+			`Unknown schedule action: ${text}`,
+			"Choose add, list, remove, or run. Run docsnap schedule --help for usage.",
+		);
+	return action;
+}
+
+// The positionals a command takes after its flags, named for the error when
+// one is missing.
+function positionalNames(command: Command, action?: ScheduleAction) {
+	if (command === "at") return ["URL", "date"];
+	if (action === "list") return [];
+	if (action === "remove" || action === "run") return ["schedule id"];
+	return ["URL"];
 }
 
 function parseValue(spec: Flag, arg: string, value: string, prior: unknown) {
@@ -317,6 +419,8 @@ export async function runCli(argv: string[]): Promise<void> {
 				return await runHistory(parsed);
 			case "at":
 				return await runAt(parsed);
+			case "schedule":
+				return await runSchedule(parsed);
 		}
 	} catch (error) {
 		const message = errorMessage(error);
@@ -335,7 +439,7 @@ export async function runCli(argv: string[]): Promise<void> {
 			},
 			{
 				error: {
-					code: input ? "INVALID_ARGUMENT" : "DOCSNAP_ERROR",
+					code: input ? error.code : "DOCSNAP_ERROR",
 					retryable: false,
 				},
 			},
@@ -590,6 +694,111 @@ function repoOption(parsed: Parsed) {
 	return typeof repo === "string" ? { repo } : {};
 }
 
+async function runSchedule(parsed: Parsed) {
+	const schedule = await import("./archive/schedule.ts");
+	const [action, target = ""] = parsed.positionals;
+	switch (action) {
+		case "list": {
+			const list = await schedule.listSchedules();
+			const count = list.schedules.length;
+			return respond(
+				{
+					message: count
+						? `${count} DocSnap schedule${count === 1 ? "" : "s"}.`
+						: "No DocSnap schedules.",
+					next: count
+						? "Run docsnap schedule run <id> to archive now, or docsnap schedule remove <id> to stop one."
+						: "Add one with docsnap schedule add <url> --daily 09:00.",
+					warnings: list.unreadable.map(
+						(job) =>
+							`Could not read schedule ${job.id}: ${job.error.replace(/[.\s]*$/, ".")} Remove it with docsnap schedule remove ${job.id}.`,
+					),
+				},
+				{ data: list },
+			);
+		}
+		case "remove": {
+			const removed = await schedule.removeSchedule(target);
+			return respond(
+				{
+					message: `Removed schedule ${removed.id}.`,
+					next: `Its archive and its log, ${removed.log}, were kept.`,
+				},
+				{ data: removed },
+			);
+		}
+		case "run": {
+			const started = await schedule.runScheduleNow(target);
+			return respond(
+				{
+					message: `Started ${started.id}.`,
+					next: `Its output goes to ${started.log}; docsnap schedule list shows its last run.`,
+				},
+				{ data: started },
+			);
+		}
+	}
+	const when = scheduleWhen(parsed.options);
+	const options = scheduleOptions(parsed.options);
+	if (parsed.options["dryRun"]) {
+		const plan = schedule.planSchedule(target, when, options);
+		return respond(
+			{
+				message: `Would archive ${plan.url} ${timesOf(plan)} as ${plan.id}. Nothing was installed.`,
+				next: "Run the same command without --dry-run to install it.",
+				warnings: plan.warnings,
+			},
+			{ data: plan },
+		);
+	}
+	const job = await schedule.addSchedule(target, when, options);
+	respond(
+		{
+			message: `${job.replaced ? "Replaced" : "Added"} schedule ${job.id}: archives ${job.url} ${timesOf(job)}.`,
+			next: `Run docsnap schedule run ${job.id} to archive now; docsnap schedule list shows its last run.`,
+			warnings: job.warnings,
+		},
+		{ data: job },
+	);
+}
+
+// The schedule flag in the library's form; the library rejects none or
+// several.
+function scheduleWhen(options: Record<string, unknown>): ScheduleWhen {
+	const when: Record<string, unknown> = {};
+	for (const key of ["daily", "weekly", "cron"])
+		if (options[key] !== undefined) when[key] = options[key];
+	if (options["hourly"] !== undefined)
+		when["hourly"] = Number(options["hourly"]);
+	return when as ScheduleWhen;
+}
+
+const scheduleOnly = new Set([
+	"daily",
+	"hourly",
+	"weekly",
+	"cron",
+	"dryRun",
+	"format",
+]);
+
+// The job's archive options, plus its name.
+function scheduleOptions(options: Record<string, unknown>): ScheduleOptions {
+	const wanted = formatsOf(options);
+	return {
+		...Object.fromEntries(
+			Object.entries(options).filter(([key]) => !scheduleOnly.has(key)),
+		),
+		...(wanted.length ? { formats: wanted } : {}),
+	};
+}
+
+function timesOf(job: { cron?: string; calendar: unknown[] }) {
+	return job.cron
+		? `at cron "${job.cron}" (local time)`
+		: `at ${job.calendar.length} calendar times (local time)`;
+}
+
 function helpData(details: string) {
 	const command = (name: string, description: string, writes: string[]) => ({
 		name,
@@ -607,6 +816,10 @@ function helpData(details: string) {
 			]),
 			command("history", "List a page's archived versions.", []),
 			command("at", "Print a page as archived at a date or commit.", []),
+			command("schedule", "Archive a URL on a schedule with macOS launchd.", [
+				"launchd agent in ~/Library/LaunchAgents",
+				"log in ~/Library/Logs/docsnap",
+			]),
 		],
 		details,
 	};
