@@ -26,7 +26,10 @@ function listed(session: Awaited<ReturnType<typeof startDiscovery>>) {
 	);
 }
 
+// Everything discovery lists, including sitemaps that arrive after a crawl
+// would already have started.
 async function drain(session: Awaited<ReturnType<typeof startDiscovery>>) {
+	await session.pending;
 	const urls = [];
 	for (;;) {
 		const batch = await session.frontier.take(10);
