@@ -26,7 +26,6 @@ export type DiscoveryFrontierInput = {
 	seedIsLanguageSelector: boolean;
 	finalSeed: string | undefined;
 	indexUrls: DiscoveredUrl[];
-	indexTruncated?: boolean;
 };
 
 export type DiscoveryFrontier = {
@@ -37,6 +36,8 @@ export type DiscoveryFrontier = {
 	take(limit: number): DiscoveredUrl[];
 	observe(result: FetchResult, resources?: PageResources): void;
 	observeLinks(base: string, links: string[]): void;
+	// Index URLs that arrive after the crawl started, such as sitemaps.
+	addIndex(urls: DiscoveredUrl[], truncated: boolean): void;
 };
 
 type LinkStream = { urls: string[]; source: "crawl" | "nav"; index: number };
@@ -44,12 +45,15 @@ type LinkStream = { urls: string[]; source: "crawl" | "nav"; index: number };
 // A complete list, such as an llms.txt or sitemap corpus, taken as is.
 export function staticDiscoveryFrontier(
 	urls: DiscoveredUrl[],
-	truncated = false,
+	initiallyTruncated = false,
 ): DiscoveryFrontier {
 	let offset = 0;
+	let truncated = initiallyTruncated;
 	return {
 		expand: false,
-		truncated,
+		get truncated() {
+			return truncated;
+		},
 		take(limit) {
 			const batch = limit > 0 ? urls.slice(offset, offset + limit) : [];
 			offset += batch.length;
@@ -57,6 +61,10 @@ export function staticDiscoveryFrontier(
 		},
 		observe() {},
 		observeLinks() {},
+		addIndex(more, moreTruncated) {
+			urls.push(...more);
+			truncated ||= moreTruncated;
+		},
 	};
 }
 
@@ -87,8 +95,7 @@ export function createDiscoveryFrontier(
 	];
 	const crawlQueued = new Set<string>();
 	let emitted = 0;
-	let truncated =
-		Boolean(input.seedResources.truncated) || Boolean(input.indexTruncated);
+	let truncated = Boolean(input.seedResources.truncated);
 
 	const add = (
 		raw: string | undefined,
@@ -177,6 +184,11 @@ export function createDiscoveryFrontier(
 		observeLinks(base, links) {
 			if (input.seedIsLanguageSelector) return;
 			for (const link of links) queue(link, base);
+		},
+		addIndex(urls, moreTruncated) {
+			truncated ||= moreTruncated;
+			for (const item of urls)
+				add(item.url, item.source, attemptLimit, item.fetched);
 		},
 	};
 }

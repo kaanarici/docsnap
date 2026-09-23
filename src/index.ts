@@ -61,6 +61,7 @@ export async function map(
 ): Promise<MapResult> {
 	const settings = resolveCrawlSettings(url, options);
 	const session = await startDiscovery(settings);
+	await session.pending;
 	const urls: MapResult["urls"] = [];
 	for (
 		let batch = session.frontier.take(256);

@@ -15,7 +15,8 @@ type SitemapStatus = {
 	resources: number;
 	deadline: number;
 };
-const maxSitemapLocations = 10_000;
+// The sitemap protocol allows 50,000 URLs per file.
+const maxSitemapLocations = 50_000;
 
 export async function discoverSitemaps(
 	seed: string,

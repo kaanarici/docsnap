@@ -27,6 +27,7 @@ import { orderByTopic } from "./topic.ts";
 import {
 	addDiscovered,
 	chooseScope,
+	inScope,
 	normalizeDiscoveryResourceUrl,
 	normalizeUrl,
 	pathAllowed,
@@ -35,6 +36,8 @@ import {
 
 export type DiscoverySession = {
 	frontier: DiscoveryFrontier;
+	// Sitemap URLs still arriving; the crawl starts without waiting for them.
+	pending?: Promise<void>;
 	// The seed after redirects, and the path prefix the crawl stays under.
 	seed: string;
 	scope: string;
@@ -130,26 +133,34 @@ export async function startDiscovery(
 		new URL(seed).origin === new URL(inputSeed).origin
 			? robots
 			: await loadRobots(new URL(seed).origin, config);
-	const indexed = await indexUrls(seed, scope, seedRobots, config, llmsOptions);
-	return {
+	// llms.txt is small and lists the cleanest sources, so the crawl waits
+	// for it; sitemaps can be large and join the frontier when they arrive.
+	const llms = await discoverLlmsCorpus(
 		seed,
 		scope,
-		frontier: createDiscoveryFrontier({
-			config,
-			// Failures and duplicates must not use up the page limit.
-			attemptLimit: Math.min(maxCrawlPages, config.max * 2),
-			seed,
-			scope,
-			robots: seedRobots,
-			seedResponse,
-			seedResources,
-			seedIsLanguageSelector,
-			finalSeed,
-			inputSeed,
-			indexUrls: indexed.urls,
-			indexTruncated: indexed.truncated,
-		}),
-	};
+		config,
+		llmsOptions,
+		config.max,
+	);
+	const frontier = createDiscoveryFrontier({
+		config,
+		// Failures and duplicates must not use up the page limit.
+		attemptLimit: Math.min(maxCrawlPages, config.max * 2),
+		seed,
+		scope,
+		robots: seedRobots,
+		seedResponse,
+		seedResources,
+		seedIsLanguageSelector,
+		finalSeed,
+		inputSeed,
+		indexUrls: llms,
+	});
+	const pending = discoverSitemapIndex(seed, scope, seedRobots, config).then(
+		({ pages, truncated }) => frontier.addIndex(pages, truncated),
+		() => frontier.addIndex([], true),
+	);
+	return { seed, scope, frontier, pending };
 }
 
 // The pages an llms.txt index and the sitemaps list in scope, llms first.
@@ -192,7 +203,10 @@ async function discoverSitemapIndex(
 	const sitemap = await discoverSitemaps(seed, robots.sitemaps, config, {
 		limit: config.max,
 		scope,
-		accept: (url) => robots.allowed(url) && pathAllowed(url, config),
+		accept: (url) =>
+			inScope(url, seed, scope) &&
+			robots.allowed(url) &&
+			pathAllowed(url, config),
 		allowResource: (url) => resourceAllowed(url, config),
 	});
 	const pages: DiscoveredUrl[] = [];

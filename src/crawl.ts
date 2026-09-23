@@ -152,7 +152,12 @@ async function* run(
 				if (!item) break;
 				start(item);
 			}
-			if (active.size === 0) break;
+			if (active.size === 0) {
+				if (!session.pending) break;
+				await session.pending;
+				delete session.pending;
+				continue;
+			}
 			const { id, item, inspection } = await Promise.race(
 				[...active.values()].map((entry) => entry.task),
 			);
