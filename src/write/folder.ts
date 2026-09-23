@@ -115,32 +115,40 @@ export async function writeFolder(
 		kept: 0,
 		complete: false,
 	};
-	for await (const result of pages) {
-		if (!result.ok) continue;
-		const page = storedPage(result);
-		let base = pageBasePath(result.finalUrl, options.scope);
-		if (entries.has(base)) base = `${base}-${shortHash(result.finalUrl)}`;
-		const files: string[] = [];
-		for (const format of formats) {
-			const content =
-				format === "markdown" ? markdownFile(page) : render(page, format);
-			if (content === undefined) continue;
-			const file = `${base}${formatExtensions[format]}`;
-			const changed = await writeIfChanged(root, file, content, directories);
-			if (changed) summary.written++;
-			else summary.unchanged++;
-			files.push(file);
+	// A run that fails or is cancelled still records what it wrote: the
+	// folder stays one DocSnap can write into again, and nothing is removed.
+	let failure: { error: unknown } | undefined;
+	try {
+		for await (const result of pages) {
+			if (!result.ok) continue;
+			const page = storedPage(result);
+			let base = pageBasePath(result.finalUrl, options.scope);
+			if (entries.has(base)) base = `${base}-${shortHash(result.finalUrl)}`;
+			const entry: IndexEntry = {
+				path: base,
+				url: page.finalUrl,
+				...(page.title ? { title: page.title } : {}),
+				contentHash: page.contentHash,
+				files: [],
+			};
+			entries.set(base, entry);
+			for (const format of formats) {
+				const content =
+					format === "markdown" ? markdownFile(page) : render(page, format);
+				if (content === undefined) continue;
+				const file = `${base}${formatExtensions[format]}`;
+				const changed = await writeIfChanged(root, file, content, directories);
+				if (changed) summary.written++;
+				else summary.unchanged++;
+				entry.files.push(file);
+			}
+			summary.pages++;
 		}
-		entries.set(base, {
-			path: base,
-			url: page.finalUrl,
-			...(page.title ? { title: page.title } : {}),
-			contentHash: page.contentHash,
-			files,
-		});
-		summary.pages++;
+	} catch (error) {
+		failure = { error };
 	}
-	summary.complete = (await options.complete()) && summary.pages > 0;
+	summary.complete =
+		!failure && (await options.complete()) && summary.pages > 0;
 	for (const old of previous?.pages ?? []) {
 		const current = entries.get(old.path);
 		if (current) {
@@ -171,6 +179,7 @@ export async function writeFolder(
 		`${JSON.stringify(index, null, 2)}\n`,
 		directories,
 	);
+	if (failure) throw failure.error;
 	return summary;
 }
 

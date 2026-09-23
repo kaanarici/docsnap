@@ -342,12 +342,13 @@ describe("folder writer", () => {
 		);
 	});
 
-	test("an interrupted run leaves the previous index and pages in place", async () => {
+	test("an interrupted run removes nothing and indexes what it rewrote", async () => {
 		const dir = await folderDir("folder-interrupted");
 		await write(dir, [page("guide"), page("a")]);
-		const index = await readFile(join(dir, folderIndexName), "utf8");
+		const before = await readFolderIndex(dir);
+		const rewritten = page("guide", "Half of a new run.");
 		async function* failing(): AsyncGenerator<ReadResult> {
-			yield page("guide", "Half of a new run.");
+			yield rewritten;
 			throw new Error("crawl failed");
 		}
 		await expect(
@@ -357,7 +358,37 @@ describe("folder writer", () => {
 				complete: async () => true,
 			}),
 		).rejects.toThrow("crawl failed");
-		expect(await readFile(join(dir, folderIndexName), "utf8")).toBe(index);
+		expect(await files(dir)).toEqual(
+			sorted(folderIndexName, "a.md", "guide.md"),
+		);
+		const after = await readFolderIndex(dir);
+		// The index describes the files on disk: the rewritten page's new
+		// content, and the page this run never reached as it was.
+		expect(after?.pages.find((entry) => entry.path === "a")).toEqual(
+			before?.pages.find((entry) => entry.path === "a"),
+		);
+		expect(
+			after?.pages.find((entry) => entry.path === "guide")?.contentHash,
+		).toBe(rewritten.ok ? rewritten.contentHash : "");
+	});
+
+	test("a cancelled first run leaves a folder the next run can write into", async () => {
+		const dir = await folderDir("folder-cancelled");
+		async function* cancelled(): AsyncGenerator<ReadResult> {
+			yield page("guide");
+			throw new Error("cancelled");
+		}
+		await expect(
+			writeFolder(dir, cancelled(), {
+				seedUrl,
+				scope: "/docs/",
+				complete: async () => true,
+			}),
+		).rejects.toThrow("cancelled");
+		expect(
+			(await readFolderIndex(dir))?.pages.map((entry) => entry.files),
+		).toEqual([["guide.md"]]);
+		await write(dir, [page("guide"), page("a")]);
 		expect(await files(dir)).toEqual(
 			sorted(folderIndexName, "a.md", "guide.md"),
 		);
