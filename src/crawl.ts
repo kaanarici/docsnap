@@ -64,11 +64,18 @@ export function crawl(url: string, options: CrawlOptions = {}): CrawlRun {
 	});
 	summary.catch(() => {});
 	const pages = (async function* () {
+		let settled = false;
 		try {
 			settle(yield* run(settings, await session));
+			settled = true;
 		} catch (error) {
+			settled = true;
 			fail(error);
 			throw error;
+		} finally {
+			// Iteration abandoned early: the crawl never finished.
+			if (!settled)
+				fail(new Error("Crawl iteration stopped before the crawl finished"));
 		}
 	})();
 	return {
@@ -126,8 +133,15 @@ async function* run(
 		}
 	};
 	const takeNext = (): DiscoveredUrl | undefined => {
-		const ready = waiting.findIndex((item) => !busy(originOf(item)));
-		if (ready >= 0) return waiting.splice(ready, 1)[0];
+		for (let index = 0; index < waiting.length; ) {
+			const item = waiting[index]!;
+			// A rate-limited origin gets no new requests, queued or not.
+			if (rateLimited.has(originOf(item))) {
+				waiting.splice(index, 1);
+				transient = true;
+			} else if (!busy(originOf(item))) return waiting.splice(index, 1)[0];
+			else index++;
+		}
 		for (let item = nextUnseen(); item; item = nextUnseen()) {
 			if (!busy(originOf(item))) return item;
 			waiting.push(item);
