@@ -1,3 +1,4 @@
+import { candidateKey } from "./core/identity.ts";
 import {
 	type CrawlOptions,
 	type FetchOptions,
@@ -63,12 +64,20 @@ export async function map(
 	const session = await startDiscovery(settings);
 	await session.pending;
 	const urls: MapResult["urls"] = [];
+	// One entry per page: a page listed as page.md and as page/ appears once,
+	// in the form a crawl would fetch first.
+	const seen = new Set<string>();
 	for (
 		let batch = session.frontier.take(256);
 		batch.length && urls.length < settings.max;
 		batch = session.frontier.take(256)
 	) {
-		for (const item of batch) urls.push({ url: item.url, source: item.source });
+		for (const item of batch) {
+			const key = candidateKey(item.url);
+			if (seen.has(key)) continue;
+			seen.add(key);
+			urls.push({ url: item.url, source: item.source });
+		}
 	}
 	return {
 		seed: session.seed,
