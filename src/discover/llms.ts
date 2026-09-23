@@ -44,45 +44,57 @@ export async function discoverLlms(
 			return;
 		return fetchLlmsText(url, config, options);
 	};
-	const initialUrls = queue.slice(
-		0,
-		Math.min(config.concurrency, config.perOrigin),
-	);
-	const initialResponses = await Promise.all(initialUrls.map(fetchAllowed));
-	const initial = new Map(
-		initialUrls.map((url, index) => [url, initialResponses[index]]),
-	);
+	// Breadth-first over index files, fetched in waves: the order matches a
+	// one-at-a-time walk, without paying one round trip per nested index.
+	const width = Math.max(1, Math.min(config.concurrency, config.perOrigin));
 	while (
 		queue.length > 0 &&
 		seen.size < CORPUS_INDEX_LIMIT &&
 		urls.size < limit
 	) {
-		const llmsUrl = queue.shift()!;
-		if (seen.has(llmsUrl)) continue;
-		seen.add(llmsUrl);
-		const response = initial.has(llmsUrl)
-			? initial.get(llmsUrl)
-			: await fetchAllowed(llmsUrl);
-		if (!response) continue;
-		if (!response.ok || !isLlmsCorpus(response.contentType, response.body))
-			continue;
-		const corpusBase = response.finalUrl;
-		for (const link of corpusLinks(response.body, corpusBase, requestedScope)) {
-			const pathname = new URL(link).pathname;
-			if (pathname === "/") continue;
-			if (isLlmsResourcePath(pathname)) {
-				if (!seen.has(link)) queue.push(link);
-				continue;
-			}
-			if (shouldExpandIndex(link, corpusBase, seen, urls, limit)) {
-				queue.push(link);
-				if (pathAllowed(link, config)) urls.add(link);
-				if (urls.size >= limit) break;
-				continue;
-			}
-			if (!pathAllowed(link, config)) continue;
-			urls.add(link);
+		const wave: string[] = [];
+		while (
+			queue.length > 0 &&
+			wave.length < width &&
+			seen.size < CORPUS_INDEX_LIMIT
+		) {
+			const next = queue.shift()!;
+			if (seen.has(next)) continue;
+			seen.add(next);
+			wave.push(next);
+		}
+		const responses = await Promise.all(wave.map(fetchAllowed));
+		for (const response of responses) {
 			if (urls.size >= limit) break;
+			if (!response) continue;
+			if (!response.ok || !isLlmsCorpus(response.contentType, response.body))
+				continue;
+			const corpusBase = response.finalUrl;
+			for (const link of corpusLinks(
+				response.body,
+				corpusBase,
+				requestedScope,
+			)) {
+				const pathname = new URL(link).pathname;
+				if (pathname === "/") continue;
+				if (isLlmsResourcePath(pathname)) {
+					if (!seen.has(link) && indexCoversScope(pathname, requestedScope))
+						queue.push(link);
+					continue;
+				}
+				if (
+					shouldExpandIndex(link, corpusBase, seen, urls, limit) &&
+					indexCoversScope(pathname, requestedScope)
+				) {
+					queue.push(link);
+					if (pathAllowed(link, config)) urls.add(link);
+					if (urls.size >= limit) break;
+					continue;
+				}
+				if (!pathAllowed(link, config)) continue;
+				urls.add(link);
+				if (urls.size >= limit) break;
+			}
 		}
 	}
 	return [...urls];
@@ -194,6 +206,13 @@ function corpusEntryLinks(body: string, base: string, limit: number) {
 		start = newline + 1;
 	}
 	return [...links];
+}
+
+// A nested index (index.md or llms.txt) lists the pages under its own
+// directory, so one for another section of the site is not worth fetching.
+function indexCoversScope(indexPath: string, scope: string) {
+	const dir = indexPath.replace(/[^/]*$/, "");
+	return dir.startsWith(scope) || scope.startsWith(dir);
 }
 
 function shouldExpandIndex(
