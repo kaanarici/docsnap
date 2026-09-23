@@ -64,9 +64,10 @@ export async function archive(
 	options: ArchiveOptions = {},
 ): Promise<ArchiveResult> {
 	const repo = resolve(options.repo ?? defaultArchive);
-	await ensureRepository(repo);
+	// The lock comes first: two runs creating one repository would race.
 	const release = await lockArchive(repo);
 	try {
+		await ensureRepository(repo);
 		const run = crawl(url, options);
 		const { seed, scope } = await run.discovery;
 		const dir = join(repo, archiveFolder(seed, scope));

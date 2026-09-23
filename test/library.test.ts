@@ -1,6 +1,17 @@
 import { expect, onTestFinished, test } from "bun:test";
-import { readFile } from "node:fs/promises";
-import { capture, InputError, map, refresh } from "../src/index.ts";
+import { join } from "node:path";
+import {
+	crawl,
+	defaultPlugins,
+	fetchUrl,
+	InputError,
+	map,
+	type Plugin,
+	parseHTML,
+	read,
+	render,
+	writeFolder,
+} from "../src/index.ts";
 import { allowTestOrigin, tempDir } from "./fixtures.ts";
 
 const page = (title: string, links = "") =>
@@ -9,7 +20,7 @@ const page = (title: string, links = "") =>
 		{ headers: { "content-type": "text/html" } },
 	);
 
-test("captures, maps, and refreshes in-process with typed results", async () => {
+function docsSite() {
 	const server = Bun.serve({
 		port: 0,
 		hostname: "127.0.0.1",
@@ -20,55 +31,92 @@ test("captures, maps, and refreshes in-process with typed results", async () => 
 			if (path === "/docs/")
 				return page("Docs", '<a href="/docs/guide">Guide</a>');
 			if (path === "/docs/guide") return page("Guide");
+			if (path === "/data.json")
+				return Response.json({ items: [{ name: "a" }, { name: "b" }] });
 			return new Response("missing", { status: 404 });
 		},
 	});
 	onTestFinished(() => server.stop(true));
 	const origin = server.url.origin;
 	allowTestOrigin(origin);
-	const outDir = await tempDir("library");
+	return origin;
+}
 
-	const captured = await capture({
-		url: `${origin}/docs/`,
-		outDir,
-		max: 2,
+const quiet = { render: "never" as const };
+
+test("reads, maps, crawls, and writes folders in-process with typed results", async () => {
+	const origin = docsSite();
+
+	const guide = await read(`${origin}/docs/guide`, quiet);
+	if (!guide.ok) throw new Error(guide.error);
+	expect(guide).toMatchObject({
+		title: "Guide",
+		contentTrust: "unverified_web",
 	});
-	expect(captured).toMatchObject({
-		ok: true,
-		outDir,
-		message: "Captured the requested limit of 2 pages. More pages may exist.",
-		summary: { written: 2, failed: 0 },
+	expect(render(guide, "text")).toContain("Guide documentation");
+
+	expect(await map(`${origin}/docs/`, quiet)).toMatchObject({
+		scope: "/docs/",
+		urls: [
+			{ url: `${origin}/docs/`, source: "seed" },
+			{ url: `${origin}/docs/guide` },
+		],
 	});
-	expect(captured.pages.map((record) => record.url)).toEqual([
-		`${origin}/docs/`,
-		`${origin}/docs/guide`,
-	]);
-	const guide = captured.pages[1];
-	if (!guide?.ok) throw new Error("guide was not captured");
-	expect(guide.title).toBe("Guide");
-	expect(guide.sections[0]?.tokens).toBeGreaterThan(0);
-	expect(await readFile(`${outDir}/${guide.outputPath}`, "utf8")).toContain(
-		"Guide documentation for the library test.",
+
+	const run = crawl(`${origin}/docs/`, quiet);
+	const { seed, scope } = await run.discovery;
+	const folder = await writeFolder(
+		join(await tempDir("library"), "docs"),
+		run,
+		{
+			seedUrl: seed,
+			scope,
+			complete: async () => (await run.summary).complete,
+		},
 	);
+	expect(folder).toMatchObject({ pages: 2, complete: true });
+	expect(await run.summary).toMatchObject({ pages: 2, failed: 0 });
+});
 
-	const mapped = await map({ url: `${origin}/docs/`, max: 5 });
-	expect(mapped).toMatchObject({ ok: true, complete: true });
-	expect(mapped.entries.map((entry) => entry.url)).toEqual([
-		`${origin}/docs/`,
-		`${origin}/docs/guide`,
-	]);
-
-	const refreshed = await refresh({ outDir });
-	expect(refreshed).toMatchObject({
-		ok: true,
-		message: "Refreshed 2 pages. Nothing changed.",
-		summary: { refresh: { unchanged: 2, changed: 0, new: 0, removed: 0 } },
+test("gives a scraper raw fetches, a DOM, and plugin hooks", async () => {
+	const origin = docsSite();
+	const raw = await fetchUrl(`${origin}/data.json`);
+	expect(raw.ok && JSON.parse(raw.body)).toEqual({
+		items: [{ name: "a" }, { name: "b" }],
 	});
+	const html = await fetchUrl(`${origin}/docs/guide`);
+	const { document } = parseHTML(html.body);
+	expect(document.querySelector("h1")?.textContent).toBe("Guide");
 
+	const headings: Plugin = {
+		name: "headings",
+		async extract({ document }) {
+			if (!document) return undefined;
+			const titles = [...document.querySelectorAll("h1")].map(
+				(heading) => heading.textContent,
+			);
+			return { markdown: titles.join("\n"), data: { titles } };
+		},
+	};
+	const scraped = await read(`${origin}/docs/guide`, {
+		...quiet,
+		plugins: [...defaultPlugins, headings],
+	});
+	expect(scraped).toMatchObject({
+		ok: true,
+		plugin: "headings",
+		data: { titles: ["Guide"] },
+	});
+});
+
+test("invalid options throw InputError before any request", async () => {
+	await expect(read("http://127.0.0.1/secret")).rejects.toBeInstanceOf(
+		InputError,
+	);
+	expect(() => crawl("https://docs.example.com", { max: 0 })).toThrow(
+		InputError,
+	);
 	await expect(
-		capture({ url: "http://127.0.0.1/private" }),
-	).rejects.toBeInstanceOf(InputError);
-	await expect(
-		refresh({ outDir: await tempDir("library-missing") }),
+		read("https://docs.example.com", { section: "a", fragment: "b" }),
 	).rejects.toBeInstanceOf(InputError);
 });

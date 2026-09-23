@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { writeFile } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { readdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { parseArgs } from "../src/cli.ts";
 import { tempDir } from "./fixtures.ts";
 
@@ -13,17 +13,13 @@ function cliArgv(args: string[], env: Record<string, string | undefined>) {
 		: [process.execPath, entry, ...args];
 }
 
-async function runCli(args: string[], env = process.env, stdin?: string) {
+async function runCli(args: string[], env = process.env) {
 	const child = Bun.spawn(cliArgv(args, env), {
 		env,
-		stdin: stdin === undefined ? "ignore" : "pipe",
+		stdin: "ignore",
 		stdout: "pipe",
 		stderr: "pipe",
 	});
-	if (stdin !== undefined && typeof child.stdin !== "number" && child.stdin) {
-		child.stdin.write(stdin);
-		child.stdin.end();
-	}
 	const [exitCode, stdout, stderr] = await Promise.all([
 		child.exited,
 		new Response(child.stdout).text(),
@@ -32,41 +28,112 @@ async function runCli(args: string[], env = process.env, stdin?: string) {
 	return { exitCode, stdout, stderr };
 }
 
-test("parses repeatable path filters for capture and map", () => {
+// A docs site on a loopback origin the spawned CLI may reach.
+function docsServer(
+	handle: (
+		path: string,
+	) => Response | undefined | Promise<Response | undefined>,
+) {
+	const server = Bun.serve({
+		hostname: "127.0.0.1",
+		port: 0,
+		async fetch(request) {
+			const path = new URL(request.url).pathname;
+			if (path === "/robots.txt")
+				return new Response("User-agent: *\nAllow: /\n");
+			return (await handle(path)) ?? new Response("missing", { status: 404 });
+		},
+	});
+	const origin = new URL(server.url).origin;
+	return {
+		origin,
+		env: { ...process.env, DOCSNAP_TEST_ORIGIN: origin },
+		stop: () => server.stop(true),
+	};
+}
+
+const docsPage = (title: string, links = "") =>
+	new Response(
+		`<main><h1>${title}</h1><p>${`${title} documentation content for a coding agent. `.repeat(12)}</p>${links}</main>`,
+		{ headers: { "content-type": "text/html" } },
+	);
+
+test("reads by default and parses commands, formats, and filters", () => {
+	expect(parseArgs(["https://docs.example.com"])).toMatchObject({
+		command: "read",
+		positionals: ["https://docs.example.com"],
+	});
+	expect(
+		parseArgs(["https://docs.example.com", "-f", "text,json", "-f", "csv"]),
+	).toMatchObject({
+		command: "read",
+		options: { format: ["text", "json", "csv"] },
+	});
 	expect(
 		parseArgs([
+			"crawl",
 			"https://docs.example.com",
 			"--include",
 			"/docs/**",
 			"--exclude",
 			"/docs/internal/**",
+			"-m",
+			"50",
 		]),
 	).toMatchObject({
-		command: "capture",
+		command: "crawl",
 		options: {
 			include: ["/docs/**"],
 			exclude: ["/docs/internal/**"],
+			max: 50,
 		},
 	});
 	expect(
 		parseArgs(["map", "https://docs.example.com", "--include", "/api/**"]),
 	).toMatchObject({ command: "map", options: { include: ["/api/**"] } });
+	expect(
+		parseArgs(["at", "https://docs.example.com/a", "2026-09-01"]),
+	).toMatchObject({
+		command: "at",
+		positionals: ["https://docs.example.com/a", "2026-09-01"],
+	});
 });
 
-test("parses --timeout as seconds on every command", () => {
-	expect(
-		parseArgs(["https://docs.example.com", "--timeout", "30"]),
-	).toMatchObject({ command: "capture", options: { timeoutMs: 30_000 } });
-	expect(
-		parseArgs(["map", "https://docs.example.com", "--timeout", "2.5"]),
-	).toMatchObject({ command: "map", options: { timeoutMs: 2_500 } });
-	expect(parseArgs(["refresh", "corpus", "--timeout", "45"])).toMatchObject({
-		command: "refresh",
-		options: { timeoutMs: 45_000 },
-	});
+test("parses --timeout as seconds on every command that fetches", () => {
+	for (const command of ["read", "crawl", "map", "archive"])
+		expect(
+			parseArgs([command, "https://docs.example.com", "--timeout", "2.5"]),
+		).toMatchObject({ command, options: { timeoutMs: 2_500 } });
 	expect(() =>
 		parseArgs(["https://docs.example.com", "--timeout", "0"]),
 	).toThrow("--timeout");
+});
+
+test("--render takes a mode, and alone means Chrome for every page", () => {
+	expect(
+		parseArgs(["https://docs.example.com", "--render", "never"]),
+	).toMatchObject({ options: { render: "never" } });
+	expect(parseArgs(["--render", "https://docs.example.com"])).toMatchObject({
+		options: { render: "always" },
+		positionals: ["https://docs.example.com"],
+	});
+});
+
+test("rejects unknown flags, missing arguments, and extra arguments", () => {
+	expect(() => parseArgs(["https://docs.example.com", "--nope"])).toThrow(
+		"Unknown read argument: --nope",
+	);
+	expect(() =>
+		parseArgs(["https://docs.example.com", "--include", "/a"]),
+	).toThrow("Unknown read argument: --include");
+	expect(() => parseArgs(["crawl"])).not.toThrow();
+	expect(() => parseArgs(["crawl", "--max", "2"])).toThrow("Missing URL");
+	expect(() => parseArgs(["at", "https://docs.example.com/a"])).toThrow(
+		"Missing date",
+	);
+	expect(() =>
+		parseArgs(["https://docs.example.com", "https://docs.example.com/b"]),
+	).toThrow("Unexpected argument");
 });
 
 test("describes every command in one JSON help response", async () => {
@@ -77,17 +144,12 @@ test("describes every command in one JSON help response", async () => {
 	expect(result).toMatchObject({
 		ok: true,
 		error: null,
-		data: {
-			tool: "docsnap",
-		},
+		data: { tool: "docsnap" },
 	});
-	expect(result.data.commands).toMatchObject([
-		{ name: "read", writes: [] },
-		{ name: "capture" },
-		{ name: "map", writes: [] },
-		{ name: "refresh" },
-	]);
-	expect(result.data.details).toContain("--include");
+	expect(
+		result.data.commands.map((command: { name: string }) => command.name),
+	).toEqual(["read", "crawl", "map", "archive", "history", "at", "schedule"]);
+	expect(result.data.details).toContain("--format");
 });
 
 test("returns version as one JSON result", async () => {
@@ -104,71 +166,91 @@ test("returns version as one JSON result", async () => {
 });
 
 test("returns a structured usage error on stderr for an unsafe URL", async () => {
-	const { exitCode, stdout, stderr } = await runCli(["http://127.0.0.1"]);
-	expect(exitCode).toBe(2);
-	expect(stdout).toBe("");
-	expect(JSON.parse(stderr)).toMatchObject({
-		ok: false,
-		message: "Unsafe URL: private or internal IP addresses are not allowed",
-		error: { code: "INVALID_ARGUMENT", retryable: false },
-		warnings: [],
-	});
+	for (const command of [[], ["crawl"], ["map"]]) {
+		const { exitCode, stdout, stderr } = await runCli([
+			...command,
+			"http://127.0.0.1",
+		]);
+		expect(exitCode).toBe(2);
+		expect(stdout).toBe("");
+		expect(JSON.parse(stderr)).toMatchObject({
+			ok: false,
+			message: "Unsafe URL: private or internal IP addresses are not allowed",
+			error: { code: "INVALID_ARGUMENT", retryable: false },
+			warnings: [],
+		});
+	}
 });
 
-test("does not let an ambient variable enable private-network capture", async () => {
+test("does not let an ambient variable enable private-network reads", async () => {
 	const { exitCode, stdout, stderr } = await runCli(["http://127.0.0.1"], {
 		...process.env,
 		DOCSNAP_ALLOW_TEST_HOST: "http://127.0.0.1",
+		DOCSNAP_TEST_ORIGIN: undefined,
 	});
 	expect(exitCode).toBe(2);
 	expect(stdout).toBe("");
 	expect(JSON.parse(stderr).message).toContain("private or internal IP");
 });
 
-test("explains when --out names a file", async () => {
-	const outputPath = join(await tempDir("output-file"), "corpus");
-	await writeFile(outputPath, "not a directory");
-	const { exitCode, stdout, stderr } = await runCli([
-		"https://docs.example.com",
-		"--out",
-		outputPath,
-	]);
-	expect(exitCode).toBe(2);
-	expect(stdout).toBe("");
-	expect(JSON.parse(stderr)).toMatchObject({
-		ok: false,
-		message: `Output path is not a directory: ${outputPath}`,
-		next: "Choose a directory path with --out.",
-		error: { code: "INVALID_ARGUMENT", retryable: false },
+test("screenshots, PDFs, and several formats need -o", async () => {
+	for (const args of [
+		["https://docs.example.com", "-f", "screenshot"],
+		["https://docs.example.com", "-f", "text,json"],
+	]) {
+		const { exitCode, stderr } = await runCli(args);
+		expect(exitCode).toBe(2);
+		expect(JSON.parse(stderr)).toMatchObject({
+			ok: false,
+			error: { code: "INVALID_ARGUMENT" },
+		});
+	}
+	const unknown = await runCli(["https://docs.example.com", "-f", "nope"]);
+	expect(JSON.parse(unknown.stderr)).toMatchObject({
+		message: "Unknown format: nope",
 	});
 });
 
-test("capture returns one structured result", async () => {
-	const server = Bun.serve({
-		hostname: "127.0.0.1",
-		port: 0,
-		fetch: () =>
-			new Response(
-				`<main><h1>Docs</h1><p>${"Useful documentation content for a coding agent. ".repeat(20)}</p></main>`,
-				{ headers: { "content-type": "text/html" } },
-			),
-	});
-	const origin = new URL(server.url).origin;
-	const outputDir = await tempDir("cli-result");
+test("explains when crawl -o names a file", async () => {
+	const site = docsServer((path) =>
+		path === "/docs/" ? docsPage("Docs") : undefined,
+	);
 	try {
+		const outputPath = join(await tempDir("output-file"), "folder");
+		await writeFile(outputPath, "not a directory");
 		const { exitCode, stdout, stderr } = await runCli(
-			["capture", origin, "--page", "--out", outputDir],
-			{ ...process.env, DOCSNAP_TEST_ORIGIN: origin },
+			["crawl", `${site.origin}/docs/`, "-o", outputPath],
+			site.env,
+		);
+		expect(exitCode).toBe(2);
+		expect(stdout).toBe("");
+		expect(JSON.parse(stderr)).toMatchObject({
+			ok: false,
+			message: `Output path is not a directory: ${outputPath}`,
+			error: { code: "INVALID_ARGUMENT", retryable: false },
+		});
+	} finally {
+		site.stop();
+	}
+});
+
+test("crawl -o returns one structured result", async () => {
+	const site = docsServer((path) => {
+		if (path === "/docs/")
+			return docsPage("Docs", '<a href="/docs/guide">Guide</a>');
+		if (path === "/docs/guide") return docsPage("Guide");
+		return undefined;
+	});
+	try {
+		const dir = join(await tempDir("cli-crawl"), "folder");
+		const { exitCode, stdout, stderr } = await runCli(
+			["crawl", `${site.origin}/docs/`, "-o", dir],
+			site.env,
 		);
 		expect(exitCode).toBe(0);
-		expect(JSON.parse(stdout)).toMatchObject({
-			ok: true,
-			message: "Captured 1 page.",
-			data: { written: 1, contentTrust: "unverified_web" },
-			error: null,
-			warnings: [],
-		});
-		expect(Object.keys(JSON.parse(stdout))).toEqual([
+		expect(stderr).toBe("");
+		const result = JSON.parse(stdout);
+		expect(Object.keys(result)).toEqual([
 			"ok",
 			"message",
 			"next",
@@ -176,41 +258,71 @@ test("capture returns one structured result", async () => {
 			"error",
 			"warnings",
 		]);
-		expect(stderr).toBe("");
+		expect(result).toMatchObject({
+			ok: true,
+			data: {
+				folder: { pages: 2, written: 2, complete: true },
+				crawl: { pages: 2, failed: 0, complete: true },
+			},
+			warnings: [],
+		});
+		expect((await readdir(dir)).sort()).toEqual([
+			"docsnap.json",
+			"guide.md",
+			"index.md",
+		]);
 	} finally {
-		server.stop(true);
+		site.stop();
 	}
 });
 
-test("cancels a capture with one structured failure and releases its lock", async () => {
-	let requestSeen = false;
-	const server = Bun.serve({
-		hostname: "127.0.0.1",
-		port: 0,
-		fetch: async () => {
-			requestSeen = true;
-			await Bun.sleep(250);
-			return new Response(
-				`<main><h1>Slow</h1><p>${"Documentation content. ".repeat(20)}</p></main>`,
-				{ headers: { "content-type": "text/html" } },
-			);
-		},
+test("crawl without -o prints one JSON page per line and its summary on stderr", async () => {
+	const site = docsServer((path) => {
+		if (path === "/docs/")
+			return docsPage("Docs", '<a href="/docs/guide">Guide</a>');
+		if (path === "/docs/guide") return docsPage("Guide");
+		return undefined;
 	});
-	const origin = new URL(server.url).origin;
-	const outputDir = await tempDir("cli-cancel");
+	try {
+		const { exitCode, stdout, stderr } = await runCli(
+			["crawl", `${site.origin}/docs/`],
+			site.env,
+		);
+		expect(exitCode).toBe(0);
+		const pages = stdout
+			.trim()
+			.split("\n")
+			.map((line) => JSON.parse(line));
+		expect(pages.map((page) => page.title).sort()).toEqual(["Docs", "Guide"]);
+		expect(pages[0]).toMatchObject({
+			ok: true,
+			contentTrust: "unverified_web",
+		});
+		expect(JSON.parse(stderr)).toMatchObject({ pages: 2, complete: true });
+	} finally {
+		site.stop();
+	}
+});
+
+test("cancels a crawl with one structured failure and a folder it can reuse", async () => {
+	let requestSeen = false;
+	const site = docsServer(async (path) => {
+		if (path === "/docs/")
+			return docsPage("Docs", '<a href="/docs/slow">Slow</a>');
+		if (path === "/docs/slow") {
+			requestSeen = true;
+			await Bun.sleep(2_000);
+			return docsPage("Slow");
+		}
+		return undefined;
+	});
+	const dir = join(await tempDir("cli-cancel"), "folder");
 	const child = Bun.spawn(
-		cliArgv([origin, "--page", "--out", outputDir], {
-			...process.env,
-			DOCSNAP_TEST_ORIGIN: origin,
-		}),
-		{
-			env: { ...process.env, DOCSNAP_TEST_ORIGIN: origin },
-			stdout: "pipe",
-			stderr: "pipe",
-		},
+		cliArgv(["crawl", `${site.origin}/docs/`, "-o", dir], site.env),
+		{ env: site.env, stdout: "pipe", stderr: "pipe" },
 	);
 	try {
-		while (!requestSeen) await Bun.sleep(1);
+		while (!requestSeen) await Bun.sleep(5);
 		child.kill("SIGTERM");
 		const [exitCode, stdout, stderr] = await Promise.all([
 			child.exited,
@@ -221,175 +333,41 @@ test("cancels a capture with one structured failure and releases its lock", asyn
 		expect(stdout).toBe("");
 		expect(JSON.parse(stderr)).toMatchObject({
 			ok: false,
-			message: "Capture cancelled by SIGTERM.",
+			message: "Cancelled by SIGTERM.",
 			error: { code: "CANCELLED", retryable: true },
 		});
-		expect(
-			await Bun.file(join(outputDir, "summary.json")).exists(),
-		).toBeFalse();
-		expect(
-			await Bun.file(
-				join(dirname(outputDir), `.${basename(outputDir)}.docsnap-lock`),
-			).exists(),
-		).toBeFalse();
+		// The folder records what the cancelled run wrote, so a rerun can use it.
+		const rerun = await runCli(
+			["crawl", `${site.origin}/docs/`, "-o", dir, "-m", "1"],
+			site.env,
+		);
+		expect(rerun.exitCode).toBe(0);
 	} finally {
-		server.stop(true);
+		site.stop();
 	}
 });
 
-test("reports an all-429 page capture as retryable rate limited", async () => {
-	let rateLimitedRequests = 0;
-	const server = Bun.serve({
-		hostname: "127.0.0.1",
-		port: 0,
-		fetch: (request) => {
-			if (new URL(request.url).searchParams.has("view")) {
-				rateLimitedRequests++;
-			}
-			return rateLimitedRequests === 1
-				? new Response("slow down", {
-						status: 429,
-						headers: { "retry-after": "Wed, 21 Oct 2015 07:28:00 GMT" },
-					})
-				: new Response("slow down", { status: 429 });
-		},
-	});
-	const origin = new URL(server.url).origin;
-	const url = `${origin}/?view=rate-limit`;
-	const outputDir = await tempDir("cli-rate-limit");
+test("reports a rate-limited read as retryable", async () => {
+	const site = docsServer(
+		() =>
+			new Response("slow down", {
+				status: 429,
+				headers: { "retry-after": "Wed, 21 Oct 2015 07:28:00 GMT" },
+			}),
+	);
 	try {
-		const result = await runCli([url, "--page", "--out", outputDir], {
-			...process.env,
-			DOCSNAP_TEST_ORIGIN: origin,
-		});
+		const result = await runCli([`${site.origin}/docs/page`], site.env);
 		expect(result.exitCode).toBe(1);
 		expect(result.stdout).toBe("");
 		expect(JSON.parse(result.stderr)).toMatchObject({
 			ok: false,
-			next: "Use the saved pages if incomplete coverage is enough. Otherwise retry at or after 2015-10-21T07:28:00.000Z.",
 			error: {
 				code: "RATE_LIMITED",
 				retryable: true,
-				details: {
-					stopReason: "rate_limited",
-					retryAt: "2015-10-21T07:28:00.000Z",
-					byFailureKind: { http: 1 },
-				},
+				details: { retryAt: "2015-10-21T07:28:00.000Z" },
 			},
 		});
 	} finally {
-		server.stop(true);
+		site.stop();
 	}
-});
-
-test("refresh updates a corpus using its stored URL", async () => {
-	let version = "First";
-	const server = Bun.serve({
-		hostname: "127.0.0.1",
-		port: 0,
-		fetch: () =>
-			new Response(
-				`<main><h1>${version}</h1><p>${`${version} documentation content. `.repeat(20)}</p></main>`,
-				{ headers: { "content-type": "text/html" } },
-			),
-	});
-	const origin = new URL(server.url).origin;
-	const outputDir = await tempDir("cli-refresh");
-	const env = { ...process.env, DOCSNAP_TEST_ORIGIN: origin };
-	try {
-		expect(
-			(await runCli([origin, "--page", "--out", outputDir], env)).exitCode,
-		).toBe(0);
-		version = "Second";
-		const refreshed = await runCli(["refresh", outputDir], env);
-		expect(refreshed.exitCode).toBe(0);
-		expect(JSON.parse(refreshed.stdout)).toMatchObject({
-			ok: true,
-			message: "Refreshed 1 page. 1 changed.",
-			data: {
-				written: 1,
-				changes: {
-					new: 0,
-					changed: 1,
-					unchanged: 0,
-					removed: 0,
-					pages: [{ change: "changed", path: "index.md" }],
-				},
-			},
-		});
-		const manifest = JSON.parse(
-			(await Bun.file(join(outputDir, "manifest.jsonl")).text()).trim(),
-		);
-		expect(
-			await Bun.file(join(outputDir, manifest.outputPath)).text(),
-		).toContain("Second documentation content.");
-	} finally {
-		server.stop(true);
-	}
-});
-
-test("regenerates a generator-less corpus without changing its page path", async () => {
-	let version = "First";
-	let conditionalRequests = 0;
-	const server = Bun.serve({
-		hostname: "127.0.0.1",
-		port: 0,
-		fetch: (request) => {
-			if (request.headers.has("if-none-match")) {
-				conditionalRequests++;
-				return new Response(null, { status: 304, headers: { etag: '"v1"' } });
-			}
-			return new Response(
-				`<main><h1>${version}</h1><p>${`${version} documentation content. `.repeat(20)}</p></main>`,
-				{
-					headers: { "content-type": "text/html", etag: '"v1"' },
-				},
-			);
-		},
-	});
-	const url = `${new URL(server.url).origin}/?view=guide`;
-	const outputDir = await tempDir("cli-generator-refresh");
-	const env = {
-		...process.env,
-		DOCSNAP_TEST_ORIGIN: new URL(server.url).origin,
-	};
-	try {
-		expect(
-			(await runCli([url, "--page", "--out", outputDir], env)).exitCode,
-		).toBe(0);
-		const summaryPath = join(outputDir, "summary.json");
-		const firstSummary = JSON.parse(await Bun.file(summaryPath).text());
-		expect(firstSummary.generator).toBe("docsnap@1.0.0");
-		delete firstSummary.generator;
-		await Bun.write(summaryPath, `${JSON.stringify(firstSummary, null, 2)}\n`);
-		const firstManifest = JSON.parse(
-			(await Bun.file(join(outputDir, "manifest.jsonl")).text()).trim(),
-		);
-		version = "Second";
-		const refreshed = await runCli(["refresh", outputDir], env);
-		expect(refreshed.exitCode).toBe(0);
-		expect(conditionalRequests).toBe(0);
-		const nextManifest = JSON.parse(
-			(await Bun.file(join(outputDir, "manifest.jsonl")).text()).trim(),
-		);
-		expect(nextManifest.outputPath).toBe(firstManifest.outputPath);
-		expect(
-			await Bun.file(join(outputDir, nextManifest.outputPath)).text(),
-		).toContain("Second documentation content.");
-	} finally {
-		server.stop(true);
-	}
-});
-
-test("explains when refresh is not given a corpus", async () => {
-	const outputDir = await tempDir("missing-refresh-corpus");
-	const result = await runCli(["refresh", outputDir]);
-	expect(result.exitCode).toBe(2);
-	expect(result.stdout).toBe("");
-	expect(JSON.parse(result.stderr)).toMatchObject({
-		ok: false,
-		message: "Corpus file not found: summary.json",
-		next: "Pass a readable DocSnap corpus directory containing summary.json, or capture it first.",
-		error: { code: "INVALID_ARGUMENT", retryable: false },
-	});
 });
