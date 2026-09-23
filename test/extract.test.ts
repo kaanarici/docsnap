@@ -272,6 +272,21 @@ test("keeps paragraphs, lists and code inside definition descriptions", async ()
 	expect(record.markdown.match(/Any kind\./g)).toHaveLength(1);
 });
 
+test("a description with blocks keeps its text's own spacing", async () => {
+	const record = await extractSeed(
+		"https://docs.example.com/docs/style",
+		`<html><head><meta name="generator" content="Sphinx 7.0"></head><body><main><h1>Style</h1><p>${"How the language is formatted and why. ".repeat(4)}</p><dl><dt>Parentheses</dt><dd>
+    Go needs fewer parentheses: control structures (<code>if</code>,
+    <code>for</code>, <code>switch</code>) do not have them.
+<pre>x&lt;&lt;8 + y</pre>
+    Precedence is <em>shorter</em>.</dd></dl></main></body></html>`,
+	);
+	if (!record.ok) throw new Error(record.error);
+	expect(record.markdown).toContain(
+		"**Parentheses**\n: Go needs fewer parentheses: control structures (`if`, `for`, `switch`) do not have them.\n\n```\nx<<8 + y\n```\n\nPrecedence is *shorter*.",
+	);
+});
+
 test("drops labeled navigation, search forms and icon-only emphasis", async () => {
 	const record = await extractSeed(
 		"https://docs.example.com/docs/create-table",

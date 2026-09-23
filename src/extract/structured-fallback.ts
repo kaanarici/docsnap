@@ -8,6 +8,7 @@ import {
 } from "./structured-fallback-render.ts";
 import {
 	actsLikeBlock,
+	collapseInlineWhitespace,
 	collapseWhitespace,
 	countTextChars,
 	imageMarkdown,
@@ -27,6 +28,7 @@ import {
 	tagName,
 	takeVisit,
 	textNode,
+	tidyInline,
 	type VisitBudget,
 	voidTags,
 } from "./structured-fallback-shared.ts";
@@ -324,9 +326,11 @@ function renderListItemContent(
 	description = false,
 ) {
 	const blocks: string[] = [];
+	// Text keeps the source's own spacing, so "(" meets <code>if</code>
+	// without a space, as it does in the inline renderer.
 	const inline: string[] = [];
 	const flushInline = () => {
-		const text = inline.splice(0).join(" ").trim();
+		const text = tidyInline(inline.splice(0).join(""));
 		if (text) blocks.push(text);
 	};
 	const pushBlock = (value: string) => {
@@ -340,8 +344,9 @@ function renderListItemContent(
 		const child = children[index];
 		if (!child) continue;
 		if (child.nodeType === textNode) {
-			const text = sanitizeText(collapseWhitespace(child.textContent ?? ""));
-			if (text) inline.push(text);
+			inline.push(
+				sanitizeText(collapseInlineWhitespace(child.textContent ?? "")),
+			);
 			continue;
 		}
 		if (
