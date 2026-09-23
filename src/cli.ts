@@ -516,6 +516,12 @@ async function runRead(parsed: Parsed, signal: AbortSignal) {
 		const content = render(result, chosen[0]!);
 		if (content === undefined)
 			throw new InputError(`The page has no ${chosen[0]} output`);
+		// Bytes go to a file or a pipe, never a terminal.
+		if (typeof content !== "string" && process.stdout.isTTY)
+			throw new InputError(
+				`The ${chosen[0]} output is binary`,
+				"Pass -o <file>, or redirect stdout to a file.",
+			);
 		process.stdout.write(content);
 		return;
 	}

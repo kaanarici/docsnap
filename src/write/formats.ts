@@ -1,7 +1,7 @@
 import type { Page, ReadResult } from "../core/types.ts";
 
 // What a page can be written as. Screenshots and PDFs need local Chrome;
-// raw is the fetched source text.
+// raw is the fetched source: text, or a document's or image's bytes.
 export const formats = [
 	"markdown",
 	"text",
@@ -86,14 +86,20 @@ export function render(
 	}
 }
 
-// The page as JSON: everything but binary captures, plus its tables.
+// The page as JSON: everything but bytes (captures, a binary source),
+// whose sizes it gives instead, plus its tables.
 export function pageJson(result: ReadResult): Record<string, unknown> {
 	if (!result.ok) return { ...result };
-	const { screenshot, pdf, ...page } = result;
+	const { screenshot, pdf, raw, ...page } = result;
 	const tables = markdownTables(page.markdown);
 	return {
 		...page,
 		...(tables.length ? { tables } : {}),
+		...(typeof raw === "string"
+			? { raw }
+			: raw
+				? { rawBytes: raw.byteLength }
+				: {}),
 		...(screenshot ? { screenshotBytes: screenshot.byteLength } : {}),
 		...(pdf ? { pdfBytes: pdf.byteLength } : {}),
 	};

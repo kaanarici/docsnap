@@ -149,16 +149,15 @@ test("read follows redirects and records every hop", async () => {
 	});
 });
 
-test("raw keeps the fetched source text only when asked", async () => {
+test("raw keeps the fetched source only when asked: text, or a document's bytes", async () => {
 	const { origin } = fixture();
 	const html = await read(`${origin}/page.html`, { raw: true });
 	expect(html.ok && html.raw).toBe(readablePage);
 	const source = await read(`${origin}/guide.md`, { raw: true });
 	expect(source.ok && source.raw).toBe(markdown);
-	// A binary document has no source text to keep.
+	// A document's source is its bytes.
 	const pdf = await read(`${origin}/mixed.pdf`, { raw: true });
-	expect(pdf.ok).toBe(true);
-	expect(pdf.ok && pdf.raw).toBeUndefined();
+	expect(pdf.ok && pdf.raw).toEqual(mixedTextImagePdf);
 });
 
 test("read returns the JSON-LD a page publishes and skips malformed blocks", async () => {

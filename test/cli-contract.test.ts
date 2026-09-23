@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parseArgs } from "../src/cli.ts";
+import { documentFixtures } from "./document-binaries.ts";
 import { tempDir } from "./fixtures.ts";
 
 const entry = new URL("../src/entry.ts", import.meta.url).pathname;
@@ -209,6 +210,39 @@ test("screenshots, PDFs, and several formats need -o", async () => {
 	expect(JSON.parse(unknown.stderr)).toMatchObject({
 		message: "Unknown format: nope",
 	});
+});
+
+test("writes a binary source's own bytes with -f raw, to a file or a pipe", async () => {
+	const pdf = documentFixtures.find((fixture) => fixture.name === "PDF")!;
+	const source = pdf.bytes.slice();
+	const site = docsServer((path) =>
+		path === "/spec.pdf"
+			? new Response(source, {
+					headers: { "content-type": pdf.mediaType },
+				})
+			: undefined,
+	);
+	try {
+		const file = join(await tempDir("raw"), "spec.pdf");
+		const written = await runCli(
+			[`${site.origin}/spec.pdf`, "-f", "raw", "-o", file],
+			site.env,
+		);
+		expect(written.exitCode).toBe(0);
+		expect(new Uint8Array(await Bun.file(file).arrayBuffer())).toEqual(source);
+		const piped = Bun.spawn(
+			cliArgv([`${site.origin}/spec.pdf`, "-f", "raw"], site.env),
+			{ env: site.env, stdout: "pipe", stderr: "pipe" },
+		);
+		const [code, bytes] = await Promise.all([
+			piped.exited,
+			new Response(piped.stdout).bytes(),
+		]);
+		expect(code).toBe(0);
+		expect(bytes).toEqual(source);
+	} finally {
+		site.stop();
+	}
 });
 
 test("explains when crawl -o names a file", async () => {

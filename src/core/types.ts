@@ -245,8 +245,9 @@ export type Page = PageSuccess & {
 	images: Image[];
 	imagesTruncated?: true;
 	section?: string;
-	// The fetched source text (HTML, Markdown, JSON...), when requested.
-	raw?: string;
+	// The fetched source, when requested: its text (HTML, Markdown,
+	// JSON...), or the bytes of a document or image.
+	raw?: string | Uint8Array;
 	// PNG and PDF captures from local Chrome, when requested.
 	screenshot?: Uint8Array;
 	pdf?: Uint8Array;

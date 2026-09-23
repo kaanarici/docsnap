@@ -47,7 +47,8 @@ export type ReadOptions = FetchOptions & {
 	section?: string;
 	// Return one exact source element (definition, list item, heading).
 	fragment?: string;
-	// Keep the fetched source text on the page as raw.
+	// Keep the fetched source on the page as raw: text, or a document's or
+	// image's bytes.
 	raw?: boolean;
 	// Capture the rendered page with local Chrome.
 	screenshot?: boolean;
@@ -57,7 +58,7 @@ export type ReadOptions = FetchOptions & {
 export type Inspection = {
 	record: PageRecord;
 	resources: PageResources;
-	raw?: string;
+	raw?: string | Uint8Array;
 	capture?: RenderCapture;
 	// Why the Chrome render behind a requested capture failed.
 	captureError?: string;
@@ -241,8 +242,8 @@ export async function inspect(
 	) {
 		await renderInto(inspection, input, settings, context, extraction);
 	}
-	if (context.keepRaw && input.result.ok && !input.result.document)
-		inspection.raw ??= input.result.body;
+	if (context.keepRaw && input.result.ok)
+		inspection.raw ??= input.result.document ?? input.result.body;
 	if (wantsCapture) {
 		const reason =
 			inspection.captureError ??

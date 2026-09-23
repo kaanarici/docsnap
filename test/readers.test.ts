@@ -3,7 +3,7 @@ import type { Page, ReadResult } from "../src/core/types.ts";
 import { documentPayload } from "../src/fetch/body.ts";
 import { read } from "../src/index.ts";
 import { setTestOriginForTests } from "../src/security/url.ts";
-import { render } from "../src/write/formats.ts";
+import { pageJson, render } from "../src/write/formats.ts";
 
 type Route = [body: string | Uint8Array<ArrayBuffer>, contentType: string];
 
@@ -377,8 +377,16 @@ test("reads an image's format and size from its header", async () => {
 		"/cut.png": [png(3, 2).subarray(0, 20), "image/png"],
 	});
 	const dot = page(
-		await read(`${origin}/dot.png`, { render: "never", ocr: false }),
+		await read(`${origin}/dot.png`, {
+			render: "never",
+			ocr: false,
+			raw: true,
+		}),
 	);
+	// The source itself stays available as bytes, and as a size in JSON.
+	expect(dot.raw).toEqual(png(3, 2));
+	expect(pageJson(dot)).toMatchObject({ rawBytes: png(3, 2).byteLength });
+	expect(pageJson(dot)).not.toHaveProperty("raw");
 	expect(dot).toMatchObject({
 		kind: "image",
 		title: "dot.png",
