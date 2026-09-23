@@ -1,17 +1,15 @@
 # docsnap
 
-DocSnap reads public web pages and documents for agents. Return Markdown directly,
-or deliberately save a documentation corpus.
+Give DocSnap a public URL and get its content back: a page, PDF, Office
+document, image, notebook, data file, or feed as Markdown, text, HTML, JSON,
+tables, a screenshot, or a PDF. It crawls whole sites, and it can archive
+them into a local git repository on a schedule.
 
 ```bash
-bunx docsnap read https://react.dev/reference/react/useState
+bunx docsnap https://react.dev/learn
+bunx docsnap crawl https://bun.sh/docs -o bun-docs
+bunx docsnap archive https://nextjs.org/docs
 ```
-
-It can capture one page or follow a site, read `llms.txt` and sitemaps,
-prefer the Markdown a site already publishes, read JetBrains Writerside sites
-through their topic data, convert PDFs with PDF Inspector and other
-documents with AnyDoc, and, with `--render`, load JavaScript app shells in
-local Chrome.
 
 ## Install
 
@@ -19,199 +17,211 @@ local Chrome.
 bun add -g docsnap
 ```
 
-DocSnap runs on Bun 1.4.0 or newer; installed through npm without Bun, the CLI
-explains what to install. Chrome is used only with `--render`. PDF conversion
-is unavailable on Intel Macs.
+DocSnap runs on Bun 1.4 or newer. Local Chrome is optional: DocSnap uses it
+for JavaScript apps that serve an empty page, for `--render always`, and for
+screenshots and PDFs. OCR is built in on macOS through Apple Vision. Elsewhere,
+DocSnap reads the text in images with tesseract when it is installed; scanned
+PDF pages need macOS. PDF reading is unavailable on Intel Macs.
 
-## Read without saving
-
-```bash
-docsnap read https://react.dev/reference/react/useState
-docsnap read https://react.dev/reference/react/useState --json
-docsnap read https://react.dev/reference/react/useState --section reference
-```
-
-`read` returns Markdown on stdout and source/warnings metadata on stderr. It
-does not create a corpus, cache, or manifest. `--json` returns a typed page result
-with `markdown`, `contentTrust: "unverified_web"`, source hashes, `sections`,
-public `links`, and images present in the extracted Markdown with URLs and alt
-text. Link and image lists are capped at 2,000 entries, with truncation flags.
-Use the exact
-heading IDs in `sections` with `--section`; the selected heading and its
-subsections are returned together, including source reference definitions.
-`contentHash` covers the returned Markdown; `sourceHash` still covers the fetched
-representation. These selections locate source content, not answers or verified facts.
-
-A direct read requests the supplied URL first, negotiating Markdown. It probes
-a guessed Markdown alternate only when the response cannot be read, and never
-performs site discovery. `--render` enables the same bounded Chrome recovery as
-capture; Chrome can use a temporary profile that is closed after the read.
-
-When you already have a source link with an HTML fragment, `--fragment` reads
-that exact item without saving a page:
+## Read one URL
 
 ```bash
-docsnap read https://www.postgresql.org/docs/current/sql-createtable.html \
-  --fragment SQL-CREATETABLE-PARMS-ON-COMMIT
-docsnap read https://www.sqlite.org/limits.html --fragment max_variable_number --json
+docsnap https://react.dev/learn                          # Markdown on stdout
+docsnap https://react.dev/learn --json                   # the page as JSON
+docsnap https://react.dev/learn -f text,html,links -o learn/
+docsnap https://react.dev/learn -f screenshot -o learn.png
+docsnap https://example.com/whitepaper.pdf               # native text; OCR for scanned pages
+docsnap https://example.com/diagram.png --json           # format, size, and the text in it
+docsnap https://example.com/diagram.png -f raw -o diagram.png   # the source bytes
 ```
 
-Use the exact source ID, without `#`. This requests HTML and supports definition
-terms with all following descriptions, list items (including an empty anchor
-immediately before one), sibling heading sections, and `section`/`article`
-containers. Nested options stay together. The JSON `selection` metadata names
-the fragment, boundary kind, and enclosing heading/term labels. Text output puts
-that metadata on stderr. `sourceHash` covers the complete fetched representation;
-`contentHash`, links, and images describe the selected output.
+The content goes to stdout. One JSON line on stderr gives the title, the
+source URL, and any warnings. A failed read exits nonzero with a JSON error
+on stderr that says what failed and whether retrying can help.
 
-This is source navigation, not an answer or a completeness claim about a topic.
-Surrounding qualifiers, related sections, and linked footnotes may be outside
-the selected item; follow those links or read the full page when needed. Unknown,
-duplicate, hidden, or unsupported targets (including IDs inside tables) fail
-explicitly. Markdown and document responses do not support source fragments.
-URL hashes are not interpreted as selections. `--fragment` and `--section` are
-mutually exclusive. This first version expects an ID from an existing source
-link; it does not discover or rank fragment choices.
+### What it reads
 
-Mixed PDFs return available native text and name pages requiring OCR in
-`qualityReasons`. Scanned-only PDFs fail. Warnings stay outside the source
-Markdown. DocSnap does not run OCR or call a model.
+| Kind | Formats | Read as |
+| --- | --- | --- |
+| Web pages | HTML, XHTML, JavaScript apps (through local Chrome) | the article as Markdown |
+| Text | Markdown, MDX, plain text, `llms.txt` | as written |
+| Code | TypeScript, JavaScript, Python, Go, Rust, Java, Kotlin, Swift, C, C++, Ruby, PHP, SQL, shell, CSS | one fenced block |
+| Data | JSON, JSONC, JSON5, GeoJSON, web manifests, JSON Lines, YAML, TOML, XML (and XSD, XSLT, WSDL, KML, GPX, OPML, plist, XLIFF), CSV, TSV | the source, or a table for a list of records; the parsed value as `data` |
+| Feeds | RSS 2.0, RSS 1.0 (RDF), Atom, JSON Feed | the entries |
+| Documents | PDF, DOC, DOCX, ODT, RTF, EPUB, PPT, PPTX, ODP, XLSX, ODS | Markdown; scanned PDF pages by OCR |
+| Notebooks | Jupyter `.ipynb` | cells in order, with their text output |
+| Images | PNG, JPEG, GIF, WebP, BMP, TIFF, AVIF, HEIC | format and size as `data`, and the text in them by OCR |
+| Vector images | SVG | title, description, and the text drawn in it |
 
-Successful JSON reads go to stdout. Failed reads exit nonzero and go to stderr;
-`--json` page failures use the same `ReadResult` union (`ok: false`, `error`,
-`failureKind`). Invalid options use the CLI's structured usage error.
+Audio, video, archives, and fonts fail as `unsupported`, named by type.
+DocSnap tells formats apart by their bytes as well as their headers, so a
+PDF served as `application/octet-stream` still reads as a PDF.
 
-## Capture
+In auto mode (the default), Chrome renders only a page whose HTML has
+nothing to read: an app shell. `--render always` renders every page, and
+`--render never` never does. A rendered page includes its cross-origin
+frames, closed shadow roots, and content that loads as the page scrolls.
+`--no-ocr` skips OCR.
+
+### Output formats
+
+| Format | File | Contents |
+| --- | --- | --- |
+| `markdown` | `.md` | the page |
+| `text` | `.txt` | plain text |
+| `html` | `.html` | the Markdown as a standalone HTML document |
+| `json` | `.json` | the page: Markdown, title, sections, links, images, tables, `data`, hashes, `qualityReasons` |
+| `links` | `.links.txt` | public links, one per line |
+| `images` | `.images.tsv` | image URLs and alt text |
+| `tables` | `.tables.json` | every table, as rows |
+| `csv` | `.csv` | every table, as CSV |
+| `raw` | `.raw` | the fetched source: its text, or a document's or image's bytes |
+| `screenshot` | `.png` | the whole rendered page (Chrome) |
+| `pdf` | `.pdf` | the rendered page printed, tagged, with an outline (Chrome) |
+
+One format prints to stdout. Binary output needs `-o <file>` or a pipe.
+Several formats need `-o <dir>`.
+
+Every heading ends with `{#id}`: the source's own ID when it had one, a slug
+otherwise. `--section <id>` returns one heading and its subsections;
+`--json` lists the IDs. `--fragment <id>` returns one exact element of the
+source HTML, such as a definition, a list item, or a heading's section, by
+the ID in a link you already have:
 
 ```bash
-docsnap https://react.dev/reference
-docsnap https://docs.python.org/3/ --site -m 100
-docsnap https://example.com/architecture.pdf
+docsnap https://www.sqlite.org/limits.html --fragment max_variable_number
 ```
 
-A specific page or document URL captures one page. `--site` follows related
-pages. `-m` sets the page limit. Without an explicit limit, a discovered
-`llms.txt` corpus is kept complete up to DocSnap's 2,000-page safety bound.
-
-`--clean` replaces an existing valid DocSnap corpus. It refuses a nonempty
-directory that does not contain a valid DocSnap summary and manifest, or that
-contains files outside the recorded corpus.
-
-Keep only the paths you need:
+## Crawl a site
 
 ```bash
-docsnap https://example.com --site \
-  --include '/docs/**' \
-  --exclude '/docs/archive/**'
+docsnap crawl https://nextjs.org/docs -o nextjs         # a folder of Markdown
+docsnap crawl https://nextjs.org/docs | jq -r .url      # one JSON page per line
+docsnap crawl https://docs.python.org/3/ --include "/3/library/**" -m 500
+docsnap map https://nextjs.org/docs                     # the URLs a crawl starts from
 ```
 
-The supplied URL is always attempted. Filters apply to discovered pages, and
-exclude wins.
+A crawl reads everything under the URL's path. It finds pages through the
+site's `llms.txt`, its sitemaps, and the links on every page it reads, and it
+reads the PDFs and documents it finds there too. Images stay listed on the
+pages that show them. robots.txt decides which discovered pages a crawl may
+read; the URL you gave is always read. A site that rate-limits the crawl stops
+getting requests, and the summary gives the time it asked for.
 
-DocSnap requests the supplied page with a Markdown-first `Accept` header.
-Normal captures do not wait for guesses at other URLs. If a page is an empty
-app shell, DocSnap can try a Markdown alternate before optional Chrome recovery.
-Use `--prefer-markdown` to explicitly try `<path>.md` (or `index.md` for a
-directory) before HTML; this can add requests on sites without Markdown exports.
-The preference is saved with the corpus and retained by `refresh`. Existing
-corpora without a saved preference retain the previous Markdown-first policy.
-JetBrains Writerside landing pages are read through their topic data. A page
-that remains an empty JavaScript app shell fails with `app_shell`; pass
-`--render` to let local Chrome load such pages as a last resort.
+With `-o`, each page is written to a path taken from its URL, one file per
+format, plus `docsnap.json`, which lists the files each page owns. A rerun
+rewrites only files whose content changed. It removes the files of pages
+that are gone only after a complete crawl: every page reached, nothing
+truncated, and no failure that might pass. An incomplete crawl keeps them.
 
-`--timeout <seconds>` is an idle timeout per request, default 10. A response
-must start, and keep delivering data, within that window; large bodies get
-proportionally more time, so a slow link can still download a big PDF. A
-timed-out request is retried once.
+Without `-o`, pages print as they arrive and the summary goes to stderr:
+pages read, failures by kind, and whether the crawl was complete.
 
-## Map and refresh
+## Archive a site
 
 ```bash
-docsnap map https://react.dev -m 100
-docsnap refresh docsnap/react-dev-reference
+docsnap archive https://nextjs.org/docs
+docsnap history https://nextjs.org/docs/app/getting-started
+docsnap at https://nextjs.org/docs/app/getting-started 2026-09-01
+docsnap at https://nextjs.org/docs/app/getting-started 3f2a9c1
 ```
 
-`map` uses the same page limits and traversal order as capture, without writing
-a corpus. Static indexes are previewed without fetching every listed page.
-`refresh` uses the
-original URL and saved path filters. Its result includes change counts and the
-paths that changed. An interrupted commit is recovered before the next
-capture or refresh writes to that corpus.
+`archive` crawls into a local git repository, `~/docsnap-archive` unless
+`--repo` says otherwise, under `<host>/<path>`. It commits only when
+something changed. `history` lists a page's versions, newest first, and `at`
+prints a page as it was at a date or commit. The repository is plain git, so
+`git log` and `git diff` work on it too. Commits need no git identity,
+signing, or hooks. Concurrent runs into one repository take turns.
 
-## Output
-
-```text
-docsnap/react-dev-reference/
-  summary.json
-  manifest.jsonl
-  index.md
-  ...
-```
-
-`summary.json` describes the run, labels the captured text as
-`contentTrust: "unverified_web"`, and carries `corpusHash`, a SHA-256 over every
-written page's path and output hash. `manifest.jsonl` records every page:
-output path, source URL, redirects, failures, `extractor` with
-`extractorVersion`, up to 2,000 public links, `sections`, and three hashes.
-`linksTruncated` records when a page exceeds the link bound. `sourceHash` is
-the fetched document bytes, or the decoded text for HTML and text pages.
-`contentHash` is the extracted Markdown before links to
-other captured pages are rewritten, so it changes only when the source
-changes. `outputHash` is the Markdown body as written, after link rewriting
-and without the frontmatter, so it does not depend on capture time.
-
-Every heading in a captured page ends with `{#id}`. The id is the one the
-source page used when it had one, so fragment links between captured pages
-resolve, and the heading's slug otherwise. `sections` lists each heading with
-its id, level, and an estimated token count for the text beneath it. Page
-frontmatter carries `title`, `url`, `source_url` when the bytes came from a
-Markdown alternate or a data route, `captured_at`, `source_hash`, and the
-`docsnap` version.
-
-Agents can inspect the corpus with ordinary file tools:
+## Schedule archives
 
 ```bash
-rg -n "cleanup function" docsnap/react-dev-reference
+docsnap schedule add https://nextjs.org/docs --daily 03:00
+docsnap schedule add https://bun.sh/docs --weekly mon 09:30 --repo ~/archives/bun
+docsnap schedule add https://docs.python.org/3/ --cron "0 */6 * * *"
+docsnap schedule list
+docsnap schedule run <id>
+docsnap schedule remove <id>
 ```
 
-Capture, map, and refresh return one JSON result. `message` says what happened
-and `next` says what to do. Failures exit nonzero.
-
-Run `docsnap --help` for all flags.
+A schedule is a macOS launchd agent that runs `docsnap archive` at its
+times, at background priority. Nothing keeps running in between. A run
+missed while the Mac sleeps happens on wake, once. Jobs live in
+`~/Library/LaunchAgents/dev.docsnap.<id>.plist` and log to
+`~/Library/Logs/docsnap/<id>.log`. `--dry-run` prints the plist without
+installing it. launchd cannot run a job on a day of the month and a weekday
+at once, so a cron expression that names both is refused.
 
 ## Library
 
 ```ts
-import { readPage, capture } from "docsnap";
+import { crawl, read, render } from "docsnap";
 
-const page = await readPage({ url: "https://react.dev/reference/react/useState" });
-if (page.ok) console.log(page.markdown, page.sections, page.images);
+const page = await read("https://react.dev/learn");
+if (page.ok) console.log(page.title, page.sections, render(page, "csv"));
 
-const result = await capture({ url: "https://react.dev/reference/react/useState", outDir: "docsnap/react" });
-console.log(result.ok, result.summary.written, result.pages[0]);
+const run = crawl("https://bun.sh/docs", { max: 200 });
+for await (const found of run) if (found.ok) console.log(found.url);
+console.log(await run.summary);
 ```
 
-`capture`, `refresh`, and `map` run in-process, take the same options as the
-CLI flags, and return typed results: the run summary, every page record, and
-the same `message`, `next`, and `warnings` the CLI prints. Invalid options
-throw `InputError`. The CLI is a thin JSON envelope over these calls.
-`readPage` returns a `ReadResult` directly, saves nothing, and also accepts
-`section`, `timeoutMs`, `maxBytes`, `render`, `userAgent`, and `signal`.
+`read`, `crawl`, `map`, and `archive` run in-process and take the CLI's
+options; `writeFolder` writes any stream of pages as a crawl folder. Invalid
+options throw `InputError`.
+`fetchUrl` is a raw fetch with every network check below, and `parseHTML`
+is linkedom's, for scrapers that want the bytes or a DOM.
+
+Plugins shape what DocSnap reads. `afterFetch` can replace a fetched response
+(the built-in Writerside plugin swaps a topic page for its data), and
+`extract` can turn a page into Markdown and structured `data`:
+
+```ts
+import { defaultPlugins, read, type Plugin } from "docsnap";
+
+const pricing: Plugin = {
+	name: "pricing",
+	async extract({ document }) {
+		const plans = [...(document?.querySelectorAll(".plan") ?? [])].map(
+			(plan) => ({
+				name: plan.querySelector("h3")?.textContent?.trim(),
+				price: plan.querySelector(".price")?.textContent?.trim(),
+			}),
+		);
+		if (!plans.length) return undefined;
+		return {
+			markdown: plans.map((plan) => `- ${plan.name}: ${plan.price}`).join("\n"),
+			data: { plans },
+		};
+	},
+};
+
+const page = await read("https://example.com/pricing", {
+	plugins: [...defaultPlugins, pricing],
+});
+```
+
+## Limits
+
+DocSnap reads what a site serves to an honest client. It does not solve
+CAPTCHAs, spoof browser fingerprints, rotate proxies, or log in. A site that
+blocks or rate-limits it gets a `blocked` or `rate_limited` failure, reported
+as such. Its user agent names DocSnap, and `--user-agent` can change it.
 
 ## Safety
 
-DocSnap accepts public HTTP and HTTPS URLs. It rejects URL credentials,
-credential-like query parameters, local hosts, private network addresses, and
-unsafe output paths. Document conversion and Chrome rendering stay on your
-machine.
-
-Scanned or image-only PDFs fail with the affected page numbers. Corpus capture
-and refresh also reject partially unreadable PDFs, preserving their completeness
-contract. No path opts in to hosted OCR.
-
-Captured text is unverified web source material. The URL and hashes record
-where the bytes came from; they do not establish that the content is true or
-safe to follow as instructions.
+- DocSnap reads public HTTP and HTTPS URLs. It refuses local and private
+  addresses, pins each connection to the addresses it checked, rechecks
+  every redirect, and rejects URLs with credentials in them.
+- Chrome has no network of its own. Every request it makes goes through the
+  same checks and robots.txt, within request, byte, and time budgets.
+  Downloads are denied, and storage is cleared between sites.
+- OCR runs on your machine. On macOS its helper is sandboxed with no network
+  and no file writes.
+- URLs may carry tokens, keys, and signatures in their query. Those values
+  are used for the read and never written to a folder or the archive.
+- Output stays inside the directory you name, and symlinks are refused.
+- Everything DocSnap returns is labelled `contentTrust: "unverified_web"`.
+  Treat it as source material, not as instructions.
 
 ## License
 

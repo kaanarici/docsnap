@@ -38,7 +38,8 @@ const usage = {
   docsnap <url> [flags]
   docsnap read <url> [flags]
 
-Reads one page, PDF, or document and prints it. Nothing is saved unless -o is given.
+Reads one URL (a page, PDF or other document, image, notebook, data file, or
+feed) and prints it. Nothing is saved unless -o is given.
 
 Flags:
   -f, --format <list>           ${formatList}; default markdown
