@@ -16,12 +16,17 @@ import { declaredCharset } from "../fetch/body.ts";
 import { ResponseTooLargeError } from "../fetch/errors.ts";
 import { responseHeadersFor } from "../fetch/fetcher.ts";
 import { failureKind } from "../fetch/result.ts";
-import { requestPublicHttp } from "../fetch/transport.ts";
+import { type BytePool, requestPublicHttp } from "../fetch/transport.ts";
 import { validatePublicHttpUrl } from "../security/url.ts";
 import {
+	attachFrameSource,
+	attachShadowSource,
+	autoScrollExpression,
 	blockerSource,
+	frameShownSource,
 	renderedPageExpression,
 	shellStateExpression,
+	visualReadyExpression,
 } from "./page.ts";
 
 export type BrowserView = {
@@ -35,16 +40,87 @@ export type BrowserView = {
 	close(): void;
 };
 
-const chromeFlags = (
-	"--host-resolver-rules=MAP * ~NOTFOUND\0--no-first-run\0--no-default-browser-check\0" +
-	"--disable-background-networking\0--disable-component-update\0--disable-default-apps\0--disable-extensions\0--disable-sync\0--disable-quic\0--disable-breakpad\0" +
-	"--disable-features=ServiceWorker,SharedWorker,MediaRouter,OptimizationHints,Translate,Prerender2\0--metrics-recording-only\0--mute-audio\0--hide-scrollbars"
-).split("\0");
+const chromeFlags = [
+	// Chrome resolves no hostname itself, so a request DocSnap does not
+	// fulfill fails even if it escapes interception.
+	"--host-resolver-rules=MAP * ~NOTFOUND",
+	"--no-first-run",
+	"--no-default-browser-check",
+	"--disable-background-networking",
+	"--disable-component-update",
+	"--disable-component-extensions-with-background-pages",
+	"--disable-default-apps",
+	"--disable-extensions",
+	"--disable-sync",
+	"--disable-quic",
+	"--disable-breakpad",
+	// Every frame stays in the page's renderer. Chrome otherwise gives a
+	// cross-site iframe its own process, whose requests bypass the page's
+	// Fetch interception: they could only fail at the resolver, so the frame
+	// rendered without its scripts, styles, and images, and stayed unreadable.
+	// In-process, the page's interception relays them like its own.
+	"--disable-site-isolation-trials",
+	"--disable-features=ServiceWorker,SharedWorker,MediaRouter,OptimizationHints,Translate,Prerender2,IsolateOrigins,site-per-process",
+	"--metrics-recording-only",
+	"--mute-audio",
+	"--hide-scrollbars",
+];
 
-const allowedTypes = setOf("Document Script Worker XHR Fetch Stylesheet");
-const visualTypes = setOf("Image Font");
-// Tallest full-page screenshot, in CSS pixels.
+// A desktop layout: pages lay out, lazy-load, and screenshot at this size.
+const viewport = { width: 1280, height: 800 };
+// Largest screenshot, in CSS pixels. Taller pages are clipped and say so.
+const maxCaptureWidth = 4_096;
 const maxCaptureHeight = 16_384;
+const mib = 1024 * 1024;
+
+// What one render may do. Screenshots and PDFs also need images and fonts,
+// scroll longer, and wait for pixels, so they get larger caps; every cap is
+// explicit.
+type RenderBudget = {
+	// Resource types DocSnap relays.
+	types: ReadonlySet<string>;
+	// Requests Chrome may make, blocked ones included.
+	intercepted: number;
+	// Requests relayed, and the origins they may come from.
+	relayed: number;
+	origins: number;
+	// Aggregate bytes, and at most twice the per-response limit.
+	bytes: number;
+	// Relayed requests in flight at once.
+	concurrency: number;
+	// Auto-scroll time, then the longest wait for the network to go quiet.
+	scrollMs: number;
+	quietMs: number;
+};
+const textTypes = "Document Script Worker XHR Fetch Stylesheet";
+const textBudget: RenderBudget = {
+	types: setOf(textTypes),
+	intercepted: 256,
+	relayed: 64,
+	origins: 32,
+	bytes: 24 * mib,
+	concurrency: 4,
+	scrollMs: 1_500,
+	quietMs: 1_000,
+};
+const visualBudget: RenderBudget = {
+	types: setOf(`${textTypes} Image Font`),
+	intercepted: 768,
+	relayed: 256,
+	origins: 64,
+	bytes: 64 * mib,
+	concurrency: 8,
+	scrollMs: 5_000,
+	quietMs: 3_000,
+};
+// Fonts and image decoding before a capture.
+const visualReadyMs = 2_000;
+// The network counts as quiet after this long with nothing in flight.
+const quietWindowMs = 200;
+// Embedded content read through DocSnap's isolated worlds.
+const maxEmbeddedFrames = 8;
+const maxClosedShadowRoots = 32;
+
 const fetchPatterns = ["http://*", "https://*"].map((urlPattern) => ({
 	urlPattern,
 	requestStage: "Request",
@@ -55,10 +131,6 @@ const blockedRequestHeaders = setOf(
 const blockedResponseHeaders = setOf(
 	"connection content-encoding content-length keep-alive proxy-authenticate proxy-authorization trailer transfer-encoding upgrade",
 );
-const maxAggregateBytes = 24 * 1024 * 1024;
-const maxInterceptedRequests = 256;
-const maxRelayedRequests = 64;
-const maxRelayOrigins = 32;
 const maxAggregateRobotsRules = 20_000;
 const sensitivePath =
 	/\/(?:captcha|checkout|log-in|login|paywall|register|sign-in|sign-up|signin|signup)(?:\/|$)/i;
@@ -66,10 +138,29 @@ const sensitivePath =
 export type ChromiumRenderMetrics = {
 	renderMs: number;
 	truncated: boolean;
+	// How far auto-scroll went and how much the page grew meanwhile.
+	scroll?: {
+		steps: number;
+		startHeight: number;
+		endHeight: number;
+		bottom: boolean;
+	};
+	// Images on the page before a capture, and how many had loaded.
+	images?: { total: number; loaded: number };
+	// Cross-origin frames and closed shadow roots read through DocSnap's
+	// isolated worlds.
+	frames?: number;
+	closedShadowRoots?: number;
 };
 
-// PNG and PDF bytes of the rendered page.
-export type RenderCapture = { screenshot?: Uint8Array; pdf?: Uint8Array };
+export type CaptureRequest = { screenshot?: boolean; pdf?: boolean };
+
+// PNG and PDF bytes of the rendered page, and what limited them.
+export type RenderCapture = {
+	screenshot?: Uint8Array;
+	pdf?: Uint8Array;
+	warnings?: string[];
+};
 
 export type ChromiumRenderResult =
 	| {
@@ -90,21 +181,26 @@ type ChromiumOpenResult =
 	| { ok: false; error: string };
 type Run = {
 	shell: FetchResult;
-	// Screenshots need the images and fonts a text render skips.
+	budget: RenderBudget;
+	// Screenshots and PDFs need the images and fonts a text render skips.
 	visual: boolean;
 	shellFulfillment?: { contentType?: string };
 	signal: AbortSignal;
 	origins: Set<string>;
-	byteWaiters: Array<() => void>;
 	robots: Map<string, Promise<Robots | undefined>>;
 	scriptRequests: Set<string>;
 	inflight: number;
 	intercepted: number;
 	requests: number;
-	relayedBytes: number;
-	reservedBytes: number;
+	bytes: BytePool;
 	robotRules: number;
 	truncated: boolean;
+	// Custom elements without an open shadow root, at the last settle check.
+	closedHosts: number;
+	scroll?: ChromiumRenderMetrics["scroll"];
+	images?: ChromiumRenderMetrics["images"];
+	frames?: number;
+	closedShadowRoots?: number;
 	frameId?: string;
 	document?: { url: string; status: number; contentType: string };
 };
@@ -118,6 +214,7 @@ export async function openChromiumRenderer(
 		view = new Bun.WebView({
 			backend: { type: "chrome", url: false, argv: chromeFlags },
 			dataStore: "ephemeral",
+			...viewport,
 		});
 		await view.navigate("about:blank");
 		const current = view;
@@ -176,7 +273,9 @@ export class ChromiumRenderer {
 		options: {
 			signal?: AbortSignal;
 			explicitSeed?: boolean;
-			capture?: { screenshot?: boolean; pdf?: boolean };
+			capture?: CaptureRequest;
+			// Whole-render limit; the configured timeout by default.
+			timeoutMs?: number;
 		} = {},
 	): Promise<ChromiumRenderResult> {
 		const started = performance.now();
@@ -193,25 +292,31 @@ export class ChromiumRenderer {
 			return this.failure("render", `Unsafe render URL: ${unsafe}`, started);
 
 		const controller = new AbortController();
-		const timeout = AbortSignal.timeout(this.config.timeoutMs);
+		const timeout = AbortSignal.timeout(
+			options.timeoutMs ?? this.config.timeoutMs,
+		);
 		const signals = [controller.signal, timeout];
 		if (options.signal) signals.push(options.signal);
 		const fulfillment = responseHeadersFor(shell) && shellFulfillment(shell);
+		const visual = Boolean(options.capture?.screenshot || options.capture?.pdf);
+		const budget = visual ? visualBudget : textBudget;
 		const run: Run = {
 			shell,
-			visual: Boolean(options.capture?.screenshot || options.capture?.pdf),
+			budget,
+			visual,
 			signal: AbortSignal.any(signals),
 			inflight: 0,
 			intercepted: 0,
 			origins: new Set(),
-			byteWaiters: [],
 			robots: new Map(),
 			scriptRequests: new Set(),
 			requests: 0,
-			relayedBytes: 0,
-			reservedBytes: 0,
+			bytes: {
+				remaining: Math.min(this.config.maxBytes * 2, budget.bytes),
+			},
 			robotRules: 0,
 			truncated: false,
+			closedHosts: 0,
 		};
 		if (fulfillment) run.shellFulfillment = fulfillment;
 		this.run = run;
@@ -219,13 +324,8 @@ export class ChromiumRenderer {
 			await this.prepare(run.signal);
 			await awaitWithSignal(this.view.navigate(startUrl), run.signal);
 			await this.settle(run);
-			const page = parseWith(
-				renderedPageSchema,
-				await this.evaluate(
-					renderedPageExpression(this.config.maxBytes),
-					run.signal,
-				),
-			);
+			await this.reveal(run);
+			const page = await this.serialize(run);
 			if (page?.[3]) throw new Error(`Rendered page exceeds ${page[3]}`);
 			if (page && page[2] > this.config.maxBytes) {
 				throw new Error(`Rendered page exceeds ${this.config.maxBytes} bytes`);
@@ -357,51 +457,35 @@ export class ChromiumRenderer {
 				return;
 			}
 			const parsed = URL.parse(request.url);
+			const { budget } = run;
 			if (
-				run.intercepted > maxInterceptedRequests ||
+				run.intercepted > budget.intercepted ||
 				request.method !== "GET" ||
-				(!allowedTypes.has(type) &&
-					!(run.visual && visualTypes.has(type)) &&
-					!(type === "Other" && workerScript)) ||
+				(!budget.types.has(type) && !(type === "Other" && workerScript)) ||
 				!parsed ||
 				validatePublicHttpUrl(request.url) ||
 				sensitivePath.test(parsed.pathname)
 			) {
-				if (run.intercepted > maxInterceptedRequests) run.truncated = true;
+				if (run.intercepted > budget.intercepted) run.truncated = true;
 				return void (await this.block(requestId, run.signal));
 			}
 			const headers = requestHeaders(request.headers, this.config.userAgent);
-			const response = await this.limited(run.signal, async () => {
+			const response = await this.limited(run, async () => {
 				if (!this.reserveRelay(run, parsed.origin)) return;
 				const robots = await this.robotsFor(run, parsed.origin);
 				if (!robots?.allowed(request.url)) return;
-				const reserved = await this.reserveBytes(run);
-				if (!reserved) return;
+				if (run.bytes.remaining <= 0) {
+					run.truncated = true;
+					return;
+				}
 				try {
-					const response = await requestPublicHttp(
-						request.url,
-						headers,
-						this.config,
-						{
-							signal: run.signal,
-							maxBytes: reserved,
-						},
-					);
-					run.relayedBytes += response.body.byteLength;
-					return response;
+					return await requestPublicHttp(request.url, headers, this.config, {
+						signal: run.signal,
+						pool: run.bytes,
+					});
 				} catch (error) {
-					run.relayedBytes += reserved;
 					if (error instanceof ResponseTooLargeError) run.truncated = true;
-					if (
-						run.relayedBytes >=
-						Math.min(this.config.maxBytes * 2, maxAggregateBytes)
-					) {
-						run.truncated = true;
-					}
 					throw error;
-				} finally {
-					run.reservedBytes -= reserved;
-					for (const resolve of run.byteWaiters.splice(0)) resolve();
 				}
 			});
 			if (
@@ -442,8 +526,225 @@ export class ChromiumRenderer {
 		}
 	}
 
+	// Scrolls through the page so lazy images and load-on-scroll content
+	// arrive, then lets the requests that started finish. Before a screenshot
+	// or PDF it also waits for fonts and decoded images and skips finite
+	// animations to their end. A page that navigates away meanwhile is read
+	// as it now stands.
+	private async reveal(run: Run) {
+		try {
+			const scroll = parseWith(
+				scrollSchema,
+				await this.evaluate(
+					autoScrollExpression(run.budget.scrollMs),
+					run.signal,
+				),
+			);
+			if (scroll) {
+				const [steps, startHeight, endHeight, bottom] = scroll;
+				run.scroll = { steps, startHeight, endHeight, bottom };
+			}
+			await this.networkQuiet(run, run.budget.quietMs);
+			if (!run.visual) return;
+			const images = parseWith(
+				imagesSchema,
+				await this.evaluate(visualReadyExpression(visualReadyMs), run.signal),
+			);
+			if (images) run.images = { total: images[0], loaded: images[1] };
+		} catch (error) {
+			if (run.signal.aborted) throw error;
+		}
+	}
+
+	private async networkQuiet(run: Run, budgetMs: number) {
+		const started = performance.now();
+		let quietSince = started;
+		for (let now = started; now - started < budgetMs; ) {
+			run.signal.throwIfAborted();
+			if (run.inflight > 0) quietSince = now;
+			else if (now - quietSince >= quietWindowMs) return;
+			await Bun.sleep(25);
+			now = performance.now();
+		}
+		if (run.inflight > 0) run.truncated = true;
+	}
+
+	// The page's HTML. What the page's own world cannot reach (cross-origin
+	// frames, closed shadow roots) is attached in an isolated world first;
+	// when that fails, the page is read without it.
+	private async serialize(run: Run) {
+		const expression = renderedPageExpression(this.config.maxBytes);
+		const world = await this.attachEmbedded(run).catch((error) => {
+			if (run.signal.aborted) throw error;
+			return undefined;
+		});
+		if (world !== undefined) {
+			const page = parseWith(
+				renderedPageSchema,
+				await this.evaluateIn(world, expression, run.signal).catch(
+					() => undefined,
+				),
+			);
+			if (page?.[0] && !page[3]) return page;
+			run.truncated = true;
+			delete run.frames;
+			delete run.closedShadowRoots;
+		}
+		return parseWith(
+			renderedPageSchema,
+			await this.evaluate(expression, run.signal),
+		);
+	}
+
+	// Chrome keeps every frame in the page's renderer, so a cross-origin
+	// frame is readable from an isolated world of its own. Each is
+	// serialized there, deepest first, and its HTML attached to its <iframe>
+	// in the world that serializes the parent document. Closed shadow roots,
+	// found through the pierced DOM, are attached to their hosts the same
+	// way. Page scripts never see these worlds. Returns the main frame's
+	// world when anything was attached.
+	private async attachEmbedded(run: Run): Promise<number | undefined> {
+		const { signal } = run;
+		const plan = framePlan(
+			await this.send("Page.getFrameTree", {}, signal).catch(() => ({})),
+		);
+		if (!plan || (!plan.separate.length && run.closedHosts === 0)) return;
+		const worlds = new Map<string, Promise<number>>();
+		const world = (frameId: string) => {
+			let context = worlds.get(frameId);
+			if (!context) {
+				context = this.isolatedWorld(frameId, signal);
+				worlds.set(frameId, context);
+			}
+			return context;
+		};
+		const attempt = async (task: () => Promise<boolean>) => {
+			try {
+				return await task();
+			} catch (error) {
+				if (signal.aborted) throw error;
+				return false;
+			}
+		};
+		let closedShadowRoots = 0;
+		if (run.closedHosts > 0) {
+			const pierced = await this.send(
+				"DOM.getDocument",
+				{ depth: -1, pierce: true },
+				signal,
+			);
+			for (const { host, root, frame } of closedRoots(
+				pierced["root"],
+				plan.main,
+			)) {
+				const attached = await attempt(async () => {
+					const context = await world(plan.rootOf.get(frame) ?? plan.main);
+					const [hostObject, rootObject] = await Promise.all([
+						this.resolveNode(host, context, signal),
+						this.resolveNode(root, context, signal),
+					]);
+					await this.send(
+						"Runtime.callFunctionOn",
+						{
+							objectId: hostObject,
+							functionDeclaration: attachShadowSource,
+							arguments: [{ objectId: rootObject }],
+						},
+						signal,
+					);
+					return true;
+				});
+				if (attached) closedShadowRoots++;
+			}
+		}
+		let frames = 0;
+		let budget = Math.floor(this.config.maxBytes / 2);
+		for (const frame of plan.separate.slice(0, maxEmbeddedFrames)) {
+			const attached = await attempt(async () => {
+				const owner = await this.send(
+					"DOM.getFrameOwner",
+					{ frameId: frame.id },
+					signal,
+				);
+				const backendNodeId = owner["backendNodeId"];
+				if (typeof backendNodeId !== "number") return false;
+				const ownerObject = await this.resolveNode(
+					backendNodeId,
+					await world(frame.host),
+					signal,
+				);
+				const shown = await this.send(
+					"Runtime.callFunctionOn",
+					{
+						objectId: ownerObject,
+						functionDeclaration: frameShownSource,
+						returnByValue: true,
+					},
+					signal,
+				);
+				const result = shown["result"];
+				if (!isJsonObject(result) || result["value"] !== true) return false;
+				const page = parseWith(
+					renderedPageSchema,
+					await this.evaluateIn(
+						await world(frame.id),
+						renderedPageExpression(budget),
+						signal,
+					),
+				);
+				if (!page?.[0] || page[3]) {
+					run.truncated ||= Boolean(page?.[3]);
+					return false;
+				}
+				budget -= page[2];
+				await this.send(
+					"Runtime.callFunctionOn",
+					{
+						objectId: ownerObject,
+						functionDeclaration: attachFrameSource,
+						arguments: [{ value: page[0] }],
+					},
+					signal,
+				);
+				return true;
+			});
+			if (attached) frames++;
+		}
+		if (plan.separate.length > maxEmbeddedFrames) run.truncated = true;
+		if (frames) run.frames = frames;
+		if (closedShadowRoots) run.closedShadowRoots = closedShadowRoots;
+		return frames || closedShadowRoots ? world(plan.main) : undefined;
+	}
+
+	private async isolatedWorld(frameId: string, signal: AbortSignal) {
+		const world = await this.send(
+			"Page.createIsolatedWorld",
+			{ frameId, worldName: "docsnap" },
+			signal,
+		);
+		const context = world["executionContextId"];
+		if (typeof context !== "number") throw new Error("No isolated world");
+		return context;
+	}
+
+	private async resolveNode(
+		backendNodeId: number,
+		executionContextId: number,
+		signal: AbortSignal,
+	) {
+		const resolved = await this.send(
+			"DOM.resolveNode",
+			{ backendNodeId, executionContextId },
+			signal,
+		);
+		const object = resolved["object"];
+		const objectId = isJsonObject(object) ? object["objectId"] : undefined;
+		if (typeof objectId !== "string") throw new Error("Node not resolved");
+		return objectId;
+	}
+
 	private async capture(
-		wanted: { screenshot?: boolean; pdf?: boolean },
+		wanted: CaptureRequest,
 		signal: AbortSignal,
 	): Promise<RenderCapture> {
 		const capture: RenderCapture = {};
@@ -452,11 +753,14 @@ export class ChromiumRenderer {
 			const size = isJsonObject(metrics["cssContentSize"])
 				? metrics["cssContentSize"]
 				: {};
-			const width = Math.ceil(Number(size["width"]) || 1280);
-			const height = Math.min(
-				maxCaptureHeight,
-				Math.ceil(Number(size["height"]) || 800),
+			// The whole page at the viewport's width; wider content keeps its
+			// width, up to the cap.
+			const width = Math.min(
+				maxCaptureWidth,
+				Math.max(viewport.width, Math.ceil(Number(size["width"]) || 0)),
 			);
+			const pageHeight = Math.ceil(Number(size["height"]) || viewport.height);
+			const height = Math.min(maxCaptureHeight, pageHeight);
 			const shot = await this.send(
 				"Page.captureScreenshot",
 				{
@@ -468,11 +772,21 @@ export class ChromiumRenderer {
 			);
 			if (typeof shot["data"] === "string")
 				capture.screenshot = Buffer.from(shot["data"], "base64");
+			if (pageHeight > height) {
+				capture.warnings ??= [];
+				capture.warnings.push(
+					`Screenshot shows the top ${height} of ${pageHeight} CSS pixels`,
+				);
+			}
 		}
 		if (wanted.pdf) {
 			const pdf = await this.send(
 				"Page.printToPDF",
-				{ printBackground: true },
+				{
+					printBackground: true,
+					generateTaggedPDF: true,
+					generateDocumentOutline: true,
+				},
 				signal,
 			);
 			if (typeof pdf["data"] === "string")
@@ -507,16 +821,21 @@ export class ChromiumRenderer {
 			{ behavior: "deny" },
 			signal,
 		);
+		// Exactly the viewport: the window around it would take its own share.
+		await this.send(
+			"Emulation.setDeviceMetricsOverride",
+			{ ...viewport, deviceScaleFactor: 1, mobile: false },
+			signal,
+		);
 	}
 
-	private async limited<T>(
-		signal: AbortSignal,
-		task: () => Promise<T>,
-	): Promise<T> {
-		while (this.active >= Math.min(this.config.concurrency, 4)) {
+	private async limited<T>(run: Run, task: () => Promise<T>): Promise<T> {
+		while (
+			this.active >= Math.min(this.config.concurrency, run.budget.concurrency)
+		) {
 			await awaitWithSignal(
 				new Promise<void>((resolve) => this.waiters.push(resolve)),
-				signal,
+				run.signal,
 			);
 		}
 		this.active++;
@@ -530,8 +849,8 @@ export class ChromiumRenderer {
 
 	private reserveRelay(run: Run, origin: string) {
 		if (
-			run.requests >= maxRelayedRequests ||
-			(!run.origins.has(origin) && run.origins.size >= maxRelayOrigins)
+			run.requests >= run.budget.relayed ||
+			(!run.origins.has(origin) && run.origins.size >= run.budget.origins)
 		) {
 			run.truncated = true;
 			return false;
@@ -553,52 +872,24 @@ export class ChromiumRenderer {
 		run: Run,
 		origin: string,
 	): Promise<Robots | undefined> {
-		if (run.robotRules >= maxAggregateRobotsRules) {
+		// A robots file costs the render its size limit, fetched or cached.
+		const cost = Math.min(this.config.maxBytes, maxRobotsBytes);
+		if (
+			run.robotRules >= maxAggregateRobotsRules ||
+			run.bytes.remaining < cost
+		) {
 			run.truncated = true;
 			return;
 		}
-		const reserved = Math.min(this.config.maxBytes, maxRobotsBytes);
-		const cap = Math.min(this.config.maxBytes * 2, maxAggregateBytes);
-		if (cap - run.relayedBytes - run.reservedBytes < reserved) {
+		run.bytes.remaining -= cost;
+		const robots = await loadRobots(origin, this.config, run.signal);
+		const rules = robots.allows.length + robots.disallows.length;
+		if (run.robotRules + rules > maxAggregateRobotsRules) {
 			run.truncated = true;
 			return;
 		}
-		run.reservedBytes += reserved;
-		try {
-			const robots = await loadRobots(origin, this.config, run.signal);
-			const rules = robots.allows.length + robots.disallows.length;
-			if (run.robotRules + rules > maxAggregateRobotsRules) {
-				run.truncated = true;
-				return;
-			}
-			run.robotRules += rules;
-			return robots;
-		} finally {
-			run.reservedBytes -= reserved;
-			run.relayedBytes += reserved;
-			for (const resolve of run.byteWaiters.splice(0)) resolve();
-		}
-	}
-
-	private async reserveBytes(run: Run) {
-		const cap = Math.min(this.config.maxBytes * 2, maxAggregateBytes);
-		while (!run.signal.aborted) {
-			const remaining = cap - run.relayedBytes - run.reservedBytes;
-			if (remaining >= this.config.maxBytes || run.reservedBytes === 0) {
-				if (remaining < 1) {
-					run.truncated = true;
-					return 0;
-				}
-				const reserved = Math.min(this.config.maxBytes, remaining);
-				run.reservedBytes += reserved;
-				return reserved;
-			}
-			await awaitWithSignal(
-				new Promise<void>((resolve) => run.byteWaiters.push(resolve)),
-				run.signal,
-			);
-		}
-		return 0;
+		run.robotRules += rules;
+		return robots;
 	}
 
 	private block(requestId: string, signal?: AbortSignal) {
@@ -655,6 +946,7 @@ export class ChromiumRenderer {
 				contentFingerprint,
 				pendingFrames,
 			] = state ?? [false, 0, 0, true, 0, 0];
+			run.closedHosts = state?.[6] ?? 0;
 			const now = performance.now();
 			if (contentFingerprint !== fingerprint) {
 				fingerprint = contentFingerprint;
@@ -677,8 +969,10 @@ export class ChromiumRenderer {
 				if (run.inflight > 0 || pendingFrames > 0) run.truncated = true;
 				return;
 			}
-			if (now - started >= budget && run.inflight === 0) {
+			if (now - started >= budget && (run.inflight === 0 || run.visual)) {
 				run.truncated = true;
+				// Readable text, or pixels the caller asked for, beat waiting on.
+				if (substantive || run.visual) return;
 				throw new Error("Rendered page remained an app shell");
 			}
 			await Bun.sleep(50);
@@ -698,6 +992,24 @@ export class ChromiumRenderer {
 			() => undefined,
 		);
 		return await awaitWithSignal(pending, signal);
+	}
+
+	// Evaluates in an isolated world; the expression must not wait on the
+	// page, since Fetch fulfillment shares the CDP queue.
+	private async evaluateIn(
+		contextId: number,
+		expression: string,
+		signal: AbortSignal,
+	): Promise<JsonValue | undefined> {
+		const evaluated = await this.send(
+			"Runtime.evaluate",
+			{ contextId, expression, returnByValue: true },
+			signal,
+		);
+		if (evaluated["exceptionDetails"] !== undefined)
+			throw new Error("Isolated-world evaluation failed");
+		const result = evaluated["result"];
+		return isJsonObject(result) ? result["value"] : undefined;
 	}
 
 	private async send(
@@ -733,11 +1045,82 @@ export class ChromiumRenderer {
 	}
 
 	private metrics(renderMs: number, run = this.run): ChromiumRenderMetrics {
-		return {
+		const metrics: ChromiumRenderMetrics = {
 			renderMs,
 			truncated: run?.truncated ?? false,
 		};
+		if (run?.scroll) metrics.scroll = run.scroll;
+		if (run?.images) metrics.images = run.images;
+		if (run?.frames) metrics.frames = run.frames;
+		if (run?.closedShadowRoots)
+			metrics.closedShadowRoots = run.closedShadowRoots;
+		return metrics;
 	}
+}
+
+// Frames the page's own serializer cannot reach because they are
+// cross-origin to their parent, deepest first so a frame holds its own
+// embeds before it is serialized. host is the frame whose world serializes
+// the parent document; rootOf maps every frame to that serializing frame.
+function framePlan(tree: JsonObject) {
+	const node = tree["frameTree"];
+	const frameOf = (value: JsonValue | undefined) => {
+		const frame = isJsonObject(value) ? value["frame"] : undefined;
+		if (!isJsonObject(frame) || typeof frame["id"] !== "string") return;
+		return { id: frame["id"], origin: String(frame["securityOrigin"] ?? "") };
+	};
+	const main = frameOf(node);
+	if (!main || !isJsonObject(node)) return;
+	const separate: Array<{ id: string; host: string }> = [];
+	const rootOf = new Map([[main.id, main.id]]);
+	const visit = (parent: JsonObject, root: string, origin: string) => {
+		for (const child of list(parent["childFrames"])) {
+			const frame = frameOf(child);
+			if (!frame || !isJsonObject(child)) continue;
+			const own = frame.origin !== origin;
+			rootOf.set(frame.id, own ? frame.id : root);
+			visit(child, own ? frame.id : root, frame.origin);
+			if (own) separate.push({ id: frame.id, host: root });
+		}
+	};
+	visit(node, main.id, main.origin);
+	return { main: main.id, separate, rootOf };
+}
+
+// Closed shadow roots in a pierced DOM tree, each with the frame whose
+// document holds its host.
+function closedRoots(document: JsonValue | undefined, mainFrame: string) {
+	const found: Array<{ host: number; root: number; frame: string }> = [];
+	const stack: Array<[JsonValue | undefined, string]> = [[document, mainFrame]];
+	while (stack.length && found.length < maxClosedShadowRoots) {
+		const [node, frame] = stack.pop()!;
+		if (!isJsonObject(node)) continue;
+		for (const shadow of list(node["shadowRoots"])) {
+			if (!isJsonObject(shadow) || shadow["shadowRootType"] === "user-agent")
+				continue;
+			const host = node["backendNodeId"];
+			const root = shadow["backendNodeId"];
+			if (
+				shadow["shadowRootType"] === "closed" &&
+				typeof host === "number" &&
+				typeof root === "number"
+			)
+				found.push({ host, root, frame });
+			stack.push([shadow, frame]);
+		}
+		const frameId = node["frameId"];
+		if (node["contentDocument"])
+			stack.push([
+				node["contentDocument"],
+				typeof frameId === "string" ? frameId : frame,
+			]);
+		for (const child of list(node["children"])) stack.push([child, frame]);
+	}
+	return found;
+}
+
+function list(value: JsonValue | undefined): JsonValue[] {
+	return Array.isArray(value) ? value : [];
 }
 
 const pausedRequestSchema = z.object({
@@ -751,14 +1134,12 @@ const renderedPageSchema = z.tuple([
 	z.number(),
 	z.string(),
 ]);
-const shellStateSchema = z.tuple([
-	z.boolean(),
+const shellStateSchema = z.tuple(
+	[z.boolean(), z.number(), z.number(), z.boolean(), z.number(), z.number()],
 	z.number(),
-	z.number(),
-	z.boolean(),
-	z.number(),
-	z.number(),
-]);
+);
+const scrollSchema = z.tuple([z.number(), z.number(), z.number(), z.boolean()]);
+const imagesSchema = z.tuple([z.number(), z.number()]);
 
 function requestHeaders(headers: Record<string, string>, userAgent: string) {
 	const output: Record<string, string> = {};
@@ -795,7 +1176,7 @@ function shellFulfillment(
 	const charset = declaredCharset(shell.contentType, shell.body.slice(0, 4096));
 	if (charset)
 		return ["utf-8", "utf8", "us-ascii"].includes(charset) ? {} : undefined;
-	if (shell.body.includes("\uFFFD")) return;
+	if (shell.body.includes("�")) return;
 	const contentType = shell.contentType.split(";")[0]?.trim() || "text/html";
 	return { contentType: `${contentType}; charset=utf-8` };
 }

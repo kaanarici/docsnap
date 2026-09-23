@@ -4,9 +4,16 @@ import type {
 	PageRecord,
 	Settings,
 } from "../core/types.ts";
-import type { ChromiumRenderer, ChromiumRenderResult } from "./chromium.ts";
+import type {
+	CaptureRequest,
+	ChromiumRenderer,
+	ChromiumRenderResult,
+} from "./chromium.ts";
 
 export const maxConsecutiveRenderMisses = 3;
+// A screenshot or PDF render loads images and fonts, scrolls the whole page,
+// and waits for pixels, so it may take longer than a text render.
+const captureRenderMs = 30_000;
 
 export type ChromeStopReason = "budget" | "no_recovery";
 
@@ -55,6 +62,11 @@ export function crawlChromeBudgetMs(settings: Settings, pages: number) {
 	return Math.min(120_000, Math.max(settings.timeoutMs, pages * 5_000));
 }
 
+// A read renders one page, or captures it.
+export function readChromeBudgetMs(settings: Settings, capture: boolean) {
+	return Math.max(settings.timeoutMs, capture ? captureRenderMs : 10_000);
+}
+
 export function chromeStopped(session: ChromeSession) {
 	return Boolean(
 		session.stopReason ||
@@ -88,7 +100,7 @@ export async function renderChromePage(
 	session: ChromeSession,
 	input: FetchedUrl,
 	settings: Settings,
-	capture?: { screenshot?: boolean; pdf?: boolean },
+	capture?: CaptureRequest,
 ): Promise<ChromiumRenderResult | undefined> {
 	const remainingMs = session.budgetMs - session.renderMs;
 	if (remainingMs <= 0) {
@@ -98,15 +110,14 @@ export async function renderChromePage(
 	}
 	if (!(await ensureChrome(session, settings)) || !session.browser) return;
 	session.attempted++;
-	const timeout = AbortSignal.timeout(
-		Math.max(1, Math.min(settings.timeoutMs, Math.ceil(remainingMs))),
-	);
+	const limitMs = capture
+		? Math.max(settings.timeoutMs, captureRenderMs)
+		: settings.timeoutMs;
 	const rendered = await session.browser.renderPage(input.result, {
 		explicitSeed: input.wasSeed === true,
 		...(capture ? { capture } : {}),
-		signal: settings.signal
-			? AbortSignal.any([timeout, settings.signal])
-			: timeout,
+		timeoutMs: Math.max(1, Math.min(limitMs, Math.ceil(remainingMs))),
+		...(settings.signal ? { signal: settings.signal } : {}),
 	});
 	session.renderMs += rendered.metrics.renderMs;
 	session.truncated ||= rendered.metrics.truncated;

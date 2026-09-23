@@ -3,8 +3,11 @@
 export class FetchTimeoutError extends Error {}
 
 export class ResponseTooLargeError extends Error {
-	constructor(maxBytes: number) {
-		super(`response exceeds ${maxBytes} bytes`);
+	constructor(
+		maxBytes: number,
+		message = `response exceeds ${maxBytes} bytes`,
+	) {
+		super(message);
 	}
 }
 

@@ -489,6 +489,16 @@ async function runRead(parsed: Parsed, signal: AbortSignal) {
 		}
 		return failRead(result, parsed.options);
 	}
+	// A screenshot or PDF that could not be captured fails the read; its
+	// warning says why.
+	const uncaptured = chosen.filter(
+		(value) => binaryFormats.has(value) && render(result, value) === undefined,
+	);
+	if (uncaptured.length)
+		throw new Error(
+			result.qualityReasons.find((reason) => reason.includes("unavailable")) ??
+				`No ${uncaptured.join(" or ")} was captured`,
+		);
 	process.stderr.write(
 		`${JSON.stringify({
 			contentTrust: result.contentTrust,
