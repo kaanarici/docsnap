@@ -1,6 +1,7 @@
 {
 	"name": "docsnap",
 	"version": "1.0.0",
+	"private": true,
 	"description": "Read any public URL (pages, documents, images, data, feeds) into Markdown, JSON, screenshots, and more; crawl sites and archive them locally.",
 	"license": "MIT",
 	"author": "Kaan Aricioglu",
@@ -55,8 +56,7 @@
 		"lint": "biome check . && oxlint .",
 		"test": "bun test --max-concurrency=1",
 		"typecheck": "tsc --noEmit",
-		"prepack": "bun run build",
-		"publish:dry": "bun pm pack --dry-run"
+		"publish:dry": "bun scripts/pack.ts --dry-run"
 	},
 	"dependencies": {
 		"@firecrawl/anydoc": "0.2.4",

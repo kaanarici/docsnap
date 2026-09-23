@@ -21,14 +21,14 @@ jobs:
       - run: bun ci
       - run: bun run check
       - run: bun run publish:dry
+      # The tarball smoke-tested here is the one published below.
+      - name: Pack
+        run: bun scripts/pack.ts --filename "$RUNNER_TEMP/docsnap.tgz" --quiet
       - name: Smoke packed CLI
         run: |
-          ARCHIVE_DIR=$(mktemp -d)
           INSTALL_DIR=$(mktemp -d)
-          ARCHIVE="$ARCHIVE_DIR/docsnap.tgz"
-          bun pm pack --filename "$ARCHIVE" --quiet
           cd "$INSTALL_DIR"
-          bun add "$ARCHIVE"
+          bun add "$RUNNER_TEMP/docsnap.tgz"
           ./node_modules/.bin/docsnap --version
           ./node_modules/.bin/docsnap --help >/dev/null
           bun "$GITHUB_WORKSPACE/scripts/packed-smoke.ts" ./node_modules/.bin/docsnap
@@ -66,11 +66,11 @@ jobs:
         run: test -n "$NPM_CONFIG_TOKEN" || { echo "Repository secret NPM_TOKEN is not configured"; exit 1; }
         env:
           NPM_CONFIG_TOKEN: ${{ secrets.NPM_TOKEN }}
-      - run: bun publish --dry-run
+      - run: bun publish "$RUNNER_TEMP/docsnap.tgz" --dry-run
         if: steps.npm.outputs.exists == 'false'
         env:
           NPM_CONFIG_TOKEN: ${{ secrets.NPM_TOKEN }}
-      - run: bun publish
+      - run: bun publish "$RUNNER_TEMP/docsnap.tgz"
         if: steps.npm.outputs.exists == 'false'
         env:
           NPM_CONFIG_TOKEN: ${{ secrets.NPM_TOKEN }}

@@ -23,7 +23,7 @@ jobs:
           ARCHIVE_DIR=$(mktemp -d)
           INSTALL_DIR=$(mktemp -d)
           ARCHIVE="$ARCHIVE_DIR/docsnap.tgz"
-          bun pm pack --filename "$ARCHIVE" --quiet
+          bun scripts/pack.ts --filename "$ARCHIVE" --quiet
           cd "$INSTALL_DIR"
           bun add "$ARCHIVE"
           ./node_modules/.bin/docsnap --version
