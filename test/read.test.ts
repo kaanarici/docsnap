@@ -1,10 +1,10 @@
-import { expect, onTestFinished, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { readdir } from "node:fs/promises";
 import { parseArgs } from "../src/cli.ts";
 import { hashContent } from "../src/core/hash.ts";
-import { readPage } from "../src/index.ts";
+import { InputError, read } from "../src/index.ts";
 import { mixedTextImagePdf, scannedPdf } from "./document-binaries.ts";
-import { allowTestOrigin, tempDir } from "./fixtures.ts";
+import { htmlResponse, markdownResponse, serve, tempDir } from "./fixtures.ts";
 
 const markdown = `# Service guide
 
@@ -34,64 +34,64 @@ Install the client with the package manager.
 [Download](./download)
 `;
 
+const readablePage =
+	"<main><h1>Readable page</h1><p>This is useful static content for a public documentation page, with enough substance to read directly.</p></main>";
+
 function fixture() {
-	const paths: string[] = [];
-	const server = Bun.serve({
-		hostname: "127.0.0.1",
-		port: 0,
-		fetch(request) {
-			const path = new URL(request.url).pathname;
-			paths.push(path);
-			if (path === "/guide.md")
-				return new Response(markdown, {
-					headers: { "content-type": "text/markdown" },
-				});
-			if (path === "/mixed.pdf" || path === "/scan.pdf")
-				return new Response(
-					path === "/mixed.pdf" ? mixedTextImagePdf : scannedPdf,
-					{ headers: { "content-type": "application/pdf" } },
-				);
-			if (path === "/redirect.md")
-				return Response.redirect("http://127.0.0.2/private", 302);
-			if (path === "/limited.md")
-				return new Response("slow down", { status: 429 });
-			if (path === "/page.html")
-				return new Response(
-					"<main><h1>Readable page</h1><p>This is useful static content for a public documentation page, with enough substance to read directly.</p></main>",
-					{ headers: { "content-type": "text/html" } },
-				);
-			if (path === "/app")
-				return new Response(
-					'<div id="app"></div><script src="/app.js"></script>',
-					{ headers: { "content-type": "text/html" } },
-				);
-			if (path === "/app.md")
-				return new Response(
-					"# App guide\n\nNative Markdown explains how to configure and use this application without loading scripts.",
-					{ headers: { "content-type": "text/markdown" } },
-				);
-			if (path === "/refs.md")
-				return new Response(
-					"# First\n\nSelected text[^exception] and ![Diagram][figure].\n\n# Other\n\nOther content.\n\n[^exception]: Available only for annual billing.\n\n    The account must remain active.\n\n[figure]: <./diagram.svg>\n",
-					{ headers: { "content-type": "text/markdown" } },
-				);
-			return new Response("missing", { status: 404 });
-		},
+	return serve((path) => {
+		if (path === "/guide.md") return markdownResponse(markdown);
+		if (path === "/mixed.pdf" || path === "/scan.pdf")
+			return new Response(
+				path === "/mixed.pdf" ? mixedTextImagePdf : scannedPdf,
+				{ headers: { "content-type": "application/pdf" } },
+			);
+		if (path === "/redirect.md")
+			return Response.redirect("http://127.0.0.2/private", 302);
+		if (path === "/moved") return Response.redirect("/page.html", 301);
+		if (path === "/limited.md")
+			return new Response("slow down", {
+				status: 429,
+				headers: { "retry-after": "Wed, 21 Oct 2015 07:28:00 GMT" },
+			});
+		if (path === "/page.html") return htmlResponse(readablePage);
+		if (path === "/app")
+			return htmlResponse(
+				'<div id="app"></div><script src="/app.js"></script>',
+			);
+		if (path === "/app.md")
+			return markdownResponse(
+				"# App guide\n\nNative Markdown explains how to configure and use this application without loading scripts.",
+			);
+		if (path === "/refs.md")
+			return markdownResponse(
+				"# First\n\nSelected text[^exception] and ![Diagram][figure].\n\n# Other\n\nOther content.\n\n[^exception]: Available only for annual billing.\n\n    The account must remain active.\n\n[figure]: <./diagram.svg>\n",
+			);
+		if (path === "/structured")
+			return htmlResponse(
+				`<html><head><title>Widget</title><script type="application/ld+json">{"@type":"Product","name":"Widget","offers":{"price":"9.99"}}</script><script type="application/ld+json">{broken</script></head><body>${readablePage}</body></html>`,
+			);
+		return undefined;
 	});
-	onTestFinished(() => server.stop(true));
-	allowTestOrigin(server.url.origin);
-	return { origin: server.url.origin, paths };
 }
 
 test("read returns usable source material without discovering a site", async () => {
-	const { origin, paths } = fixture();
-	const result = await readPage({ url: `${origin}/guide.md` });
-	expect(result).toMatchObject({ ok: true, contentTrust: "unverified_web" });
+	const { origin, requests } = fixture();
+	const result = await read(`${origin}/guide.md`);
+	expect(result).toMatchObject({
+		ok: true,
+		contentTrust: "unverified_web",
+		url: `${origin}/guide.md`,
+		finalUrl: `${origin}/guide.md`,
+		source: "seed",
+		wasSeed: true,
+		title: "Service guide",
+	});
 	if (!result.ok) throw new Error(result.error);
 	expect(result.markdown).toContain("## Limits {#request-limits}");
 	expect(result.images).toEqual([
 		{ url: `${origin}/timing_(slow).svg`, alt: "Timing diagram" },
 	]);
+	expect(result.links).toEqual([`${origin}/protocol.md`, `${origin}/download`]);
 	expect(result.sections.map((section) => section.id)).toEqual([
 		"service-guide",
 		"request-limits",
@@ -99,23 +99,70 @@ test("read returns usable source material without discovering a site", async () 
 		"installation",
 	]);
 	expect(result.contentHash).toBe(hashContent(result.markdown));
-	expect(paths).toEqual(["/guide.md"]);
+	expect(result.sourceHash).toBe(hashContent(markdown));
+	// Only asked-for captures appear on the page.
+	expect(result.raw).toBeUndefined();
+	expect(result.screenshot).toBeUndefined();
+	expect(requests).toEqual(["/guide.md"]);
 });
 
 test("read only probes a Markdown alternate when the direct page is unreadable", async () => {
-	const { origin, paths } = fixture();
-	expect((await readPage({ url: `${origin}/page.html` })).ok).toBe(true);
-	expect(paths).toEqual(["/page.html"]);
-	paths.length = 0;
-	const recovered = await readPage({ url: `${origin}/app` });
+	const { origin, requests } = fixture();
+	expect((await read(`${origin}/page.html`)).ok).toBe(true);
+	expect(requests).toEqual(["/page.html"]);
+	requests.length = 0;
+	const recovered = await read(`${origin}/app`);
 	expect(recovered).toMatchObject({ ok: true, sourceUrl: `${origin}/app.md` });
-	expect(paths).toEqual(["/app", "/app.md"]);
+	expect(requests).toEqual(["/app", "/app.md"]);
+});
+
+test("read follows redirects and records every hop", async () => {
+	const { origin } = fixture();
+	expect(await read(`${origin}/moved`)).toMatchObject({
+		ok: true,
+		url: `${origin}/moved`,
+		finalUrl: `${origin}/page.html`,
+		redirects: [
+			{
+				from: `${origin}/moved`,
+				to: `${origin}/page.html`,
+				type: "http",
+				status: 301,
+			},
+		],
+	});
+});
+
+test("raw keeps the fetched source text only when asked", async () => {
+	const { origin } = fixture();
+	const html = await read(`${origin}/page.html`, { raw: true });
+	expect(html.ok && html.raw).toBe(readablePage);
+	const source = await read(`${origin}/guide.md`, { raw: true });
+	expect(source.ok && source.raw).toBe(markdown);
+	// A binary document has no source text to keep.
+	const pdf = await read(`${origin}/mixed.pdf`, { raw: true });
+	expect(pdf.ok).toBe(true);
+	expect(pdf.ok && pdf.raw).toBeUndefined();
+});
+
+test("read returns the JSON-LD a page publishes and skips malformed blocks", async () => {
+	const { origin } = fixture();
+	const page = await read(`${origin}/structured`);
+	expect(page).toMatchObject({
+		ok: true,
+		jsonLd: [{ "@type": "Product", name: "Widget", offers: { price: "9.99" } }],
+	});
+	// JSON-LD is metadata, not page content.
+	expect(page.ok && page.markdown).not.toContain("Product");
+	const plain = await read(`${origin}/page.html`);
+	expect(plain.ok && plain.jsonLd).toBeUndefined();
 });
 
 test("section reads retain footnote exceptions and image reference definitions", async () => {
 	const { origin } = fixture();
-	const result = await readPage({ url: `${origin}/refs.md`, section: "first" });
+	const result = await read(`${origin}/refs.md`, { section: "first" });
 	if (!result.ok) throw new Error(result.error);
+	expect(result.section).toBe("first");
 	expect(result.markdown).not.toContain("Other content.");
 	expect(result.markdown).toContain("Available only for annual billing.");
 	expect(result.markdown).toContain("The account must remain active.");
@@ -127,8 +174,7 @@ test("section reads retain footnote exceptions and image reference definitions",
 
 test("section reads preserve subheadings, code, table labels and matching links", async () => {
 	const { origin } = fixture();
-	const result = await readPage({
-		url: `${origin}/guide.md`,
+	const result = await read(`${origin}/guide.md`, {
 		section: "request-limits",
 	});
 	expect(result.ok).toBe(true);
@@ -140,22 +186,26 @@ test("section reads preserve subheadings, code, table labels and matching links"
 	expect(result.markdown).not.toContain("## Installation");
 	expect(result.links).toEqual([`${origin}/protocol.md`]);
 	expect(result.images).toHaveLength(1);
+	expect(result.sections.map((section) => section.id)).toEqual([
+		"request-limits",
+		"timing",
+	]);
 	expect(result.contentHash).toBe(hashContent(result.markdown));
-	const missing = await readPage({
-		url: `${origin}/guide.md`,
+	const missing = await read(`${origin}/guide.md`, {
 		section: "false-heading",
 	});
 	expect(missing).toMatchObject({
 		ok: false,
 		failureKind: "extract",
-		markdown: "",
 		error: "Section not found: false-heading",
+		contentTrust: "unverified_web",
 	});
+	expect(missing).not.toHaveProperty("markdown");
 });
 
 test("partial document reads return native text with explicit missing-page warnings", async () => {
 	const { origin } = fixture();
-	const result = await readPage({ url: `${origin}/mixed.pdf` });
+	const result = await read(`${origin}/mixed.pdf`);
 	expect(result.ok).toBe(true);
 	if (!result.ok) throw new Error(result.error);
 	expect(result.markdown).toContain("Readable native page.");
@@ -163,42 +213,58 @@ test("partial document reads return native text with explicit missing-page warni
 		"Partial PDF content: PDF pages 2 of 2 require OCR",
 	);
 	expect(result.markdown).not.toContain("require OCR");
-	expect(await readPage({ url: `${origin}/scan.pdf` })).toMatchObject({
+	expect(await read(`${origin}/scan.pdf`)).toMatchObject({
 		ok: false,
 		failureKind: "extract",
 	});
 });
 
 test("read preserves request limits, cancellation and private-network checks", async () => {
-	const { origin, paths } = fixture();
-	await expect(readPage({ url: "http://127.0.0.2/private" })).rejects.toThrow(
-		"Unsafe URL",
+	const { origin, requests } = fixture();
+	await expect(read("http://127.0.0.2/private")).rejects.toThrow("Unsafe URL");
+	await expect(read("http://127.0.0.2/private")).rejects.toBeInstanceOf(
+		InputError,
 	);
 	await expect(
-		readPage({
-			url: `${origin}/guide.md`,
+		read(`${origin}/guide.md`, {
 			signal: AbortSignal.abort(new Error("cancelled")),
 		}),
 	).rejects.toThrow("cancelled");
-	expect(paths).toHaveLength(0);
-	expect(await readPage({ url: `${origin}/redirect.md` })).toMatchObject({
+	expect(requests).toHaveLength(0);
+	expect(await read(`${origin}/redirect.md`)).toMatchObject({
 		ok: false,
 		failureKind: "unsafe_url",
 	});
-	expect(
-		await readPage({ url: `${origin}/guide.md`, maxBytes: 64 }),
-	).toMatchObject({ ok: false, failureKind: "too_large" });
-	expect(await readPage({ url: `${origin}/missing.md` })).toMatchObject({
+	expect(await read(`${origin}/guide.md`, { maxBytes: 64 })).toMatchObject({
+		ok: false,
+		failureKind: "too_large",
+	});
+	expect(await read(`${origin}/missing.md`)).toMatchObject({
 		ok: false,
 		status: 404,
+		failureKind: "not_found",
 	});
-	expect(await readPage({ url: `${origin}/limited.md` })).toMatchObject({
+	expect(await read(`${origin}/limited.md`)).toMatchObject({
 		ok: false,
 		status: 429,
+		retryAt: "2015-10-21T07:28:00.000Z",
 	});
 });
 
-test("read CLI emits content directly and leaves its working directory empty", async () => {
+test("an unrecoverable app shell fails as app_shell when Chrome is off", async () => {
+	const { origin } = serve((path) =>
+		path === "/app"
+			? htmlResponse('<div id="root"></div><script src="/app.js"></script>')
+			: undefined,
+	);
+	expect(await read(`${origin}/app`, { render: "never" })).toMatchObject({
+		ok: false,
+		failureKind: "app_shell",
+		contentTrust: "unverified_web",
+	});
+});
+
+test("read CLI prints content on stdout and source metadata on stderr", async () => {
 	const { origin } = fixture();
 	const cwd = await tempDir("read-cli");
 	const run = async (extra: string[]) => {
@@ -228,43 +294,62 @@ test("read CLI emits content directly and leaves its working directory empty", a
 	};
 	const plain = await run([]);
 	expect(plain.exitCode).toBe(0);
-	expect(plain.stdout).toStartWith("# Service guide");
-	expect(JSON.parse(plain.stderr)).toMatchObject({
+	expect(plain.stdout).toStartWith("# Service guide {#service-guide}\n");
+	expect(plain.stdout).toEndWith("[Download](./download)\n");
+	expect(JSON.parse(plain.stderr)).toEqual({
 		contentTrust: "unverified_web",
 		sourceUrl: `${origin}/guide.md`,
+		title: "Service guide",
+		warnings: [],
 	});
 	const json = await run(["--json", "--section", "request-limits"]);
 	expect(json.exitCode).toBe(0);
-	expect(json.stderr).toBe("");
 	expect(JSON.parse(json.stdout)).toMatchObject({
 		ok: true,
 		section: "request-limits",
 		contentTrust: "unverified_web",
+		tables: [
+			[
+				["Plan", "Requests/day"],
+				["Pro", "100"],
+			],
+		],
 	});
+	const text = await run(["-f", "text"]);
+	expect(text.exitCode).toBe(0);
+	expect(text.stdout).toContain("Plan\tRequests/day\nPro\t100");
+	expect(text.stdout).not.toContain("{#request-limits}");
 	const absent = await run(["--section", "absent"]);
 	expect(absent.exitCode).toBe(1);
 	expect(absent.stdout).toBe("");
-	expect(JSON.parse(absent.stderr)).toMatchObject({ ok: false });
+	expect(JSON.parse(absent.stderr)).toMatchObject({
+		ok: false,
+		message: "Section not found: absent",
+		error: { code: "EXTRACT", retryable: false },
+	});
+	// With --json a failed read is still one JSON page on stdout.
 	const absentJson = await run(["--json", "--section", "absent"]);
 	expect(absentJson.exitCode).toBe(1);
-	expect(absentJson.stdout).toBe("");
-	expect(JSON.parse(absentJson.stderr)).toMatchObject({
+	expect(absentJson.stderr).toBe("");
+	expect(JSON.parse(absentJson.stdout)).toMatchObject({
 		ok: false,
 		failureKind: "extract",
-		markdown: "",
 		contentTrust: "unverified_web",
 	});
 	expect(await readdir(cwd)).toEqual([]);
 });
 
-test("read rejects corpus flags and malformed selections", async () => {
+test("read accepts output flags but rejects crawl flags and extra arguments", async () => {
+	expect(
+		parseArgs(["read", "https://example.com", "--out", "page.md"]),
+	).toMatchObject({ command: "read", options: { out: "page.md" } });
 	expect(() =>
-		parseArgs(["read", "https://example.com", "--out", "corpus"]),
-	).toThrow("Unknown read argument");
+		parseArgs(["read", "https://example.com", "--max", "2"]),
+	).toThrow("Unknown read argument: --max");
 	expect(() => parseArgs(["read", "https://example.com", "extra"])).toThrow(
-		"Unknown read argument",
+		"Unexpected argument: extra",
 	);
 	await expect(
-		readPage({ url: "https://example.com", section: "#bad" }),
+		read("https://example.com", { section: "#bad" }),
 	).rejects.toThrow("heading ID");
 });
