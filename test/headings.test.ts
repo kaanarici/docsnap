@@ -1,12 +1,13 @@
 import { expect, onTestFinished, test } from "bun:test";
 import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { parseHTML } from "linkedom";
-import { buildPipelineConfig } from "../src/core/config.ts";
 import {
 	markdownImages,
 	markdownReferenceDefinitions,
 } from "../src/core/markdown.ts";
-import { runPipeline } from "../src/core/pipeline.ts";
+import type { Page } from "../src/core/types.ts";
+import { crawl } from "../src/crawl.ts";
 import {
 	annotateHeadings,
 	estimateTokens,
@@ -16,6 +17,7 @@ import {
 	slugify,
 } from "../src/extract/headings.ts";
 import { extractPage } from "../src/extract/html.ts";
+import { writeFolder } from "../src/write/folder.ts";
 import { allowTestOrigin, okFetch, tempDir } from "./fixtures.ts";
 
 test("slugs headings the way Markdown renderers do", () => {
@@ -189,7 +191,7 @@ test("keeps empty label anchors so cross-references resolve", async () => {
 	);
 });
 
-test("fragment links between captured pages resolve to written ids", async () => {
+test("fragment links between crawled pages name ids the written target keeps", async () => {
 	const server = Bun.serve({
 		port: 0,
 		hostname: "127.0.0.1",
@@ -216,27 +218,36 @@ test("fragment links between captured pages resolve to written ids", async () =>
 	onTestFinished(() => server.stop(true));
 	const origin = server.url.origin;
 	allowTestOrigin(origin);
-	const outDir = await tempDir("fragments");
-	const result = await runPipeline(
-		buildPipelineConfig({
-			seedUrl: `${origin}/docs/`,
-			outDir,
-			max: 2,
-		}),
+	const outDir = join(await tempDir("fragments"), "folder");
+	const run = crawl(`${origin}/docs/`, { render: "never" });
+	const pages: Page[] = [];
+	const { seed, scope } = await run.discovery;
+	const folder = await writeFolder(
+		outDir,
+		(async function* () {
+			for await (const page of run) {
+				if (page.ok) pages.push(page);
+				yield page;
+			}
+		})(),
+		{
+			seedUrl: seed,
+			scope,
+			complete: async () => (await run.summary).complete,
+		},
 	);
-	expect(result.summary).toMatchObject({ ok: true, written: 2 });
+	expect(folder).toMatchObject({ pages: 2, complete: true });
 	const index = await readFile(`${outDir}/index.md`, "utf8");
 	const target = await readFile(`${outDir}/collections.md`, "utf8");
-	expect(index).toContain("(./collections.md#chainmap-objects)");
-	expect(index).toContain("(./collections.md#collections.Counter)");
+	// Links stay as the source wrote them; the page's link list resolves them.
+	expect(index).toContain("(/docs/collections#chainmap-objects)");
+	expect(index).toContain("(/docs/collections#collections.Counter)");
+	const home = pages.find((page) => page.url === `${origin}/docs/`);
+	expect(home?.links).toContain(`${origin}/docs/collections`);
 	expect(target).toContain("{#chainmap-objects}");
 	expect(target).toContain("{#collections.Counter}");
-	const record = (await readFile(`${outDir}/manifest.jsonl`, "utf8"))
-		.trim()
-		.split("\n")
-		.map((line) => JSON.parse(line))
-		.find((entry) => entry.outputPath === "collections.md");
-	expect(record.sections.map((section: { id: string }) => section.id)).toEqual([
+	const collections = pages.find((page) => page.url.endsWith("/collections"));
+	expect(collections?.sections.map((section) => section.id)).toEqual([
 		"collections",
 		"chainmap-objects",
 	]);

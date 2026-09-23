@@ -2,12 +2,15 @@ import { expect, test } from "bun:test";
 import { extractPage } from "../src/extract/html.ts";
 import {
 	chromeStopped,
+	chromeSummary,
+	crawlChromeBudgetMs,
 	createChromeSession,
 	maxConsecutiveRenderMisses,
 	needsChrome,
+	renderChromePage,
 	skipChrome,
 } from "../src/render/session.ts";
-import { okFetch } from "./fixtures.ts";
+import { okFetch, testSettings } from "./fixtures.ts";
 
 test("selects Chrome only for extracted app-shell failures", async () => {
 	for (const [body, expected] of [
@@ -28,8 +31,8 @@ test("selects Chrome only for extracted app-shell failures", async () => {
 	}
 });
 
-test("shares the miss budget used by pipeline and map", () => {
-	const session = createChromeSession();
+test("stops rendering after repeated misses and reports skipped pages", () => {
+	const session = createChromeSession(10_000);
 	expect(chromeStopped(session)).toBe(false);
 	session.misses = maxConsecutiveRenderMisses;
 	expect(chromeStopped(session)).toBe(true);
@@ -39,4 +42,34 @@ test("shares the miss budget used by pipeline and map", () => {
 		truncated: true,
 		stopReason: "no_recovery",
 	});
+});
+
+test("an exhausted time budget stops rendering before Chrome opens", async () => {
+	const session = createChromeSession(0);
+	const rendered = await renderChromePage(
+		session,
+		{
+			source: "seed",
+			wasSeed: true,
+			result: okFetch("https://docs.example.com/app", '<div id="app"></div>'),
+		},
+		testSettings(),
+	);
+	expect(rendered).toBeUndefined();
+	expect(session).toMatchObject({
+		attempted: 0,
+		truncated: true,
+		stopReason: "budget",
+	});
+	expect(session.browser).toBeUndefined();
+	expect(chromeStopped(session)).toBe(true);
+	// Nothing was attempted, so there is nothing to report.
+	expect(chromeSummary(session)).toBeUndefined();
+});
+
+test("gives a crawl five seconds of Chrome per page, within bounds", () => {
+	const settings = testSettings({ timeoutMs: 10_000 });
+	expect(crawlChromeBudgetMs(settings, 1)).toBe(10_000);
+	expect(crawlChromeBudgetMs(settings, 4)).toBe(20_000);
+	expect(crawlChromeBudgetMs(settings, 100)).toBe(120_000);
 });

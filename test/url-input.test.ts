@@ -1,12 +1,19 @@
 import { describe, expect, test } from "bun:test";
-import { buildPipelineConfig, defaultOutDir } from "../src/core/config.ts";
+import { archiveFolder } from "../src/archive/archive.ts";
+import { maxCrawlPages } from "../src/core/limits.ts";
 import {
 	markdownLinkHrefs,
 	replaceMarkdownLinks,
 } from "../src/core/markdown.ts";
-import { sameScopeLinks } from "../src/discover/url.ts";
+import {
+	publicUrl,
+	resolveCrawlSettings,
+	resolveSettings,
+} from "../src/core/settings.ts";
+import { normalizeUrl, sameScopeLinks } from "../src/discover/url.ts";
 import { blockedAccessError } from "../src/extract/app-shell.ts";
 import { validatePublicHttpUrl } from "../src/security/url.ts";
+import { pageBasePath, storedUrl } from "../src/write/paths.ts";
 
 describe("public URL syntax", () => {
 	test.each([
@@ -20,13 +27,31 @@ describe("public URL syntax", () => {
 		["https://intranet", "single-label"],
 		["https://printer", "single-label"],
 		["https://user:secret@example.com/docs", "credentials"],
-		["https://example.com/docs?token=secret", "query parameters"],
-		["https://example.com/docs?X-Amz-Signature=secret", "query parameters"],
-		["https://example.com/docs?client_secret=secret", "query parameters"],
-		["https://example.com/docs?X-Goog-Signature=secret", "query parameters"],
 	])("rejects invalid public URL: %s", (url, error) =>
 		expect(validatePublicHttpUrl(url)).toContain(error),
 	);
+
+	test("reads a signed URL but never stores its credential values", () => {
+		for (const name of [
+			"token",
+			"X-Amz-Signature",
+			"client_secret",
+			"X-Goog-Signature",
+		]) {
+			const url = `https://example.com/docs?${name}=s3cr3t-value`;
+			expect(validatePublicHttpUrl(url)).toBeUndefined();
+			expect(publicUrl(url)).toBe(url);
+			const stored = storedUrl(`${url}&page=2`);
+			expect(stored).not.toContain("s3cr3t-value");
+			expect(new URL(stored).searchParams.get(name)).toBe("REDACTED");
+			expect(new URL(stored).searchParams.get("page")).toBe("2");
+			// Discovery never follows a credential-bearing link on its own.
+			expect(normalizeUrl(url)).toBeUndefined();
+		}
+		expect(storedUrl("https://example.com/docs?page=2")).toBe(
+			"https://example.com/docs?page=2",
+		);
+	});
 
 	test("accepts a normal public URL", () => {
 		expect(
@@ -44,20 +69,18 @@ describe("public URL syntax", () => {
 });
 
 test("bounds user-controlled header values", () => {
-	for (const userAgent of ["x".repeat(1025), "line one\nline two"]) {
-		expect(() =>
-			buildPipelineConfig({ seedUrl: "https://docs.example.com", userAgent }),
-		).toThrow("--user-agent");
+	for (const userAgent of ["x".repeat(1025), "line one\nline two", ""]) {
+		expect(() => resolveSettings({ userAgent })).toThrow("--user-agent");
 	}
 });
 
-test("keeps query values out of generated output directory names", () => {
-	const output = defaultOutDir(
-		"https://docs.example.com/guide?locale=en-US&view=reference",
-	);
-	expect(output).toContain("locale-view");
-	expect(output).not.toContain("en-US");
-	expect(output).not.toContain("reference");
+test("keeps query values out of generated folder and file names", () => {
+	const url = "https://docs.example.com/guide?locale=en-US&view=reference";
+	for (const path of [pageBasePath(url, "/"), archiveFolder(url, "/guide")]) {
+		expect(path).not.toContain("en-US");
+		expect(path).not.toContain("reference");
+		expect(path).not.toContain("?");
+	}
 });
 
 test("parses balanced and escaped Markdown destinations", () => {
@@ -154,12 +177,41 @@ test("distinguishes authentication documentation from access gates", () => {
 
 test.each([
 	["zero", 0],
-	["above maximum", 2_001],
+	["above maximum", maxCrawlPages + 1],
 	["NaN", Number.NaN],
 	["infinite", Number.POSITIVE_INFINITY],
 	["fractional", 1.5],
-])("rejects %s capture limit", (_, max) =>
+])("rejects %s crawl limit", (_, max) =>
 	expect(() =>
-		buildPipelineConfig({ seedUrl: "https://docs.example.com", max }),
-	).toThrow(),
+		resolveCrawlSettings("https://docs.example.com", { max }),
+	).toThrow("max"),
+);
+
+test.each([
+	["concurrency", { concurrency: 0 }],
+	["timeout", { timeoutMs: 0 }],
+	["maxBytes", { maxBytes: -1 }],
+	["render", { render: "sometimes" as "auto" }],
+])("rejects an invalid %s setting", (name, options) =>
+	expect(() => resolveSettings(options)).toThrow(name),
+);
+
+test("assumes https for a bare host and rejects an unsafe seed", () => {
+	expect(publicUrl("docs.example.com/guide")).toBe(
+		"https://docs.example.com/guide",
+	);
+	expect(() => publicUrl("http://127.0.0.1/")).toThrow("Unsafe URL");
+	expect(() => publicUrl("http://[::1]/")).toThrow("Unsafe URL");
+	expect(() => resolveCrawlSettings("localhost:8080")).toThrow("Unsafe URL");
+});
+
+test.each([
+	["a relative glob", "docs/**"],
+	["a query", "/docs/**?x=1"],
+	["a fragment", "/docs/#top"],
+	["a control character", "/docs/\u0007"],
+])("rejects a path filter with %s", (_, glob) =>
+	expect(() =>
+		resolveCrawlSettings("https://docs.example.com", { include: [glob] }),
+	).toThrow("--include"),
 );

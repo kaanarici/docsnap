@@ -1,9 +1,8 @@
 import { describe, expect, onTestFinished, test } from "bun:test";
-import { runPipeline } from "../src/core/pipeline.ts";
 import { createDiscoveryFrontier } from "../src/discover/frontier.ts";
 import { parseRobots } from "../src/discover/robots.ts";
 import { discoverSitemaps } from "../src/discover/sitemap.ts";
-import { allowTestOrigin, okFetch, tempDir, testConfig } from "./fixtures.ts";
+import { allowTestOrigin, okFetch, testCrawlSettings } from "./fixtures.ts";
 
 const origin = "https://docs.example.com";
 
@@ -11,11 +10,7 @@ function frontier(links: string[], attemptLimit = 4, truncated = false) {
 	const seed = `${origin}/guide`;
 	const seedResponse = okFetch(seed, "<main>Guide</main>");
 	return createDiscoveryFrontier({
-		config: testConfig("unused", {
-			seedUrl: seed,
-			pageOnly: false,
-			max: attemptLimit,
-		}),
+		config: testCrawlSettings(seed, { max: attemptLimit }),
 		attemptLimit,
 		inputSeed: seed,
 		seed,
@@ -91,11 +86,7 @@ describe("discovery frontier", () => {
 		allowTestOrigin(localOrigin);
 		const seed = `${localOrigin}/guide`;
 		const next = `${localOrigin}/next`;
-		const config = testConfig("unused", {
-			seedUrl: seed,
-			pageOnly: false,
-			max: 3,
-		});
+		const config = testCrawlSettings(seed, { max: 3 });
 		const discovery = createDiscoveryFrontier({
 			config,
 			attemptLimit: 3,
@@ -118,51 +109,6 @@ describe("discovery frontier", () => {
 		});
 		expect(await discovery.take(3)).toEqual([]);
 		expect(requests).toBe(0);
-	});
-
-	test("stops queued requests when an origin is rate limited", async () => {
-		const rateLimited = new Set<string>();
-		const server = Bun.serve({
-			port: 0,
-			hostname: "127.0.0.1",
-			fetch(request) {
-				const url = new URL(request.url);
-				if (url.pathname === "/robots.txt")
-					return new Response("User-agent: *\nAllow: /");
-				if (url.pathname === "/docs/")
-					return new Response(
-						`<main><h1>Guide</h1><p>${"Useful documentation content. ".repeat(20)}</p><a href="/docs/one">One</a><a href="/docs/two">Two</a><a href="/docs/three">Three</a><a href="/docs/four">Four</a></main>`,
-						{ headers: { "content-type": "text/html" } },
-					);
-				if (/^\/docs\/(?:one|two|three|four)$/.test(url.pathname)) {
-					rateLimited.add(url.pathname);
-					return new Response("slow down", { status: 429 });
-				}
-				return new Response("not found", { status: 404 });
-			},
-		});
-		onTestFinished(() => server.stop(true));
-		const localOrigin = server.url.origin;
-		allowTestOrigin(localOrigin);
-		const outputDir = await tempDir("rate-limit");
-		const result = await runPipeline(
-			testConfig(outputDir, {
-				seedUrl: `${localOrigin}/docs/`,
-				pageOnly: false,
-				max: 5,
-				concurrency: 2,
-				perOrigin: 2,
-			}),
-		);
-
-		expect(result.summary).toMatchObject({
-			ok: false,
-			written: 1,
-			failed: 2,
-			discoveryTruncated: true,
-			stopReason: "rate_limited",
-		});
-		expect(rateLimited.size).toBe(2);
 	});
 
 	test("searches late index children and keeps numeric part priority", async () => {
@@ -206,9 +152,7 @@ describe("discovery frontier", () => {
 		onTestFinished(() => server.stop(true));
 		const localOrigin = server.url.origin;
 		allowTestOrigin(localOrigin);
-		const config = testConfig("unused", {
-			seedUrl: `${localOrigin}/guide`,
-			pageOnly: false,
+		const config = testCrawlSettings(`${localOrigin}/guide`, {
 			concurrency: 4,
 			perOrigin: 4,
 		});

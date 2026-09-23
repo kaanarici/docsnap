@@ -2,8 +2,7 @@ import { describe, expect, onTestFinished, test } from "bun:test";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { rejectFilteredFinal } from "../src/core/page.ts";
-import { runPipeline } from "../src/core/pipeline.ts";
+import { crawl } from "../src/crawl.ts";
 import {
 	type Cookie,
 	cookieHeader,
@@ -11,7 +10,9 @@ import {
 } from "../src/fetch/cookies.ts";
 import { fetchText } from "../src/fetch/fetcher.ts";
 import { requestPublicHttp } from "../src/fetch/transport.ts";
-import { allowTestOrigin, okFetch, tempDir, testConfig } from "./fixtures.ts";
+import { inspect } from "../src/read.ts";
+import { createChromeSession } from "../src/render/session.ts";
+import { allowTestOrigin, collect, okFetch, testSettings } from "./fixtures.ts";
 
 test("keeps response cookies on the exact host", () => {
 	const cookies: Cookie[] = [];
@@ -43,37 +44,42 @@ test("keeps response cookies on the exact host", () => {
 });
 
 describe("redirect target safety", () => {
-	test("uses the same path filter after browser navigation", () => {
-		const config = testConfig("unused", {
-			include: ["/docs/**"],
-			exclude: ["/private/**"],
-		});
-		const page = {
-			source: "crawl" as const,
-			result: okFetch(
-				"https://docs.example.com/docs/app",
-				"<main>Private</main>",
+	test("applies crawl path filters to where a discovered page landed", async () => {
+		const filters = { include: ["/docs/**"], exclude: ["/private/**"] };
+		const fetched = okFetch(
+			"https://docs.example.com/docs/app",
+			`<main><h1>Private</h1><p>${"Private documentation. ".repeat(10)}</p></main>`,
+			{
+				finalUrl: "https://docs.example.com/private/secret",
+				redirects: [
+					{
+						from: "https://docs.example.com/docs/app",
+						to: "https://docs.example.com/private/secret",
+						type: "client",
+					},
+				],
+			},
+		);
+		const inspectAs = (wasSeed: boolean) =>
+			inspect(
 				{
-					finalUrl: "https://docs.example.com/private/secret",
-					redirects: [
-						{
-							from: "https://docs.example.com/docs/app",
-							to: "https://docs.example.com/private/secret",
-							type: "client",
-						},
-					],
+					url: "https://docs.example.com/docs/app",
+					source: wasSeed ? "seed" : "crawl",
+					...(wasSeed ? { wasSeed: true as const } : {}),
+					fetched,
 				},
-			),
-		};
+				testSettings(),
+				{ chrome: createChromeSession(1_000), filters },
+			);
 
-		expect(rejectFilteredFinal(page, config).result).toMatchObject({
+		expect((await inspectAs(false)).record).toMatchObject({
 			ok: false,
 			failureKind: "blocked",
 			finalUrl: "https://docs.example.com/private/secret",
+			error: "redirected to a path excluded by crawl filters",
 		});
-		expect(
-			rejectFilteredFinal({ ...page, wasSeed: true }, config).result.ok,
-		).toBe(true);
+		// The explicit seed is read wherever it lands.
+		expect((await inspectAs(true)).record.ok).toBe(true);
 	});
 
 	test("rejects discovered redirects into excluded paths", async () => {
@@ -105,26 +111,23 @@ describe("redirect target safety", () => {
 		onTestFinished(() => server.stop(true));
 		const origin = server.url.origin;
 		allowTestOrigin(origin);
-		const result = await runPipeline(
-			testConfig(await tempDir("redirect-filter"), {
-				seedUrl: `${origin}/docs/`,
-				pageOnly: false,
-				max: 2,
-				concurrency: 2,
-				perOrigin: 2,
-				include: ["/docs/**"],
-				exclude: ["/private/**"],
-			}),
-		);
+		const run = crawl(`${origin}/docs/`, {
+			max: 2,
+			concurrency: 2,
+			include: ["/docs/**"],
+			exclude: ["/private/**"],
+			render: "never",
+		});
+		const pages = await collect(run);
 
-		expect(result.summary).toMatchObject({ written: 1, failed: 1 });
-		expect(result.records).toContainEqual(
+		expect(await run.summary).toMatchObject({ pages: 1, failed: 1 });
+		expect(pages).toContainEqual(
 			expect.objectContaining({
 				ok: false,
 				url: `${origin}/docs/allowed`,
 				finalUrl: `${origin}/private/secret`,
 				failureKind: "blocked",
-				error: "redirected to a path excluded by capture filters",
+				error: "redirected to a path excluded by crawl filters",
 			}),
 		);
 	});
@@ -151,11 +154,9 @@ describe("redirect target safety", () => {
 		const origin = `http://127.0.0.1:${server.port}`;
 		allowTestOrigin(origin);
 		try {
-			const result = await fetchText(
-				`${origin}/start`,
-				testConfig("unused", { seedUrl: `${origin}/start` }),
-				{ accept: "text/html" },
-			);
+			const result = await fetchText(`${origin}/start`, testSettings(), {
+				accept: "text/html",
+			});
 			expect(result.body).toBe("personalized docs");
 		} finally {
 			server.stop(true);
@@ -189,7 +190,7 @@ describe("redirect target safety", () => {
 			const response = await requestPublicHttp(
 				`${origin}/redirect`,
 				{ accept: "*/*", "user-agent": "docsnap-test" },
-				testConfig("unused", { seedUrl: `${origin}/redirect` }),
+				testSettings(),
 			);
 			expect(response.status).toBe(302);
 			expect(
@@ -226,10 +227,7 @@ describe("redirect target safety", () => {
 			for (const path of ["/http", "/refresh"]) {
 				const result = await fetchText(
 					`${origin}${path}`,
-					testConfig("unused", {
-						seedUrl: `${origin}${path}`,
-						timeoutMs: 500,
-					}),
+					testSettings({ timeoutMs: 500 }),
 					{
 						accept: "text/html",
 						gate: (url) => new URL(url).origin === origin,

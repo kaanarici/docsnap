@@ -3,26 +3,17 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { hashContent } from "../src/core/hash.ts";
+import { resolveSettings } from "../src/core/settings.ts";
 import type {
+	CrawlSettings,
 	FetchResult,
-	PageFailure,
-	PageOutput,
-	PathedPage,
-	PipelineConfig,
-	RunRecord,
-	RunSummary,
+	FetchSuccess,
+	Page,
+	ReadResult,
+	Settings,
 } from "../src/core/types.ts";
 import { sectionsOf } from "../src/extract/headings.ts";
-import { renderPage } from "../src/output/page.ts";
-import {
-	commitStagedOutput,
-	discardStagedOutput,
-	stagePages,
-} from "../src/output/writer.ts";
-import { buildSummary } from "../src/report/summary.ts";
 import { setTestOriginForTests } from "../src/security/url.ts";
-
-type OkFetchResult = Extract<FetchResult, { ok: true; notModified?: false }>;
 
 export async function tempDir(label: string): Promise<string> {
 	const root = await mkdtemp(join(tmpdir(), `docsnap-${label}-`));
@@ -35,25 +26,31 @@ export function allowTestOrigin(origin: string) {
 	onTestFinished(() => setTestOriginForTests(undefined));
 }
 
-export function testConfig(
-	outDir: string,
-	overrides: Partial<PipelineConfig> = {},
-): PipelineConfig {
+// Settings for direct fetch, extraction, and render calls. Each call returns
+// a fresh object: robots.txt and alternate support are cached per settings.
+export function testSettings(overrides: Partial<Settings> = {}): Settings {
 	return {
-		seedUrl: "https://docs.example.com/guide",
-		outDir,
-		max: 1,
-		maxExplicit: true,
-		concurrency: 1,
-		perOrigin: 1,
-		clean: false,
-		pageOnly: true,
+		...resolveSettings({
+			userAgent: "docsnap-test/1.0",
+			timeoutMs: 1_000,
+			maxBytes: 1024 * 1024,
+			render: "never",
+			concurrency: 1,
+		}),
+		...overrides,
+	};
+}
+
+export function testCrawlSettings(
+	seedUrl: string,
+	overrides: Partial<CrawlSettings> = {},
+): CrawlSettings {
+	return {
+		...testSettings(),
+		seedUrl,
+		max: 10,
 		include: [],
 		exclude: [],
-		userAgent: "docsnap-test/0.2",
-		timeoutMs: 1_000,
-		maxBytes: 1024 * 1024,
-		render: false,
 		...overrides,
 	};
 }
@@ -61,7 +58,7 @@ export function testConfig(
 export function okFetch(
 	url: string,
 	body: string,
-	overrides: Partial<Omit<OkFetchResult, "ok">> = {},
+	overrides: Partial<Omit<FetchSuccess, "ok">> = {},
 ): FetchResult {
 	return {
 		ok: true,
@@ -76,16 +73,18 @@ export function okFetch(
 	};
 }
 
+// A page as read() returns it, for writers that take pages directly.
 export function testPage(
+	url = "https://docs.example.com/docs/guide",
 	markdown = "# Guide\n\nHash-verified documentation content.",
-): PageOutput {
-	const base: PathedPage = {
-		ok: true as const,
-		url: "https://docs.example.com/guide",
-		finalUrl: "https://docs.example.com/guide",
+	overrides: Partial<Page> = {},
+): Page {
+	return {
+		ok: true,
+		url,
+		finalUrl: url,
 		status: 200,
-		source: "seed" as const,
-		wasSeed: true as const,
+		source: "crawl",
 		redirects: [],
 		fetchedAt: "2026-01-01T00:00:00.000Z",
 		title: "Guide",
@@ -93,65 +92,71 @@ export function testPage(
 		links: [],
 		sourceHash: hashContent(`<html>${markdown}</html>`),
 		contentHash: hashContent(markdown),
-		extractor: "markdown" as const,
+		extractor: "markdown",
 		extractorVersion: "docsnap@1.0.0",
 		qualityReasons: [],
-		outputPath: "guide.md",
-	};
-	return {
-		...base,
-		rendered: renderPage(base),
-		outputHash: hashContent(markdown),
+		contentTrust: "unverified_web",
 		sections: sectionsOf(markdown),
-	};
-}
-
-export function testFailure(overrides: Partial<PageFailure> = {}): PageFailure {
-	return {
-		ok: false,
-		url: "https://docs.example.com/empty",
-		finalUrl: "https://docs.example.com/empty",
-		status: 200,
-		source: "crawl",
-		redirects: [],
-		fetchedAt: "2026-01-01T00:00:00.000Z",
-		markdown: "",
-		links: [],
-		contentHash: "",
-		extractor: "none",
-		qualityReasons: [],
-		error: "empty content",
-		failureKind: "empty",
+		images: [],
 		...overrides,
 	};
 }
 
-export async function writeRunMetadata(
-	records: RunRecord[],
-	summary: RunSummary,
-	config: PipelineConfig,
-) {
-	await commitRun([], records, summary, config);
+export async function* streamOf(
+	results: readonly ReadResult[],
+): AsyncGenerator<ReadResult> {
+	yield* results;
 }
 
-export async function writeValidCorpus(outputDir: string) {
-	const page = testPage();
-	const config = testConfig(outputDir);
-	const summary = buildSummary([page], [page], config);
-	await commitRun([page], [page], summary, config);
-	return { config, page, summary };
+export type TestServer = { origin: string; requests: string[] };
+
+// A local HTTP server allowed through the public-network check for one
+// test. Paths the handler does not answer are 404s.
+export function serve(
+	handler: (
+		path: string,
+		request: Request,
+	) => Response | undefined | Promise<Response | undefined>,
+): TestServer {
+	const requests: string[] = [];
+	const server = Bun.serve({
+		hostname: "127.0.0.1",
+		port: 0,
+		async fetch(request) {
+			const path = new URL(request.url).pathname;
+			requests.push(path);
+			return (
+				(await handler(path, request)) ??
+				new Response("missing", { status: 404 })
+			);
+		},
+	});
+	onTestFinished(() => server.stop(true));
+	const origin = server.url.origin;
+	allowTestOrigin(origin);
+	return { origin, requests };
 }
 
-export async function commitRun(
-	pages: PageOutput[],
-	records: RunRecord[],
-	summary: RunSummary,
-	config: PipelineConfig,
-) {
-	const staged = await stagePages(pages, config);
-	try {
-		await commitStagedOutput(staged, records, summary, config);
-	} finally {
-		await discardStagedOutput(staged);
-	}
+export const htmlResponse = (html: string, init: ResponseInit = {}) =>
+	new Response(html, {
+		...init,
+		headers: { "content-type": "text/html", ...init.headers },
+	});
+
+export const markdownResponse = (markdown: string) =>
+	new Response(markdown, { headers: { "content-type": "text/markdown" } });
+
+// A readable documentation page with a heading, prose, and optional links.
+export const docPage = (title: string, links = "") =>
+	htmlResponse(
+		`<main><h1>${title}</h1><p>${`${title} documentation. `.repeat(6)}</p>${links}</main>`,
+	);
+
+export const linksTo = (...paths: string[]) =>
+	paths.map((path) => `<a href="${path}">${path}</a>`).join("");
+
+export async function collect<T>(pages: AsyncIterable<T>): Promise<T[]> {
+	const out: T[] = [];
+	for await (const page of pages) out.push(page);
+	return out;
 }

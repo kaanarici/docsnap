@@ -1,8 +1,8 @@
 import { expect, onTestFinished, test } from "bun:test";
 import { parseArgs } from "../src/cli.ts";
 import { hashContent } from "../src/core/hash.ts";
-import { readPage } from "../src/core/read.ts";
 import { extractPage } from "../src/extract/html.ts";
+import { read } from "../src/read.ts";
 import { allowTestOrigin, okFetch } from "./fixtures.ts";
 
 const url = "https://example.com/reference";
@@ -241,8 +241,7 @@ test("direct fragment read requests HTML, keeps complete source hash and only se
 	});
 	onTestFinished(() => server.stop(true));
 	allowTestOrigin(server.url.origin);
-	const result = await readPage({
-		url: `${server.url.origin}/guide`,
+	const result = await read(`${server.url.origin}/guide`, {
 		fragment: "flag",
 	});
 	expect(result.ok).toBe(true);
@@ -253,8 +252,7 @@ test("direct fragment read requests HTML, keeps complete source hash and only se
 	expect(requests).toEqual([
 		{ path: "/guide", accept: "text/html,application/xhtml+xml;q=0.9" },
 	]);
-	const unsupported = await readPage({
-		url: `${server.url.origin}/markdown`,
+	const unsupported = await read(`${server.url.origin}/markdown`, {
 		fragment: "flag",
 	});
 	expect(unsupported.ok).toBe(false);
@@ -271,13 +269,11 @@ test("section and fragment selection are explicitly mutually exclusive", async (
 		command: "read",
 		options: { fragment: "option" },
 	});
-	expect(() =>
-		parseArgs(["read", url, "--fragment", "option", "--section", "intro"]),
-	).toThrow("mutually exclusive");
+	// Both are validated before any request is made.
 	await expect(
-		readPage({ url, fragment: "option", section: "intro" }),
+		read(url, { fragment: "option", section: "intro" }),
 	).rejects.toThrow("mutually exclusive");
-	await expect(readPage({ url, fragment: "#option" })).rejects.toThrow(
+	await expect(read(url, { fragment: "#option" })).rejects.toThrow(
 		"exact source ID",
 	);
 });

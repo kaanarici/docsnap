@@ -1,7 +1,13 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, onTestFinished, test } from "bun:test";
 import type { LookupAddress } from "node:dns";
+import { createServer } from "node:http";
 import { brotliCompressSync, gzipSync } from "node:zlib";
-import { decodeContent, pinnedLookup } from "../src/fetch/transport.ts";
+import {
+	decodeContent,
+	pinnedLookup,
+	requestPublicHttp,
+} from "../src/fetch/transport.ts";
+import { allowTestOrigin, testSettings } from "./fixtures.ts";
 
 describe("DNS pinning", () => {
 	test("returns only the validated address for scalar and all lookups", async () => {
@@ -38,4 +44,33 @@ describe("DNS pinning", () => {
 		const encoded = gzipSync(Buffer.alloc(4096, "a"));
 		expect(() => decodeContent(encoded, "gzip", 64)).toThrow(/64 bytes/);
 	});
+});
+
+test("reuses one keep-alive connection and ignores a bodiless 304's content encoding", async () => {
+	const sockets = new Set<number>();
+	const server = createServer((request, response) => {
+		sockets.add(request.socket.remotePort!);
+		response.writeHead(304, { etag: '"v1"', "content-encoding": "gzip" });
+		response.end();
+	});
+	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+	onTestFinished(() => {
+		server.closeAllConnections();
+		server.close();
+	});
+	const address = server.address();
+	if (!address || typeof address === "string")
+		throw new Error("missing address");
+	const origin = `http://127.0.0.1:${address.port}`;
+	allowTestOrigin(origin);
+	for (let i = 0; i < 6; i++) {
+		const response = await requestPublicHttp(
+			`${origin}/guide.md`,
+			{ "if-none-match": '"v1"' },
+			testSettings(),
+		);
+		expect(response.status).toBe(304);
+		expect(response.body.byteLength).toBe(0);
+	}
+	expect(sockets.size).toBe(1);
 });

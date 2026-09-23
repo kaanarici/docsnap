@@ -9,7 +9,6 @@ import {
 	validatePublicHttpUrl,
 	validateResolvedAddresses,
 } from "../src/security/url.ts";
-import { testConfig } from "./fixtures.ts";
 
 describe("IP address rejection", () => {
 	test.each([
@@ -156,10 +155,10 @@ test("matches scope regardless of path case", () => {
 });
 
 test("filters URL paths with exclude taking precedence", () => {
-	const config = testConfig("unused", {
+	const config = {
 		include: ["/docs/**"],
 		exclude: ["/docs/internal/**"],
-	});
+	};
 	expect(pathAllowed("https://example.com/docs", config)).toBeTrue();
 	expect(pathAllowed("https://example.com/docs/guide", config)).toBeTrue();
 	expect(pathAllowed("https://example.com/docs/internal", config)).toBeFalse();
