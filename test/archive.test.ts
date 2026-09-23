@@ -71,7 +71,7 @@ describe("archive", () => {
 		expect(first.changes).toEqual({ added: 4, modified: 0, deleted: 0 });
 		expect(first.commit).toMatch(/^[0-9a-f]{40}$/);
 		expect(first.dir).toBe(
-			join(repoDir, "127.0.0.1_" + new URL(origin).port, "docs"),
+			join(repoDir, `127.0.0.1_${new URL(origin).port}`, "docs"),
 		);
 		expect(await readFile(join(first.dir, "a.md"), "utf8")).toContain(
 			"Alpha is documented here",
