@@ -14,7 +14,7 @@ const trackingParam =
 	/^(?:_ga|dclid|fbclid|gclid|mc_(?:cid|eid)|msclkid|utm(?:_.+)?)$/i;
 const unsafePagePath = /%3c|%3e|[<>]|%7b|%7d|[{}]/i;
 const nonPagePath =
-	/(?:^|\/)(?:%3a|:)[^/]+|(?:^|\/)search\/?$|(?:^|\/)(?:genindex|search|py-modindex)\.html$|\/(?:_sources|\+\+theme\+\+[^/]+)\/|(?:^|\/)(?:create-account|try)\/?$|(?:^|\/)cgi-bin\/|\/\.well-known\/captcha\/|\/cdn-cgi\/|(?:^|\/)(?:login|sign-?in|sign-?up|signup|register)(?:\/|$)|(?:^|\/)(?:managewatches|mydocs)(?:\/|$)|(?:^|\/)contributors\.txt$|(?:^|\/)(?:copyright|copying(?:_[a-z]+)?)\.html$|(?:^|\/)page\/index\.md$|\.x?html?\.md$|(?:^|\/)api\/(?:article|search)(?:\/|$)|(?:^|\/)(?:rss|feed|atom)\.xml$|(?:^|\/)(?:rss|feed|atom)\/?$|(?:^|\/)(?:chat|demo|playground|repl|test)\/?$|\/chunked\/.*\.json$|(?:^|\/)(?:robots\.txt|sitemap[^/]*\.xml)$/i;
+	/(?:^|\/)(?:%3a|:)[^/]+|(?:^|\/)search\/?$|(?:^|\/)(?:genindex|search|py-modindex)\.html$|\/(?:_sources|\+\+theme\+\+[^/]+)\/|(?:^|\/)(?:create-account|try)\/?$|(?:^|\/)cgi-bin\/|\/\.well-known\/captcha\/|\/cdn-cgi\/|(?:^|\/)(?:login|sign-?in|sign-?up|signup|register)(?:\/|$)|(?:^|\/)(?:managewatches|mydocs)(?:\/|$)|(?:^|\/)contributors\.txt$|(?:^|\/)(?:copyright|copying(?:_[a-z]+)?)\.html$|(?:^|\/)page\/index\.md$|\.x?html?\.md$|(?:^|\/)api\/(?:article|search)(?:\/|$)|(?:^|\/)(?:rss|feed|atom)\.xml$|(?:^|\/)(?:rss|feed|atom)\/?$|(?:^|\/)(?:playground|repl)\/?$|\/chunked\/.*\.json$|(?:^|\/)(?:robots\.txt|sitemap[^/]*\.xml)$/i;
 const loginReturnParam = /^(?:post_)?login_(?:redirect|return)(?:_url)?$/i;
 const pathGlobs = new Map<string, Bun.Glob>();
 

@@ -178,12 +178,18 @@ export async function inspect(
 		!settings.preferMarkdown &&
 		extraction.fragment === undefined
 	) {
-		// An unreadable page may still publish its content as Markdown.
-		const alternate = await fetchCandidate(item, settings, {
-			gate: context.gate,
-			alternateGate: context.gate,
-			fallback: input.result,
-		});
+		// An unreadable page may still publish its content as Markdown, next
+		// to where it landed: a listed page.md that 404s can fall back to
+		// page/, whose own page.md exists.
+		const alternate = await fetchCandidate(
+			{ url: input.result.finalUrl },
+			settings,
+			{
+				gate: context.gate,
+				alternateGate: context.gate,
+				fallback: input.result,
+			},
+		);
 		if (alternate !== input.result) {
 			input.result = alternate;
 			inspection = await extractInput(input, extraction);
