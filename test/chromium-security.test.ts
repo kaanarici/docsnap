@@ -1,12 +1,12 @@
 import { expect, test } from "bun:test";
 import type { JsonObject } from "../src/core/json.ts";
-import { inspectPage, recoverShell } from "../src/core/page.ts";
+import { inspect } from "../src/read.ts";
 import { type BrowserView, ChromiumRenderer } from "../src/render/chromium.ts";
 import {
 	closeChromeSession,
 	createChromeSession,
 } from "../src/render/session.ts";
-import { allowTestOrigin, okFetch, testConfig } from "./fixtures.ts";
+import { allowTestOrigin, okFetch, testSettings } from "./fixtures.ts";
 
 type Call = {
 	method: string;
@@ -51,7 +51,7 @@ class FakeView implements BrowserView {
 
 test("does not install process signal handlers", async () => {
 	const before = new Set(process.listeners("SIGTERM"));
-	const renderer = new ChromiumRenderer(new FakeView(), testConfig("unused"));
+	const renderer = new ChromiumRenderer(new FakeView(), testSettings());
 	try {
 		expect(process.listeners("SIGTERM")).toEqual([...before]);
 	} finally {
@@ -61,41 +61,36 @@ test("does not install process signal handlers", async () => {
 
 test("rendered fragment failures replace the original app-shell error", async () => {
 	const url = "https://docs.example.com/guide";
-	const config = testConfig("unused", { seedUrl: url, render: true });
-	const options = { fragment: "missing" };
-	const inspection = await inspectPage(
-		{
-			source: "seed",
-			wasSeed: true,
-			result: okFetch(
-				url,
-				'<html><body><div id="app"></div><script>load()</script></body></html>',
-			),
-		},
-		config,
-		options,
-	);
-	expect(inspection.shell).toBeDefined();
-	const session = createChromeSession();
-	session.browser = new ChromiumRenderer(new FakeView(url), config);
+	const settings = testSettings({ render: "auto" });
+	const chrome = createChromeSession(10_000);
+	chrome.browser = new ChromiumRenderer(new FakeView(url), settings);
 	try {
-		await recoverShell(inspection, config, session, options);
+		const inspection = await inspect(
+			{
+				url,
+				source: "seed",
+				wasSeed: true,
+				fetched: okFetch(
+					url,
+					'<html><body><div id="app"></div><script>load()</script></body></html>',
+				),
+			},
+			settings,
+			{ chrome, extraction: { fragment: "missing" } },
+		);
 		expect(inspection.record).toMatchObject({
 			ok: false,
 			failureKind: "extract",
 			error: "Fragment not found: missing",
 		});
 	} finally {
-		await closeChromeSession(session);
+		await closeChromeSession(chrome);
 	}
 });
 
 test("intercepts browser networking before navigation", async () => {
 	const view = new FakeView();
-	const renderer = new ChromiumRenderer(
-		view,
-		testConfig("unused", { timeoutMs: 250 }),
-	);
+	const renderer = new ChromiumRenderer(view, testSettings({ timeoutMs: 250 }));
 	try {
 		const result = await renderer.renderPage(
 			okFetch(
@@ -134,7 +129,7 @@ test("intercepts browser networking before navigation", async () => {
 test("clears browser state before reusing the view", async () => {
 	const url = "https://docs.example.com/guide";
 	const view = new FakeView(url);
-	const renderer = new ChromiumRenderer(view, testConfig("unused"));
+	const renderer = new ChromiumRenderer(view, testSettings());
 	try {
 		for (let attempt = 0; attempt < 2; attempt++) {
 			const result = await renderer.renderPage(
@@ -167,10 +162,7 @@ test("bypasses final-document robots only for an explicit seed", async () => {
 	});
 	const origin = `http://127.0.0.1:${server.port}`;
 	allowTestOrigin(origin);
-	const config = testConfig("unused", {
-		seedUrl: `${origin}/guide`,
-		timeoutMs: 2_000,
-	});
+	const config = testSettings({ timeoutMs: 2_000 });
 	try {
 		const seedRenderer = new ChromiumRenderer(
 			new FakeView(`${origin}/guide`),
@@ -212,7 +204,7 @@ test("stores the rendered final URL without userinfo or hash", async () => {
 	const view = new FakeView(
 		"https://user:secret@docs.example.com/guide#section",
 	);
-	const renderer = new ChromiumRenderer(view, testConfig("unused"));
+	const renderer = new ChromiumRenderer(view, testSettings());
 	try {
 		const result = await renderer.renderPage(
 			okFetch(
@@ -231,7 +223,7 @@ test("stores the rendered final URL without userinfo or hash", async () => {
 
 test("rejects a rendered final URL that is not public HTTP", async () => {
 	const view = new FakeView("http://127.0.0.1/guide");
-	const renderer = new ChromiumRenderer(view, testConfig("unused"));
+	const renderer = new ChromiumRenderer(view, testSettings());
 	try {
 		const result = await renderer.renderPage(
 			okFetch(
@@ -251,7 +243,7 @@ test("rejects a rendered final URL that is not public HTTP", async () => {
 
 test("labels rendered HTTP error documents with an explicit FailureKind", async () => {
 	const view = new FakeView("https://docs.example.com/missing");
-	const renderer = new ChromiumRenderer(view, testConfig("unused"));
+	const renderer = new ChromiumRenderer(view, testSettings());
 	try {
 		const result = await renderer.renderPage(
 			okFetch(

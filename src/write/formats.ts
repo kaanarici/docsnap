@@ -128,7 +128,8 @@ export function markdownTables(markdown: string): string[][][] {
 }
 
 // Markdown as plain text: blocks separated by blank lines, list items
-// marked with dashes, table cells separated by tabs.
+// marked with dashes and nested items indented, table cells separated by
+// tabs.
 export function plainText(markdown: string): string {
 	const block = (children: string) => `${children.trim()}\n\n`;
 	const text = Bun.markdown.render(withoutHeadingIds(markdown), {
@@ -136,8 +137,9 @@ export function plainText(markdown: string): string {
 		paragraph: block,
 		blockquote: block,
 		code: (children) => `${children.replace(/\n+$/, "")}\n\n`,
-		list: (children) => `${children}\n`,
-		listItem: (children) => `- ${children.trim()}\n`,
+		// A nested list follows its parent item's text on a new line.
+		list: (children) => `\n${children}\n`,
+		listItem: (children) => `- ${children.trim().replace(/\n+/g, "\n  ")}\n`,
 		hr: () => "\n",
 		table: (children) => `${children}\n`,
 		tr: (children) => `${children.replace(/\t$/, "")}\n`,
@@ -168,16 +170,15 @@ ${body}</body>
 `;
 }
 
-// DocSnap writes heading IDs as a trailing {#id}; renderers that do not
-// understand the attribute get an anchor instead.
+// DocSnap writes heading and definition-term IDs as a trailing {#id};
+// renderers that do not understand the attribute get an anchor instead.
 const headingId = /^(#{1,6}\s.*?)\s*\{#([^}\s]+)\}\s*$/gm;
+const definitionId = /^(\*\*.+\*\*)\s*\{#([^}\s]+)\}\s*$/gm;
 
 function headingAnchors(markdown: string) {
-	return markdown.replace(
-		headingId,
-		(_, heading: string, id: string) =>
-			`${heading} <a id="${Bun.escapeHTML(id)}"></a>`,
-	);
+	const anchor = (_: string, text: string, id: string) =>
+		`${text} <a id="${Bun.escapeHTML(id)}"></a>`;
+	return markdown.replace(headingId, anchor).replace(definitionId, anchor);
 }
 
 // Plain renderings drop heading IDs and the source anchors DocSnap keeps for
@@ -185,7 +186,10 @@ function headingAnchors(markdown: string) {
 const sourceAnchor = /<a id="[^"<>]*"><\/a>/g;
 
 function withoutHeadingIds(markdown: string) {
-	return markdown.replace(headingId, "$1").replace(sourceAnchor, "");
+	return markdown
+		.replace(headingId, "$1")
+		.replace(definitionId, "$1")
+		.replace(sourceAnchor, "");
 }
 
 function lines(values: readonly string[]) {

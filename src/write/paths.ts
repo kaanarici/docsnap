@@ -16,8 +16,12 @@ export function pageBasePath(raw: string, scope: string): string {
 		.replace(/\/index(?:\.(?:html?|mdx?|txt))?$/i, "/")
 		.replace(/\.(?:html?|mdx?|txt)$/i, "");
 	const root = scope.endsWith("/") ? scope : `${scope}/`;
+	// Scope matching ignores case, as discovery's does; a prefix that differs
+	// from the scope only in case still gets a hash, so both spellings keep
+	// their own path.
+	const prefix = `${path}/`.slice(0, root.length);
 	const inside =
-		`${path}/`.startsWith(root) || `${path}/` === root
+		prefix.toLowerCase() === root.toLowerCase()
 			? path.slice(root.length)
 			: undefined;
 	const segments = (inside ?? `_outside/${url.host}${path}`)
@@ -26,7 +30,10 @@ export function pageBasePath(raw: string, scope: string): string {
 		.map(safeDecode);
 	const slugged = segments.map(slugSegment);
 	let base = slugged.length ? slugged.join("/") : "index";
-	if (slugged.some((segment, index) => segment !== segments[index]))
+	if (
+		(inside !== undefined && prefix !== root) ||
+		slugged.some((segment, index) => segment !== segments[index])
+	)
 		base += `-${shortHash(url.pathname)}`;
 	const query = canonicalUrlSearch(url);
 	if (query) base += `-q${shortHash(query)}`;

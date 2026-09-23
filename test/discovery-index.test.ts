@@ -1,17 +1,20 @@
 import { describe, expect, onTestFinished, test } from "bun:test";
 import { parseHTML } from "linkedom";
-import {
-	buildPipelineConfig,
-	discoveryAttemptLimit,
-} from "../src/core/config.ts";
-import { runPipeline } from "../src/core/pipeline.ts";
+import { defaultCrawlMax } from "../src/core/limits.ts";
+import { resolveCrawlSettings } from "../src/core/settings.ts";
+import { crawl } from "../src/crawl.ts";
 import { startDiscovery } from "../src/discover/index.ts";
 import { discoverLlms } from "../src/discover/llms.ts";
 import {
 	discoverFetchedResources,
 	discoverPageResources,
 } from "../src/discover/nav.ts";
-import { allowTestOrigin, okFetch, tempDir, testConfig } from "./fixtures.ts";
+import {
+	allowTestOrigin,
+	collect,
+	okFetch,
+	testCrawlSettings,
+} from "./fixtures.ts";
 
 function listed(session: Awaited<ReturnType<typeof startDiscovery>>) {
 	return drain(session).then((found) =>
@@ -52,17 +55,15 @@ function serve(routes: Record<string, { body: string; type?: string }>) {
 }
 
 function siteConfig(origin: string, max = 8) {
-	return testConfig("unused", {
-		seedUrl: `${origin}/`,
-		pageOnly: false,
+	return testCrawlSettings(`${origin}/`, {
 		max,
 		concurrency: 2,
 		perOrigin: 2,
 	});
 }
 
-describe("discovery index policy", () => {
-	test("keeps the complete llms corpus when the default page limit was not explicit", async () => {
+describe("discovery takes the union of every source", () => {
+	test("lists a whole llms corpus under the default page limit", async () => {
 		const links = Array.from(
 			{ length: 71 },
 			(_, index) => `- [Page ${index}](/docs/${index})`,
@@ -71,20 +72,14 @@ describe("discovery index policy", () => {
 			"/": { body: "<main>Home</main>" },
 			"/llms.txt": { type: "text/markdown", body: `# Docs\n\n${links}` },
 		});
-		const config = buildPipelineConfig({
-			seedUrl: origin,
-			outDir: "unused",
-			site: true,
-			concurrency: 2,
-		});
-		const found = await drain(
-			await startDiscovery(config, undefined, discoveryAttemptLimit(config)),
-		);
+		const config = resolveCrawlSettings(origin, { concurrency: 2 });
+		expect(config.max).toBe(defaultCrawlMax);
+		const found = await drain(await startDiscovery(config));
 		expect(found).toHaveLength(72);
 		expect(found.filter((item) => item.source === "llms")).toHaveLength(71);
 	});
 
-	test("captures an llms corpus beyond the ordinary default limit", async () => {
+	test("crawls every page an llms corpus lists", async () => {
 		const links = Array.from(
 			{ length: 55 },
 			(_, index) => `- [Page ${index}](/docs/${index})`,
@@ -116,18 +111,18 @@ describe("discovery index policy", () => {
 		onTestFinished(() => server.stop(true));
 		const origin = server.url.origin;
 		allowTestOrigin(origin);
-		const result = await runPipeline(
-			buildPipelineConfig({
-				seedUrl: origin,
-				outDir: await tempDir("complete-llms-corpus"),
-				site: true,
-			}),
-		);
-		expect(result.summary.written).toBe(56);
-		expect(result.summary).toMatchObject({ max: 2_000, maxReached: false });
+		const run = crawl(origin, { render: "never" });
+		const pages = await collect(run);
+		expect(pages.filter((page) => page.ok)).toHaveLength(56);
+		expect(await run.summary).toMatchObject({
+			pages: 56,
+			failed: 0,
+			maxReached: false,
+			complete: true,
+		});
 	});
 
-	test("does not accept one filtered llms URL as a complete root corpus", async () => {
+	test("merges llms.txt and sitemap entries, listing each page once", async () => {
 		const origin = serve({
 			"/": { body: "<main>Home</main>" },
 			"/llms.txt": {
@@ -149,9 +144,10 @@ describe("discovery index policy", () => {
 		const config = siteConfig(origin);
 		config.include = ["/docs/**"];
 
+		// One filtered llms.txt entry does not hide the sitemap's other pages.
 		expect(await listed(await startDiscovery(config))).toEqual([
 			{ path: "/", source: "seed", wasSeed: true },
-			{ path: "/docs/one", source: "sitemap", wasSeed: false },
+			{ path: "/docs/one", source: "llms", wasSeed: false },
 			{ path: "/docs/two", source: "sitemap", wasSeed: false },
 			{ path: "/docs/three", source: "sitemap", wasSeed: false },
 		]);
@@ -226,7 +222,7 @@ describe("discovery index policy", () => {
 		]);
 	});
 
-	test("keeps the explicit seed and returns an llms.txt corpus without crawling", async () => {
+	test("adds the seed page's links to an llms.txt corpus", async () => {
 		const origin = serve({
 			"/": {
 				body: '<main>Home</main><a href="/crawled">Crawled</a>',
@@ -246,10 +242,11 @@ describe("discovery index policy", () => {
 			{ path: "/one", source: "llms", wasSeed: false },
 			{ path: "/two", source: "llms", wasSeed: false },
 			{ path: "/three", source: "llms", wasSeed: false },
+			{ path: "/crawled", source: "crawl", wasSeed: false },
 		]);
 	});
 
-	test("returns a sitemap corpus when llms.txt is absent, without crawling", async () => {
+	test("adds the seed page's links to a sitemap corpus", async () => {
 		const origin = serve({
 			"/": {
 				body: '<main>Home</main><a href="/crawled">Crawled</a>',
@@ -273,10 +270,38 @@ describe("discovery index policy", () => {
 			{ path: "/s1", source: "sitemap", wasSeed: false },
 			{ path: "/s2", source: "sitemap", wasSeed: false },
 			{ path: "/s3", source: "sitemap", wasSeed: false },
+			{ path: "/crawled", source: "crawl", wasSeed: false },
 		]);
 	});
 
-	test("falls back to crawl when neither llms.txt nor sitemap is a corpus", async () => {
+	test("takes an explicit llms.txt seed as the one closed list", async () => {
+		const origin = serve({
+			"/": { body: '<main>Home</main><a href="/crawled">Crawled</a>' },
+			"/llms.txt": {
+				type: "text/markdown",
+				body: "# Docs\n\n- [One](/one)\n- [Two](/two)\n",
+			},
+			"/sitemap.xml": {
+				type: "application/xml",
+				body: "<urlset><url><loc>/three</loc></url></urlset>",
+			},
+			"/one": { body: '<main>One</main><a href="/four">Four</a>' },
+			"/two": { body: "<main>Two</main>" },
+		});
+		const session = await startDiscovery(
+			testCrawlSettings(`${origin}/llms.txt`, { max: 8 }),
+		);
+		expect(session.frontier.expand).toBe(false);
+		expect(await listed(session)).toEqual([
+			{ path: "/one", source: "llms", wasSeed: false },
+			{ path: "/two", source: "llms", wasSeed: false },
+		]);
+		// Pages read from a closed list add no links to it.
+		session.frontier.observeLinks(`${origin}/one`, [`${origin}/four`]);
+		expect(session.frontier.take(10)).toEqual([]);
+	});
+
+	test("crawls the seed page's links when there is no index", async () => {
 		const origin = serve({
 			"/": {
 				body: '<main>Home</main><a href="/one">One</a><a href="/two">Two</a>',
@@ -335,14 +360,7 @@ test("rejects a large unfinished Markdown link corpus", async () => {
 		],
 	]);
 	await expect(
-		discoverLlms(
-			seed,
-			testConfig("unused", {
-				seedUrl: seed,
-				max: 10,
-			}),
-			{ cache },
-		),
+		discoverLlms(seed, testCrawlSettings(seed, { max: 10 }), { cache }),
 	).resolves.toEqual([]);
 });
 
@@ -380,14 +398,9 @@ test("uses section indexes instead of an available full corpus", async () => {
 			),
 		],
 	]);
-	const urls = await discoverLlms(
-		seed,
-		testConfig("unused", {
-			seedUrl: seed,
-			max: 20,
-		}),
-		{ cache },
-	);
+	const urls = await discoverLlms(seed, testCrawlSettings(seed, { max: 20 }), {
+		cache,
+	});
 	expect(urls).toEqual([
 		"https://example.com/guide/one",
 		"https://example.com/guide/two",
@@ -419,14 +432,9 @@ test("keeps a full corpus when the smaller index only links home", async () => {
 			),
 		],
 	]);
-	const urls = await discoverLlms(
-		seed,
-		testConfig("unused", {
-			seedUrl: seed,
-			max: 20,
-		}),
-		{ cache },
-	);
+	const urls = await discoverLlms(seed, testCrawlSettings(seed, { max: 20 }), {
+		cache,
+	});
 	expect(urls).toEqual([
 		"https://example.com/one",
 		"https://example.com/two",

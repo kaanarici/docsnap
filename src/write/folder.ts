@@ -4,17 +4,20 @@ import {
 	mkdir,
 	readdir,
 	readFile,
+	realpath,
 	rename,
 	rmdir,
+	stat,
 	unlink,
 	writeFile,
 } from "node:fs/promises";
-import { dirname, join, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { z } from "zod";
 import { InputError, isNotFound } from "../core/errors.ts";
 import {
 	assertSafeRoot,
 	assertTrustedMutationPath,
+	realPathIsInside,
 	resolveSafeRelativePath,
 } from "../core/fs-safety.ts";
 import { shortHash } from "../core/hash.ts";
@@ -75,6 +78,21 @@ export async function writeFolder(
 ): Promise<FolderSummary> {
 	const root = resolve(dir);
 	assertSafeRoot(root, `Refusing to write into ${dir}`);
+	// A relative folder is meant to be here; one that climbs out of the
+	// current directory is a mistake. Absolute paths are explicit.
+	if (
+		!isAbsolute(dir) &&
+		!(await realPathIsInside(await realpath(process.cwd()), root))
+	)
+		throw new InputError(
+			`Refusing to write outside the current directory: ${dir}`,
+			"Pass an absolute path to write the folder elsewhere.",
+		);
+	if (!(await isDirectoryOrMissing(root)))
+		throw new InputError(
+			`Output path is not a directory: ${dir}`,
+			"Choose a directory path with -o.",
+		);
 	await assertTrustedMutationPath(root, `Refusing untrusted folder: ${dir}`);
 	const previous = await readFolderIndex(root);
 	if (!previous && (await hasEntries(root)))
@@ -97,31 +115,40 @@ export async function writeFolder(
 		kept: 0,
 		complete: false,
 	};
-	for await (const page of pages) {
-		if (!page.ok) continue;
-		let base = pageBasePath(page.finalUrl, options.scope);
-		if (entries.has(base)) base = `${base}-${shortHash(page.finalUrl)}`;
-		const files: string[] = [];
-		for (const format of formats) {
-			const content =
-				format === "markdown" ? markdownFile(page) : render(page, format);
-			if (content === undefined) continue;
-			const file = `${base}${formatExtensions[format]}`;
-			const changed = await writeIfChanged(root, file, content, directories);
-			if (changed) summary.written++;
-			else summary.unchanged++;
-			files.push(file);
+	// A run that fails or is cancelled still records what it wrote: the
+	// folder stays one DocSnap can write into again, and nothing is removed.
+	let failure: { error: unknown } | undefined;
+	try {
+		for await (const result of pages) {
+			if (!result.ok) continue;
+			const page = storedPage(result);
+			let base = pageBasePath(result.finalUrl, options.scope);
+			if (entries.has(base)) base = `${base}-${shortHash(result.finalUrl)}`;
+			const entry: IndexEntry = {
+				path: base,
+				url: page.finalUrl,
+				...(page.title ? { title: page.title } : {}),
+				contentHash: page.contentHash,
+				files: [],
+			};
+			entries.set(base, entry);
+			for (const format of formats) {
+				const content =
+					format === "markdown" ? markdownFile(page) : render(page, format);
+				if (content === undefined) continue;
+				const file = `${base}${formatExtensions[format]}`;
+				const changed = await writeIfChanged(root, file, content, directories);
+				if (changed) summary.written++;
+				else summary.unchanged++;
+				entry.files.push(file);
+			}
+			summary.pages++;
 		}
-		entries.set(base, {
-			path: base,
-			url: storedUrl(page.finalUrl),
-			...(page.title ? { title: page.title } : {}),
-			contentHash: page.contentHash,
-			files,
-		});
-		summary.pages++;
+	} catch (error) {
+		failure = { error };
 	}
-	summary.complete = (await options.complete()) && summary.pages > 0;
+	summary.complete =
+		!failure && (await options.complete()) && summary.pages > 0;
 	for (const old of previous?.pages ?? []) {
 		const current = entries.get(old.path);
 		if (current) {
@@ -152,6 +179,7 @@ export async function writeFolder(
 		`${JSON.stringify(index, null, 2)}\n`,
 		directories,
 	);
+	if (failure) throw failure.error;
 	return summary;
 }
 
@@ -177,16 +205,40 @@ export async function readFolderIndex(
 	return index;
 }
 
+// The page as a folder may keep it: every URL DocSnap records about it has
+// credential-like query values redacted, whatever the format.
+function storedPage(page: Page): Page {
+	const stored: Page = {
+		...page,
+		url: storedUrl(page.url),
+		finalUrl: storedUrl(page.finalUrl),
+		links: page.links.map(storedUrl),
+		images: page.images.map((image) => ({
+			...image,
+			url: storedUrl(image.url),
+		})),
+		redirects: page.redirects.map((hop) => ({
+			...hop,
+			from: storedUrl(hop.from),
+			to: storedUrl(hop.to),
+		})),
+	};
+	if (page.canonicalUrl) stored.canonicalUrl = storedUrl(page.canonicalUrl);
+	if (page.sourceUrl) stored.sourceUrl = storedUrl(page.sourceUrl);
+	if (page.aliases) stored.aliases = page.aliases.map(storedUrl);
+	return stored;
+}
+
 // Frontmatter names the page and its source; everything that changes on
 // every run (capture time) stays out, so an unchanged page stays unchanged.
 function markdownFile(page: Page) {
 	const fields: Array<[string, string | undefined]> = [
 		["title", page.title],
-		["url", storedUrl(page.finalUrl)],
+		["url", page.finalUrl],
 		[
 			"source_url",
 			page.sourceUrl && page.sourceUrl !== page.finalUrl
-				? storedUrl(page.sourceUrl)
+				? page.sourceUrl
 				: undefined,
 		],
 	];
@@ -257,9 +309,12 @@ async function ensureDirectory(
 }
 
 // Removes a file an earlier run wrote, then any directories it leaves empty.
+// A directory replaced by a symlink is never followed out of the folder.
 async function removeOwned(root: string, file: string) {
 	const target = resolveSafeRelativePath(root, file);
 	if (!target) return;
+	if (!(await realPathIsInside(await realpath(root), dirname(target))))
+		throw new Error(`Refusing to remove ${file} through a link out of ${root}`);
 	try {
 		const info = await lstat(target);
 		if (!info.isFile()) return;
@@ -278,6 +333,15 @@ async function removeOwned(root: string, file: string) {
 		} catch {
 			return;
 		}
+	}
+}
+
+async function isDirectoryOrMissing(root: string) {
+	try {
+		return (await stat(root)).isDirectory();
+	} catch (error) {
+		if (isNotFound(error)) return true;
+		throw error;
 	}
 }
 

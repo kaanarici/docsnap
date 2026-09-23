@@ -15,7 +15,7 @@ import { fetchText } from "../src/fetch/fetcher.ts";
 import { failed, failureKind } from "../src/fetch/result.ts";
 import { retryAtFromHeader, thrownFetchKind } from "../src/fetch/retry.ts";
 import { UnsafeUrlError } from "../src/security/url.ts";
-import { allowTestOrigin, testConfig } from "./fixtures.ts";
+import { allowTestOrigin, testSettings } from "./fixtures.ts";
 
 describe("FailureKind assignment", () => {
 	test("does not retry a malformed compressed response", async () => {
@@ -26,10 +26,7 @@ describe("FailureKind assignment", () => {
 				headers: { "content-type": "text/plain", "content-encoding": "gzip" },
 			});
 		});
-		const result = await fetchText(
-			origin,
-			testConfig("unused", { seedUrl: origin }),
-		);
+		const result = await fetchText(origin, testSettings());
 		expect(result).toMatchObject({ ok: false, failureKind: "fetch" });
 		expect(requests).toBe(1);
 	});
@@ -52,10 +49,7 @@ describe("FailureKind assignment", () => {
 						{ headers: { "content-type": "text/html" } },
 					);
 		});
-		const result = await fetchText(
-			`${origin}/0/0`,
-			testConfig("unused", { seedUrl: `${origin}/0/0` }),
-		);
+		const result = await fetchText(`${origin}/0/0`, testSettings());
 		expect(result).toMatchObject({
 			ok: false,
 			failureKind: "fetch",
@@ -78,11 +72,10 @@ describe("FailureKind assignment", () => {
 
 	test("keeps a robots-denied markdown fallback blocked over the original 404", async () => {
 		const origin = serve(() => new Response("missing", { status: 404 }));
-		const result = await fetchText(
-			`${origin}/page.md`,
-			testConfig("unused", { seedUrl: `${origin}/page.md` }),
-			{ accept: "text/markdown", gate: () => false },
-		);
+		const result = await fetchText(`${origin}/page.md`, testSettings(), {
+			accept: "text/markdown",
+			gate: () => false,
+		});
 		expect(result).toMatchObject({
 			ok: false,
 			status: 404,
@@ -151,11 +144,9 @@ describe("FailureKind assignment", () => {
 				}
 			}, 15);
 		});
-		const result = await fetchText(
-			origin,
-			testConfig("unused", { seedUrl: origin, timeoutMs: 200 }),
-			{ accept: "text/plain" },
-		);
+		const result = await fetchText(origin, testSettings({ timeoutMs: 200 }), {
+			accept: "text/plain",
+		});
 		expect(result.ok).toBe(true);
 		expect(result.body.length).toBe(40 * 8 * 1024);
 	});
@@ -165,11 +156,9 @@ describe("FailureKind assignment", () => {
 			response.writeHead(200, { "content-type": "text/plain" });
 			response.write("partial");
 		});
-		const result = await fetchText(
-			origin,
-			testConfig("unused", { seedUrl: origin, timeoutMs: 80 }),
-			{ accept: "text/plain" },
-		);
+		const result = await fetchText(origin, testSettings({ timeoutMs: 80 }), {
+			accept: "text/plain",
+		});
 		expect(result).toMatchObject({ ok: false, failureKind: "timeout" });
 		if (result.ok) return;
 		expect(result.error).toContain("no data for");
@@ -183,11 +172,9 @@ describe("FailureKind assignment", () => {
 			response.writeHead(200, { "content-type": "text/plain" });
 			response.end("second try");
 		});
-		const result = await fetchText(
-			origin,
-			testConfig("unused", { seedUrl: origin, timeoutMs: 80 }),
-			{ accept: "text/plain" },
-		);
+		const result = await fetchText(origin, testSettings({ timeoutMs: 80 }), {
+			accept: "text/plain",
+		});
 		expect(result.ok).toBe(true);
 		expect(result.body).toBe("second try");
 		expect(requests).toBe(2);
@@ -278,8 +265,7 @@ async function expectKind(
 ) {
 	const result = await fetchText(
 		url,
-		testConfig("unused", {
-			seedUrl: url,
+		testSettings({
 			maxBytes: overrides.maxBytes ?? 1024 * 1024,
 			timeoutMs: overrides.timeoutMs ?? 1_000,
 		}),
