@@ -1,9 +1,13 @@
 import { createRequire } from "node:module";
 import { errorCode } from "../core/errors.ts";
-import type { FetchedUrl } from "../core/types.ts";
+import { mediaType, sniffMediaType } from "../core/media.ts";
+import type { FetchedUrl, FetchResult } from "../core/types.ts";
 import { failedRecord, recordFromExtracted } from "./page-record.ts";
 import { titleFromMarkdown } from "./title.ts";
 
+// Converts document bytes (PDF, Office, OpenDocument, RTF, EPUB, CSV, TSV)
+// to Markdown. Bytes that are none of these fail as unsupported, named by
+// their content type.
 export async function extractDocument(input: FetchedUrl, allowPartial = false) {
 	const { result } = input;
 	const bytes = result.document;
@@ -12,12 +16,22 @@ export async function extractDocument(input: FetchedUrl, allowPartial = false) {
 	try {
 		const anydoc =
 			loadNative<typeof import("@firecrawl/anydoc")>("@firecrawl/anydoc");
+		// anydoc's CSV reader detects the delimiter, so TSV reads as CSV.
 		const format =
 			anydoc.formatFromBytes(bytes) ??
 			anydoc.formatFromPath(path) ??
-			(/^text\/csv(?:;|$)/i.test(result.contentType)
+			(/\.tsv$/i.test(path) ||
+			/^text\/(?:csv|tab-separated-values)$/.test(mediaType(result.contentType))
 				? anydoc.Format.csv
 				: null);
+		if (!format)
+			return failedRecord(
+				result,
+				input.source,
+				unsupportedError(result, bytes),
+				"unsupported",
+				input.wasSeed,
+			);
 		let markdown: string;
 		let partialWarning: string | undefined;
 		const inspector =
@@ -75,28 +89,41 @@ export async function extractDocument(input: FetchedUrl, allowPartial = false) {
 		} else {
 			markdown = await anydoc.toMarkdownBytes(bytes, format);
 		}
-		const record = recordFromExtracted(
+		return recordFromExtracted(
 			input,
 			{
 				markdown,
 				extractor: "markdown",
 				engine: format === anydoc.Format.pdf ? "pdf-inspector" : "anydoc",
 				title: titleFromMarkdown(markdown, path.replace(/\.[^./]+$/, "")),
+				...(partialWarning ? { warnings: [partialWarning] } : {}),
 			},
-			"binary",
+			format === anydoc.Format.csv ? "data" : "binary",
 		);
-		if (record.ok && partialWarning) record.qualityReasons.push(partialWarning);
-		return record;
 	} catch (error) {
 		const failure = error instanceof Error ? error : new Error(String(error));
+		const code = errorCode(failure);
 		return failedRecord(
 			result,
 			input.source,
 			documentError(failure, path),
-			errorCode(failure) === "resourceLimit" ? "too_large" : "extract",
+			code === "resourceLimit"
+				? "too_large"
+				: code === "unsupported" && !/\.pdf$/i.test(path)
+					? "unsupported"
+					: "extract",
 			input.wasSeed,
 		);
 	}
+}
+
+// Names what the bytes are, by header and by signature when they disagree.
+function unsupportedError(result: FetchResult, bytes: Uint8Array) {
+	const declared = mediaType(result.contentType) || "none";
+	const sniffed = sniffMediaType(bytes);
+	return sniffed && sniffed !== declared
+		? `unsupported content type: ${declared} (bytes are ${sniffed})`
+		: `unsupported content type: ${declared}`;
 }
 
 async function loadPdfInspector() {

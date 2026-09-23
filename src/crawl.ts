@@ -137,6 +137,7 @@ async function* run(
 			chrome,
 			...(item.wasSeed ? {} : { gate }),
 			filters: settings,
+			extraction: { purpose: "crawl" },
 		}).then((inspection) => ({ id, item, inspection }));
 		active.set(id, { origin: originOf(item), task });
 	};

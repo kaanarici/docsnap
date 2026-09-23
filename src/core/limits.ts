@@ -2,3 +2,6 @@
 export const maxLinksPerPage = 2_000;
 export const defaultCrawlMax = 10_000;
 export const maxCrawlPages = 100_000;
+// The largest data source (JSON, YAML, XML...) whose parsed value a page
+// carries as data. Bigger sources keep only their Markdown.
+export const maxDataChars = 4 * 1024 * 1024;

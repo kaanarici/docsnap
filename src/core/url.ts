@@ -52,7 +52,7 @@ export function looksLikeSpecificContentUrl(raw: string): boolean {
 }
 
 export function isDocumentPath(path: string) {
-	return /\.(?:doc|docx|docm|ppt|pps|pot|pptx|pptm|ppsx|ppsm|xls|xlsx|xlsm|xlsb|odt|ods|odp|rtf|epub|csv|pdf)$/i.test(
+	return /\.(?:doc|docx|docm|ppt|pps|pot|pptx|pptm|ppsx|ppsm|xls|xlsx|xlsm|xlsb|odt|ods|odp|rtf|epub|csv|tsv|pdf)$/i.test(
 		path,
 	);
 }

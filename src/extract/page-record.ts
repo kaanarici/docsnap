@@ -39,6 +39,11 @@ export type ExtractedBody = {
 	plugin?: string;
 	jsonLd?: unknown[];
 	data?: unknown;
+	// DocSnap wrote the Markdown itself from a structured source such as a
+	// data file. Page-chrome cleanup could only damage it, and prose-quality
+	// heuristics do not describe it.
+	generated?: true;
+	warnings?: string[];
 };
 
 export function recordFromExtracted(
@@ -47,9 +52,10 @@ export function recordFromExtracted(
 	kind: PageKind,
 ): PageRecord {
 	const { result, source, wasSeed } = input;
-	const cleaned = extracted.selection
-		? extracted.markdown.trim()
-		: cleanMarkdown(extracted.markdown);
+	const cleaned =
+		extracted.selection || extracted.generated
+			? extracted.markdown.trim()
+			: cleanMarkdown(extracted.markdown);
 	const title = titleFromContent(cleaned, extracted.title);
 	const markdown = annotateHeadings(cleaned, extracted.headingIds);
 	const shell = kind === "app-shell";
@@ -57,21 +63,26 @@ export function recordFromExtracted(
 	const fail = (error: string, failureKind: FailureKind) =>
 		failedRecord(result, source, error, failureKind, wasSeed);
 	if (!markdown) return fail(emptyError, shell ? "app_shell" : "empty");
-	const reportedNotFound = reportedNotFoundError(markdown, title);
-	if (reportedNotFound) {
-		return fail(reportedNotFound, "not_found");
+	// Error and gate pages are HTML; a data file or feed that mentions a
+	// paywall is still data.
+	if (!extracted.generated) {
+		const reportedNotFound = reportedNotFoundError(markdown, title);
+		if (reportedNotFound) {
+			return fail(reportedNotFound, "not_found");
+		}
+		const blocked = blockedAccessError(markdown, title, result.body);
+		if (blocked) {
+			return fail(blocked, "blocked");
+		}
+		if (isLanguageSelector(result.finalUrl, result.body)) {
+			return fail("language selector without article content", "empty");
+		}
 	}
-	const blocked = blockedAccessError(markdown, title, result.body);
-	if (blocked) {
-		return fail(blocked, "blocked");
-	}
-	if (isLanguageSelector(result.finalUrl, result.body)) {
-		return fail("language selector without article content", "empty");
-	}
-	const quality = qualityReasons(markdown, title);
+	const quality = extracted.generated ? [] : qualityReasons(markdown, title);
 	if (extracted.truncated) {
 		quality.push("truncated extraction");
 	}
+	if (extracted.warnings) quality.push(...extracted.warnings);
 	const { links, truncated: linksTruncated } = markdownPublicLinks(
 		markdown,
 		result.finalUrl,

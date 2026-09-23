@@ -62,6 +62,8 @@ const failureKinds = [
 	"timeout",
 	"too_large",
 	"unsafe_url",
+	// A type DocSnap does not read, such as audio, video, or an archive.
+	"unsupported",
 ] as const;
 
 export type FailureKind = (typeof failureKinds)[number];
@@ -116,6 +118,8 @@ type FetchBase = {
 	status: number;
 	contentType: string;
 	body: string;
+	// The bytes of a binary response (a document, an image, or media DocSnap
+	// refuses), which is never decoded into body.
 	document?: Uint8Array;
 	// SHA-256 of the document bytes, or of the decoded text for text pages.
 	sourceHash?: string;
@@ -205,7 +209,8 @@ export type PageSuccess = PageBase & {
 	selection?: FragmentSelection;
 	// Structured data the page publishes as JSON-LD.
 	jsonLd?: unknown[];
-	// Structured data a plugin extracted.
+	// Structured data the source carries: parsed JSON, YAML, TOML, or XML,
+	// or what a plugin extracted.
 	data?: unknown;
 };
 
