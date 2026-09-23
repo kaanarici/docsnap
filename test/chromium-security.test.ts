@@ -13,6 +13,10 @@ type Call = {
 	params: JsonObject;
 };
 
+// A render settles, scrolls, and waits for a quiet network: about a second
+// even against a fake view.
+const rendering = () => testSettings({ timeoutMs: 5_000 });
+
 class FakeView implements BrowserView {
 	closed = false;
 	readonly calls: Call[] = [];
@@ -129,12 +133,7 @@ test("intercepts browser networking before navigation", async () => {
 test("clears browser state before reusing the view", async () => {
 	const url = "https://docs.example.com/guide";
 	const view = new FakeView(url);
-	// A render settles, scrolls, and waits for a quiet network: over a second
-	// even against a fake view.
-	const renderer = new ChromiumRenderer(
-		view,
-		testSettings({ timeoutMs: 5_000 }),
-	);
+	const renderer = new ChromiumRenderer(view, rendering());
 	try {
 		for (let attempt = 0; attempt < 2; attempt++) {
 			const result = await renderer.renderPage(
@@ -209,7 +208,7 @@ test("stores the rendered final URL without userinfo or hash", async () => {
 	const view = new FakeView(
 		"https://user:secret@docs.example.com/guide#section",
 	);
-	const renderer = new ChromiumRenderer(view, testSettings());
+	const renderer = new ChromiumRenderer(view, rendering());
 	try {
 		const result = await renderer.renderPage(
 			okFetch(
@@ -228,7 +227,7 @@ test("stores the rendered final URL without userinfo or hash", async () => {
 
 test("rejects a rendered final URL that is not public HTTP", async () => {
 	const view = new FakeView("http://127.0.0.1/guide");
-	const renderer = new ChromiumRenderer(view, testSettings());
+	const renderer = new ChromiumRenderer(view, rendering());
 	try {
 		const result = await renderer.renderPage(
 			okFetch(
@@ -248,7 +247,7 @@ test("rejects a rendered final URL that is not public HTTP", async () => {
 
 test("labels rendered HTTP error documents with an explicit FailureKind", async () => {
 	const view = new FakeView("https://docs.example.com/missing");
-	const renderer = new ChromiumRenderer(view, testSettings());
+	const renderer = new ChromiumRenderer(view, rendering());
 	try {
 		const result = await renderer.renderPage(
 			okFetch(

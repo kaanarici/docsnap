@@ -144,7 +144,7 @@ describe("archive", () => {
 
 		const versions = await history(`${origin}/docs/a`, { repo: repoDir });
 		expect(versions.path).toBe(
-			join("127.0.0.1_" + new URL(origin).port, "docs", "a.md"),
+			join(`127.0.0.1_${new URL(origin).port}`, "docs", "a.md"),
 		);
 		expect(versions.entries.map((entry) => entry.commit)).toEqual([
 			second.commit!,
