@@ -47,9 +47,8 @@ const xmlExtensions = new Set(
 // The document roots that make XML a feed: RSS 2.0, Atom, and RSS 1.0.
 const feedRoots = /^(?:[\w.-]+:)?(?:rss|feed)$|^rdf:RDF$/;
 
-// A text response's format. Plain text is JSON only if it parses as one
-// value, and that value comes along so that reading it is not a second
-// parse.
+// A text response's format. Plain text is JSON only if it parses, and the
+// parsed value comes along so that the JSON is not parsed twice.
 export type DetectedFormat = { format: SourceFormat; json?: unknown };
 
 export function sourceFormat(result: FetchResult): DetectedFormat {
