@@ -22,10 +22,9 @@ import {
 import { failed, filteredNonPageResult } from "../fetch/result.ts";
 import {
 	type ChromeSession,
-	chromeStopped,
 	needsChrome,
 	renderChromePage,
-	skipChrome,
+	renderRecovered,
 } from "../render/session.ts";
 import type { CaptureRequest } from "../render/snapshot.ts";
 import type { Inspection } from "./page.ts";
@@ -57,11 +56,6 @@ export async function inspect(
 ): Promise<Inspection> {
 	const source = await fetchSource(item, settings, context);
 	if ("reused" in source) return source.reused;
-	const input: FetchedUrl = {
-		source: item.source,
-		...(item.wasSeed ? { wasSeed: true as const } : {}),
-		result: admitted(source.result, item.wasSeed === true, context),
-	};
 	const extraction: ExtractionOptions = {
 		...context.extraction,
 		ocr: settings.ocr,
@@ -71,17 +65,28 @@ export async function inspect(
 			context: pluginContext(settings, context.gate),
 		},
 	};
-	const inspection = await extractRecovering(
-		input,
+	const read = await extractRecovering(
+		{
+			source: item.source,
+			...(item.wasSeed ? { wasSeed: true as const } : {}),
+			result: admitted(source.result, item.wasSeed === true, context),
+		},
 		item,
 		settings,
 		context,
 		extraction,
 	);
-	if (inspection.reused) return inspection;
-	if (input.result.ok) inspection.contentType = input.result.contentType;
-	await renderAsked(inspection, input, settings, context, extraction);
-	return inspection;
+	if (read.inspection.reused) return read.inspection;
+	const { result } = read.input;
+	return renderAsked(
+		result.ok
+			? { ...read.inspection, contentType: result.contentType }
+			: read.inspection,
+		read.input,
+		settings,
+		context,
+		extraction,
+	);
 }
 
 // What discovery fetched, or a fresh fetch. With a cache the fetch is
@@ -108,19 +113,23 @@ async function fetchSource(
 // Extracts the page. A negotiated Markdown export that is empty is read
 // again as HTML, and a page that is still unreadable through its Markdown
 // alternate. A source a crawl read before, byte for byte, comes back from
-// its cache instead.
+// its cache instead. Returns the input the page was finally read from.
 async function extractRecovering(
-	input: FetchedUrl,
+	first: FetchedUrl,
 	item: DiscoveredUrl,
 	settings: Settings,
 	context: InspectContext,
 	extraction: ExtractionOptions,
-): Promise<Inspection> {
+): Promise<{ inspection: Inspection; input: FetchedUrl }> {
 	const { cache, gate } = context;
-	const read = async () =>
-		(cache && (await identical(cache, input.result, item))) ??
-		(await extractInput(input, extraction));
-	let inspection = await read();
+	const read = async (input: FetchedUrl) => ({
+		input,
+		inspection:
+			(cache && (await identical(cache, input.result, item))) ??
+			(await extractInput(input, extraction)),
+	});
+	let current = await read(first);
+	const { inspection, input } = current;
 	if (
 		!inspection.reused &&
 		!inspection.record.ok &&
@@ -130,37 +139,33 @@ async function extractRecovering(
 		// A site's Markdown export can be empty where its HTML page is not
 		// (Next.js versioned docs export only frontmatter).
 		const html = await fetchText(input.result.url, settings, { gate });
-		if (html.ok && !isMarkdownLike(html)) {
-			input.result = admitted(html, item.wasSeed === true, context);
-			inspection = await read();
-		}
+		if (html.ok && !isMarkdownLike(html))
+			current = await read({
+				...input,
+				result: admitted(html, item.wasSeed === true, context),
+			});
 	}
-	const { record } = inspection;
+	const { record } = current.inspection;
+	const { result } = current.input;
 	if (
 		!record.ok &&
 		(record.failureKind === "app_shell" || record.failureKind === "empty") &&
-		input.result.ok &&
+		result.ok &&
 		!settings.preferMarkdown &&
 		extraction.fragment === undefined
 	) {
 		// An unreadable page may still publish its content as Markdown, next
 		// to where it landed: a listed page.md that 404s can fall back to
 		// page/, whose own page.md exists.
-		const alternate = await fetchCandidate(
-			{ url: input.result.finalUrl },
-			settings,
-			{
-				gate,
-				alternateGate: context.alternateGate ?? gate,
-				fallback: input.result,
-			},
-		);
-		if (alternate !== input.result) {
-			input.result = alternate;
-			inspection = await read();
-		}
+		const alternate = await fetchCandidate({ url: result.finalUrl }, settings, {
+			gate,
+			alternateGate: context.alternateGate ?? gate,
+			fallback: result,
+		});
+		if (alternate !== result)
+			current = await read({ ...current.input, result: alternate });
 	}
-	return inspection;
+	return current;
 }
 
 // Chrome reads pages only when asked to (auto: app shells; always: every
@@ -172,7 +177,7 @@ async function renderAsked(
 	settings: Settings,
 	context: InspectContext,
 	extraction: ExtractionOptions,
-) {
+): Promise<Inspection> {
 	const wantsCapture = Boolean(
 		context.capture?.screenshot || context.capture?.pdf,
 	);
@@ -180,29 +185,120 @@ async function renderAsked(
 		input.result.ok &&
 		!input.result.document &&
 		/html/i.test(input.result.contentType);
+	let rendered: Rendered = { inspection };
 	if (
 		renderable &&
 		(wantsCapture ||
 			settings.render === "always" ||
 			(settings.render === "auto" && needsChrome(inspection.record)))
-	) {
-		await renderInto(inspection, input, settings, context, extraction);
-	}
-	if (context.keepRaw && input.result.ok)
-		inspection.raw ??= input.result.document ?? input.result.body;
-	if (!wantsCapture) return;
+	)
+		rendered = await render(inspection, input, settings, context, extraction);
+	let result = rendered.inspection;
+	if (context.keepRaw && input.result.ok && result.raw === undefined)
+		result = { ...result, raw: input.result.document ?? input.result.body };
+	if (!wantsCapture) return result;
 	const reason =
-		inspection.captureError ??
+		rendered.captureFailure ??
 		(!renderable
 			? "the page is not HTML"
 			: context.chrome.unavailable
 				? `Chrome unavailable: ${context.chrome.unavailable}`
 				: "the Chrome render was skipped");
-	for (const kind of ["screenshot", "pdf"] as const)
-		if (context.capture?.[kind] && !inspection.capture?.[kind]) {
-			inspection.captureErrors ??= {};
-			inspection.captureErrors[kind] = reason;
-		}
+	const missing = (["screenshot", "pdf"] as const).filter(
+		(kind) => context.capture?.[kind] && !result.capture?.[kind],
+	);
+	return missing.length
+		? {
+				...result,
+				captureErrors: Object.fromEntries(
+					missing.map((kind) => [kind, reason]),
+				),
+			}
+		: result;
+}
+
+// What a Chrome render made of a page, and why a capture failed if the
+// render did.
+type Rendered = { inspection: Inspection; captureFailure?: string };
+
+// The page as Chrome rendered it, when the render gives it something to
+// read; otherwise the page as it was, with what the render said.
+async function render(
+	inspection: Inspection,
+	input: FetchedUrl,
+	settings: Settings,
+	context: InspectContext,
+	extraction: ExtractionOptions,
+): Promise<Rendered> {
+	const { chrome } = context;
+	const rendered = await renderChromePage(
+		chrome,
+		input,
+		settings,
+		context.capture,
+	);
+	if (!rendered) return { inspection };
+	if (!rendered.ok) {
+		const error = rendered.error.slice(0, 300);
+		const { record } = inspection;
+		return {
+			inspection: record.ok
+				? inspection
+				: {
+						...inspection,
+						record: {
+							...record,
+							error: `client render: ${error}`,
+							...(rendered.kind === "timeout"
+								? { failureKind: "timeout" as const }
+								: {}),
+						},
+					},
+			...(context.capture
+				? { captureFailure: `Chrome render failed: ${error}` }
+				: {}),
+		};
+	}
+	const captured = rendered.capture
+		? { ...inspection, capture: rendered.capture }
+		: inspection;
+	const page: FetchedUrl = {
+		...input,
+		result: admitted(rendered.result, input.wasSeed === true, context),
+	};
+	const read = await extractInput(page, extraction);
+	renderRecovered(chrome, read.record.ok);
+	if (!read.record.ok)
+		return {
+			inspection:
+				!page.result.ok || extraction.fragment !== undefined
+					? { ...captured, record: read.record }
+					: captured,
+		};
+	const links = [
+		...new Set([
+			...inspection.resources.links,
+			...(inspection.resources.next ? [inspection.resources.next] : []),
+			...read.resources.links,
+		]),
+	];
+	return {
+		inspection: {
+			...captured,
+			record: { ...read.record, byteSource: "chrome" },
+			resources: {
+				...read.resources,
+				links: links.slice(0, maxLinksPerPage),
+				truncated:
+					inspection.resources.truncated ||
+					read.resources.truncated ||
+					links.length > maxLinksPerPage,
+			},
+			...(context.keepRaw && rendered.result.ok
+				? { raw: rendered.result.body }
+				: {}),
+		},
+	};
 }
 
 // The result, unless the crawl's path filters exclude where it landed.
@@ -229,81 +325,6 @@ async function extractInput(
 		extraction,
 	);
 	return { record, resources };
-}
-
-async function renderInto(
-	inspection: Inspection,
-	input: FetchedUrl,
-	settings: Settings,
-	context: InspectContext,
-	extraction: ExtractionOptions,
-) {
-	const { chrome } = context;
-	if (chromeStopped(chrome)) {
-		skipChrome(
-			chrome,
-			1,
-			chrome.unavailable ? undefined : (chrome.stopReason ?? "no_recovery"),
-		);
-		return;
-	}
-	const rendered = await renderChromePage(
-		chrome,
-		input,
-		settings,
-		context.capture,
-	);
-	if (!rendered) {
-		skipChrome(chrome, 1);
-		return;
-	}
-	if (!rendered.ok) {
-		chrome.failed++;
-		chrome.misses++;
-		if (context.capture)
-			inspection.captureError = `Chrome render failed: ${rendered.error.slice(0, 300)}`;
-		if (!inspection.record.ok) {
-			inspection.record.error = `client render: ${rendered.error.slice(0, 300)}`;
-			if (rendered.kind === "timeout")
-				inspection.record.failureKind = "timeout";
-		}
-		return;
-	}
-	chrome.rendered++;
-	if (rendered.capture) inspection.capture = rendered.capture;
-	const page: FetchedUrl = {
-		...input,
-		result: admitted(rendered.result, input.wasSeed === true, context),
-	};
-	const renderedInspection = await extractInput(page, extraction);
-	const record = renderedInspection.record;
-	if (!record.ok) {
-		chrome.misses++;
-		if (!page.result.ok || extraction.fragment !== undefined)
-			inspection.record = record;
-		return;
-	}
-	chrome.recovered++;
-	chrome.misses = 0;
-	record.byteSource = "chrome";
-	const links = [
-		...new Set([
-			...inspection.resources.links,
-			...(inspection.resources.next ? [inspection.resources.next] : []),
-			...renderedInspection.resources.links,
-		]),
-	];
-	inspection.resources = {
-		...renderedInspection.resources,
-		links: links.slice(0, maxLinksPerPage),
-		truncated:
-			inspection.resources.truncated ||
-			renderedInspection.resources.truncated ||
-			links.length > maxLinksPerPage,
-	};
-	inspection.record = record;
-	if (context.keepRaw && rendered.result.ok)
-		inspection.raw = rendered.result.body;
 }
 
 // A discovered page that redirected outside the crawl's path filters, or to

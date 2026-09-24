@@ -17,8 +17,6 @@ export type Inspection = {
 	resources: PageResources;
 	raw?: string | Uint8Array;
 	capture?: RenderCapture;
-	// Why the Chrome render behind a requested capture failed.
-	captureError?: string;
 	// Why each requested capture is missing.
 	captureErrors?: Partial<Record<CaptureKind, string>>;
 	// The page, whole from the cache: its server said it had not changed,

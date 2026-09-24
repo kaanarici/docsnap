@@ -111,19 +111,31 @@ export function renderChromePage(
 	return rendered;
 }
 
+// Renders the page, or skips it once Chrome has stopped, is unavailable, or
+// is out of time; a skip is counted.
 async function renderNow(
 	session: ChromeSession,
 	input: FetchedUrl,
 	settings: Settings,
 	capture?: CaptureRequest,
 ): Promise<ChromiumRenderResult | undefined> {
-	const remainingMs = session.budgetMs - session.renderMs;
-	if (remainingMs <= 0) {
-		session.truncated = true;
-		session.stopReason = "budget";
+	if (chromeStopped(session)) {
+		skipChrome(
+			session,
+			1,
+			session.unavailable ? undefined : (session.stopReason ?? "no_recovery"),
+		);
 		return;
 	}
-	if (!(await ensureChrome(session, settings)) || !session.browser) return;
+	const remainingMs = session.budgetMs - session.renderMs;
+	if (remainingMs <= 0) {
+		skipChrome(session, 1, "budget");
+		return;
+	}
+	if (!(await ensureChrome(session, settings)) || !session.browser) {
+		skipChrome(session, 1);
+		return;
+	}
 	session.attempted++;
 	const limitMs = capture
 		? Math.max(settings.timeoutMs, captureRenderMs)
@@ -136,7 +148,21 @@ async function renderNow(
 	});
 	session.renderMs += rendered.metrics.renderMs;
 	session.truncated ||= rendered.metrics.truncated;
+	if (rendered.ok) session.rendered++;
+	else {
+		session.failed++;
+		session.misses++;
+	}
 	return rendered;
+}
+
+// Whether a render gave its page something to read. Renders that recover
+// nothing, one after another, stop Chrome for the rest of the run.
+export function renderRecovered(session: ChromeSession, recovered: boolean) {
+	if (recovered) {
+		session.recovered++;
+		session.misses = 0;
+	} else session.misses++;
 }
 
 export function chromeSummary(
