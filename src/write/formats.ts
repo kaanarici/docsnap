@@ -67,7 +67,11 @@ export function formatPage(
 		case "links":
 			return lines(page.links);
 		case "images":
-			return lines(page.images.map((image) => `${image.url}\t${image.alt}`));
+			return lines(
+				page.images.map(
+					(image) => `${tsvField(image.url)}\t${tsvField(image.alt)}`,
+				),
+			);
 		case "tables": {
 			const tables = markdownTables(page.markdown);
 			return tables.length ? `${JSON.stringify(tables, null, 2)}\n` : undefined;
@@ -272,6 +276,13 @@ function csv(rows: string[][]): string {
 		.map((row) => row.map(csvCell).join(","))
 		.join("\n")
 		.concat("\n");
+}
+
+// A tab-separated field: one line with no tab of its own, and like a CSV
+// cell, never a formula.
+function tsvField(value: string) {
+	const field = value.replace(/[\t\r\n]+/g, " ");
+	return isFormula(field) ? `'${field}` : field;
 }
 
 // A cell a spreadsheet would run as a formula gets a leading ', which makes

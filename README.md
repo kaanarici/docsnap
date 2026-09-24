@@ -88,7 +88,8 @@ work wherever the Markdown is read.
 
 One format prints to stdout, and binary output only to a pipe. `-o` with
 a file name (`learn.png`) writes one format to that file; any other `-o` is
-a directory that gets a file per format, named after the page.
+a directory that gets a file per format, named after the URL you asked for
+(a redirect never picks the file name).
 Screenshots, PDFs, and several formats need `-o`. `read` checks the path
 (see Safety) before it fetches anything.
 
@@ -289,7 +290,9 @@ as such. Its user agent names DocSnap, and `--user-agent` can change it.
   symlink at the file's own path. A folder of output (a crawl, or the
   directory `read -o` writes into) is never your home directory or one of
   its standard folders, the file system root, or a temporary root, though a
-  single file may go straight into your home directory or its folders.
+  single file may go straight into your home directory, its folders, or a
+  shared directory such as `/tmp` whose sticky bit keeps others from
+  replacing it.
 - HTML output keeps a page's markup but no scripts, event handlers, frames,
   or forms, and its links point only at web or mail addresses; a policy in
   the file forbids scripts in any browser that opens it.

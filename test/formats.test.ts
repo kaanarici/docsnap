@@ -232,6 +232,23 @@ describe("formats", () => {
 		expect(formatPage(testPage(), "links")).toBe("");
 	});
 
+	test("an image's alt text stays one field, and never a formula", () => {
+		const hostile: Page = {
+			...page,
+			images: [
+				{
+					url: "https://docs.example.com/a.png",
+					alt: "two\tfields\nand a row",
+				},
+				{ url: "https://docs.example.com/b.png", alt: "=HYPERLINK(1)" },
+			],
+		};
+		expect(formatPage(hostile, "images")).toBe(
+			"https://docs.example.com/a.png\ttwo fields and a row\n" +
+				"https://docs.example.com/b.png\t'=HYPERLINK(1)\n",
+		);
+	});
+
 	test("raw and captures pass through the bytes read returned", () => {
 		const png = new Uint8Array([137, 80, 78, 71]);
 		const pdf = new Uint8Array([37, 80, 68, 70]);
