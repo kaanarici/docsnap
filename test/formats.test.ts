@@ -187,10 +187,15 @@ describe("formats", () => {
 				'-1+HYPERLINK("https://evil.example/", "x")',
 				`"'-1+HYPERLINK(""https://evil.example/"", ""x"")"`,
 			],
+			// Full-width forms, which some locales run too.
+			["＝1+1", "'＝1+1"],
+			["＠SUM(A1)", "'＠SUM(A1)"],
+			["－cmd", "'－cmd"],
 			["-5", "-5"],
 			["-0.5", "-0.5"],
 			["-.5", "-.5"],
 			["-1,234.5", '"-1,234.5"'],
+			["-1\u00a0234,5", '"-1\u00a0234,5"'],
 			["-2.5e-3", "-2.5e-3"],
 			["-5%", "-5%"],
 			["+1 555 010 0199", "+1 555 010 0199"],
@@ -206,6 +211,30 @@ describe("formats", () => {
 		);
 		expect(formatPage(table, "csv")).toBe(
 			["Cell", ...cells.map(([, csv]) => csv), ""].join("\n"),
+		);
+	});
+
+	test("csv gives no formula to a spreadsheet that splits rows at semicolons", () => {
+		const table = testPage(
+			undefined,
+			[
+				"| A | B |",
+				"| - | - |",
+				'| x;=HYPERLINK("https://evil.example/") | b |',
+				// Split at ;, the row reads -1,2+HYPERLINK(...): a formula
+				// where the comma is the decimal mark.
+				'| x;-1 | 2+HYPERLINK("https://evil.example/") |',
+				"| a;b | -1;-5 |",
+			].join("\n"),
+		);
+		expect(formatPage(table, "csv")).toBe(
+			[
+				"A,B",
+				`"x;'=HYPERLINK(""https://evil.example/"")",b`,
+				`x;'-1,"2+HYPERLINK(""https://evil.example/"")"`,
+				"a;b,'-1;-5",
+				"",
+			].join("\n"),
 		);
 	});
 

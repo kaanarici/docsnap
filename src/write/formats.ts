@@ -265,7 +265,7 @@ function lines(values: readonly string[]) {
 
 function csv(rows: string[][]): string {
 	return rows
-		.map((row) => row.map(csvCell).join(","))
+		.map((row) => safeSemicolons(row.map(csvCell).join(",")))
 		.join("\n")
 		.concat("\n");
 }
@@ -277,17 +277,27 @@ function csvCell(value: string) {
 	return /[",\n\r]/.test(cell) ? `"${cell.replaceAll('"', '""')}"` : cell;
 }
 
-// After OWASP's advice on CSV injection: a cell that starts with =, @, a
-// tab, a carriage return, or a line feed is a formula, and so is one that
-// starts with a sign, unless the whole cell is a number or a phone number,
-// or the sign alone. A sign and a digit are not enough: -1+HYPERLINK(...)
-// is a formula too.
-function isFormula(cell: string) {
-	return (
-		/^[=@\t\r\n]/.test(cell) ||
-		(/^[+-][\s\S]/.test(cell) && !signedNumber.test(cell))
+// Where a comma is the decimal mark, Excel splits a CSV row at each ;
+// instead, quotes or not, so a cell starts after every ; in the row, and
+// runs on into the cells that follow. One that would be a formula gets a '
+// as well.
+function safeSemicolons(row: string) {
+	return row.replace(/;(?=([^;]*))/g, (_, cell: string) =>
+		isFormula(cell.replace(/^"+/, "")) ? ";'" : ";",
 	);
 }
 
-// -5, -0.5, -.5, -1,234.5, -2.5e-3, -5%, +1 (555) 010-0199.
-const signedNumber = /^[+-]\.?\d[\d .,()-]*(?:e[+-]?\d+)?%?$/i;
+// After OWASP's advice on CSV injection: a cell that starts with = or @
+// (or their full-width forms), a tab, a carriage return, or a line feed is
+// a formula, and so is one that starts with a sign, unless the whole cell
+// is a number or a phone number, or the sign alone. A sign and a digit are
+// not enough: -1+HYPERLINK(...) is a formula too.
+function isFormula(cell: string) {
+	return (
+		/^[=@\t\r\n＝＠]/.test(cell) ||
+		(/^[+\-＋－][\s\S]/.test(cell) && !signedNumber.test(cell))
+	);
+}
+
+// -5, -0.5, -.5, -1,234.5, -1 234,5, -2.5e-3, -5%, +1 (555) 010-0199.
+const signedNumber = /^[+-]\.?\d[\d .,()  -]*(?:e[+-]?\d+)?%?$/i;
