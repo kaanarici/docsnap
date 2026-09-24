@@ -214,9 +214,12 @@ describe("crawl", () => {
 
 	test("yields the same pages however responses are timed", async () => {
 		const total = 30;
+		// Each run answers its pages in a different order: the second run
+		// delays the pages the first answered fastest.
+		let delay = (path: string) => path.length % 20;
 		const { origin } = serve(async (path) => {
 			if (path === "/robots.txt") return robotsOpen();
-			await Bun.sleep(Math.floor(Math.random() * 20));
+			await Bun.sleep(delay(path));
 			if (path === "/docs/")
 				return docPage(
 					"Docs",
@@ -237,6 +240,7 @@ describe("crawl", () => {
 		const second = join(await tempDir("crawl-timing-b"), "folder");
 		const options = { max: 8, concurrency: 4 };
 		const a = await crawlInto(first, `${origin}/docs/`, options);
+		delay = (path) => 19 - (path.length % 20);
 		const b = await crawlInto(second, `${origin}/docs/`, options);
 		expect(a.folder.pages).toBe(8);
 		expect(b.folder.pages).toBe(8);

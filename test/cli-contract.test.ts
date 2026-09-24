@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, onTestFinished, test } from "bun:test";
 import { readdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parseArgs } from "../src/command/args.ts";
@@ -458,13 +458,16 @@ test("crawl without -o prints one JSON page per line and its summary on stderr",
 });
 
 test("cancels a crawl with one structured failure and a folder it can reuse", async () => {
-	let requestSeen = false;
+	const requested = Promise.withResolvers<void>();
+	// The slow page answers only once the test is over.
+	const answer = Promise.withResolvers<void>();
+	onTestFinished(() => answer.resolve());
 	const site = docsServer(async (path) => {
 		if (path === "/docs/")
 			return docsPage("Docs", '<a href="/docs/slow">Slow</a>');
 		if (path === "/docs/slow") {
-			requestSeen = true;
-			await Bun.sleep(2_000);
+			requested.resolve();
+			await answer.promise;
 			return docsPage("Slow");
 		}
 		return undefined;
@@ -475,7 +478,7 @@ test("cancels a crawl with one structured failure and a folder it can reuse", as
 		{ env: site.env, stdout: "pipe", stderr: "pipe" },
 	);
 	try {
-		while (!requestSeen) await Bun.sleep(5);
+		await requested.promise;
 		child.kill("SIGTERM");
 		const [exitCode, stdout, stderr] = await Promise.all([
 			child.exited,

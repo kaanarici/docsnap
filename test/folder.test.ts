@@ -520,7 +520,10 @@ describe("folder commits", () => {
 		const held = new Promise<void>((resolve) => {
 			release = resolve;
 		});
+		// The folder asks for its pages only once it holds the lock.
+		const locked = Promise.withResolvers<void>();
 		async function* slow(): AsyncGenerator<ReadResult> {
+			locked.resolve();
 			yield page("guide");
 			await held;
 		}
@@ -529,7 +532,7 @@ describe("folder commits", () => {
 			scope: "/docs/",
 			complete: async () => true,
 		});
-		await Bun.sleep(50);
+		await locked.promise;
 		await expect(write(dir, [page("a")])).rejects.toThrow(
 			"is in use by another DocSnap run",
 		);
