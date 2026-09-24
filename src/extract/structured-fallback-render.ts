@@ -207,11 +207,7 @@ export function isCodeContainer(element: Element) {
 	);
 }
 
-export function codeBlockFromText(
-	value: string,
-	language = "",
-	budget?: VisitBudget,
-) {
+function codeBlockFromText(value: string, language = "", budget?: VisitBudget) {
 	if (value.length >= maxCodeChars) markTruncated(budget);
 	let body = stripLineNumberGutter(value.slice(0, maxCodeChars));
 	const stripPresentation =

@@ -12,7 +12,7 @@ export function identityKeys(input: IdentityInput): string[] {
 	return [...keys.exact, ...keys.route];
 }
 
-export function identityKeyGroups(input: IdentityInput) {
+function identityKeyGroups(input: IdentityInput) {
 	const exact: string[] = [];
 	const route: string[] = [];
 	for (const raw of identityUrls(input)) {
@@ -24,7 +24,7 @@ export function identityKeyGroups(input: IdentityInput) {
 	return { exact: unique(exact), route: unique(route) };
 }
 
-export function identityUrls(input: IdentityInput): string[] {
+function identityUrls(input: IdentityInput): string[] {
 	const primary = [input.url, input.finalUrl, ...(input.aliases ?? [])].filter(
 		(value): value is string => Boolean(value),
 	);

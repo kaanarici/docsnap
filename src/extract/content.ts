@@ -107,7 +107,7 @@ export function sourceFormat(result: FetchResult): DetectedFormat {
 
 // The name of an XML document's root element, past the declaration,
 // comments, processing instructions, and doctype.
-export function xmlRoot(text: string): string | undefined {
+function xmlRoot(text: string): string | undefined {
 	const skip =
 		/^(?:\uFEFF|\s+|<\?[\s\S]*?\?>|<!--[\s\S]*?-->|<!DOCTYPE(?:[^[>]|\[[\s\S]*?\])*>)/i;
 	let rest = text.slice(0, 16_384);

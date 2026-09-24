@@ -12,7 +12,7 @@ export function orderByTopic(items: string[], seed: string, scope: string) {
 		.map(({ item }) => item);
 }
 
-export function topicScore(raw: string, seed: string, scope: string) {
+function topicScore(raw: string, seed: string, scope: string) {
 	try {
 		const url = new URL(raw);
 		const base = new URL(seed);

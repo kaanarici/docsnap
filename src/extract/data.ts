@@ -199,7 +199,7 @@ function recordRows(value: unknown): string[][] | undefined {
 
 // A GFM table whose cells read back as the text that went in: newlines
 // become spaces and every character Markdown would interpret is escaped.
-export function markdownTable(rows: string[][]) {
+function markdownTable(rows: string[][]) {
 	const line = (cells: string[]) =>
 		`| ${cells.map((cell) => tableCell(cell)).join(" | ")} |`;
 	const [header = [], ...body] = rows;

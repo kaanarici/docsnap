@@ -112,7 +112,7 @@ function renderMode(value: unknown): RenderMode {
 	return mode;
 }
 
-export function positiveInteger(
+function positiveInteger(
 	value: number,
 	name: string,
 	max = Number.MAX_SAFE_INTEGER,

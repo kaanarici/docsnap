@@ -18,7 +18,7 @@ export function slugify(text: string): string {
 		.replace(/\s+/g, "-");
 }
 
-export function headingKey(text: string): string {
+function headingKey(text: string): string {
 	return plainHeadingText(text).toLowerCase().replace(/\s+/g, " ").trim();
 }
 

@@ -53,7 +53,7 @@ export async function linkStaged(
 
 // Rewrites links whose URL lookup finds a Markdown file in the folder as
 // relative paths to it; lookup maps an absolute URL to a folder file.
-export function localLinks(
+function localLinks(
 	markdown: string,
 	from: string,
 	lookup: (url: string) => string | undefined,
