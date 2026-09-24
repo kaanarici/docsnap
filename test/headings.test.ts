@@ -224,12 +224,12 @@ test("fragment links between crawled pages name ids the written target keeps", a
 	const { seed, scope } = await run.discovery;
 	const folder = await writeFolder(
 		outDir,
-		(async function* () {
-			for await (const page of run) {
+		async function* (cache) {
+			for await (const page of run.pages({ cache })) {
 				if (page.ok) pages.push(page);
 				yield page;
 			}
-		})(),
+		},
 		{
 			seedUrl: seed,
 			scope,

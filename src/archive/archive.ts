@@ -15,7 +15,7 @@ import { parseWith } from "../core/json.ts";
 import { acquireLock } from "../core/lock.ts";
 import { type CrawlSummary, crawl } from "../crawl/crawl.ts";
 import type { CrawlOptions } from "../settings.ts";
-import { type FolderSummary, writeFolder } from "../write/folder.ts";
+import { type FolderSummary, writeCrawl } from "../write/folder.ts";
 import type { Format } from "../write/formats.ts";
 import { folderIndexName, readFolderIndex } from "../write/layout.ts";
 import { pageBasePath } from "../write/paths.ts";
@@ -81,12 +81,11 @@ export async function archive(
 		const run = crawl(url, options);
 		const { seed, scope } = await run.discovery;
 		const dir = join(repo, archiveFolder(seed, scope));
-		const folder = await writeFolder(dir, run, {
-			seedUrl: seed,
-			scope,
-			...(options.formats ? { formats: options.formats } : {}),
-			complete: async () => (await run.summary).complete,
-		});
+		const folder = await writeCrawl(
+			dir,
+			run,
+			options.formats ? { formats: options.formats } : {},
+		);
 		const summary = await run.summary;
 		const path = relative(repo, dir);
 		// A run that read nothing wrote nothing, and has nothing to commit.

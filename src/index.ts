@@ -34,8 +34,12 @@ export type { ReadOptions } from "./read/read.ts";
 export { read } from "./read/read.ts";
 export type { CrawlOptions, FetchOptions } from "./settings.ts";
 export { defaultPlugins } from "./settings.ts";
-export type { FolderOptions, FolderSummary } from "./write/folder.ts";
-export { writeFolder } from "./write/folder.ts";
+export type {
+	FolderOptions,
+	FolderPages,
+	FolderSummary,
+} from "./write/folder.ts";
+export { writeCrawl, writeFolder } from "./write/folder.ts";
 export type { Format, PageJson } from "./write/formats.ts";
 export { formatPage, formats } from "./write/formats.ts";
 

@@ -17,7 +17,7 @@ import {
 	readStateTail,
 } from "../src/core/fs-safety.ts";
 import { crawl } from "../src/crawl/crawl.ts";
-import { writeFolder } from "../src/write/folder.ts";
+import { writeCrawl, writeFolder } from "../src/write/folder.ts";
 import { folderIndexName, maxIndexBytes } from "../src/write/layout.ts";
 import {
 	docPage,
@@ -35,7 +35,7 @@ const page = (path: string) =>
 	});
 
 function write(dir: string, pages: ReturnType<typeof page>[]) {
-	return writeFolder(dir, streamOf(pages), {
+	return writeFolder(dir, () => streamOf(pages), {
 		seedUrl,
 		scope: "/docs/",
 		complete: async () => true,
@@ -56,12 +56,7 @@ async function sparseFile(path: string, bytes: number) {
 // does, and returns the crawl's summary.
 async function crawlInto(dir: string, origin: string) {
 	const run = crawl(`${origin}/docs/`, { render: "never" });
-	const { seed, scope } = await run.discovery;
-	await writeFolder(dir, run, {
-		seedUrl: seed,
-		scope,
-		complete: async () => (await run.summary).complete,
-	});
+	await writeCrawl(dir, run);
 	return run.summary;
 }
 

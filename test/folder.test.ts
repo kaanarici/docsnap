@@ -44,7 +44,7 @@ function write(
 	} = {},
 ) {
 	const { complete = true, ...rest } = options;
-	return writeFolder(dir, streamOf(pages), {
+	return writeFolder(dir, () => streamOf(pages), {
 		seedUrl,
 		scope: "/docs/",
 		complete: async () => complete,
@@ -283,7 +283,7 @@ describe("folder writer", () => {
 			yield page("guide");
 			events.push("end");
 		}
-		await writeFolder(dir, pages(), {
+		await writeFolder(dir, pages, {
 			seedUrl,
 			scope: "/docs/",
 			complete: async () => {
@@ -292,6 +292,29 @@ describe("folder writer", () => {
 			},
 		});
 		expect(events).toEqual(["page", "end", "complete"]);
+	});
+
+	test("asks for the pages once, when the folder is ready for them", async () => {
+		const dir = await folderDir("folder-pages-asked");
+		await write(dir, [page("guide")]);
+		let asked = 0;
+		const pages = () => {
+			asked++;
+			return streamOf([page("guide")]);
+		};
+		const options = { scope: "/docs/", complete: async () => true };
+		// A folder refused for another site's crawl reads no page.
+		await expect(
+			writeFolder(dir, pages, {
+				...options,
+				seedUrl: "https://other.example.com/docs/",
+			}),
+		).rejects.toThrow("holds a crawl of");
+		expect(asked).toBe(0);
+		expect(
+			await writeFolder(dir, pages, { ...options, seedUrl }),
+		).toMatchObject({ pages: 1, unchanged: 1 });
+		expect(asked).toBe(1);
 	});
 
 	test("drops formats a run no longer writes, and never touches files it did not write", async () => {
@@ -414,7 +437,7 @@ describe("folder writer", () => {
 			throw new Error("crawl failed");
 		}
 		await expect(
-			writeFolder(dir, failing(), {
+			writeFolder(dir, failing, {
 				seedUrl,
 				scope: "/docs/",
 				complete: async () => true,
@@ -441,7 +464,7 @@ describe("folder writer", () => {
 			throw new Error("cancelled");
 		}
 		await expect(
-			writeFolder(dir, cancelled(), {
+			writeFolder(dir, cancelled, {
 				seedUrl,
 				scope: "/docs/",
 				complete: async () => true,
@@ -501,7 +524,7 @@ describe("folder commits", () => {
 			yield page("guide");
 			await held;
 		}
-		const first = writeFolder(dir, slow(), {
+		const first = writeFolder(dir, slow, {
 			seedUrl,
 			scope: "/docs/",
 			complete: async () => true,

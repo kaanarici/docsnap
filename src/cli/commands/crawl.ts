@@ -2,7 +2,7 @@ import type { CrawlFlags, CrawlOutputFlags } from "../../command/args.ts";
 import { InputError } from "../../core/errors.ts";
 import { type CrawlSummary, crawl } from "../../crawl/crawl.ts";
 import { map } from "../../crawl/map.ts";
-import { type FolderSummary, writeFolder } from "../../write/folder.ts";
+import { type FolderSummary, writeCrawl } from "../../write/folder.ts";
 import { pageJson } from "../../write/formats.ts";
 import { fail, pageFailure, succeed } from "../respond.ts";
 
@@ -28,13 +28,7 @@ export async function runCrawl(
 		if (summary.pages === 0) process.exitCode ||= 1;
 		return;
 	}
-	const { seed, scope } = await run.discovery;
-	const folder = await writeFolder(out, run, {
-		seedUrl: seed,
-		scope,
-		...(formats ? { formats } : {}),
-		complete: async () => (await run.summary).complete,
-	});
+	const folder = await writeCrawl(out, run, formats ? { formats } : {});
 	const summary = await run.summary;
 	if (folder.pages === 0) return readNothing(url, summary);
 	succeed(

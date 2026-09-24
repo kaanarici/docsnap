@@ -53,17 +53,17 @@ export type CrawlSummary = {
 	render?: ChromeSummary;
 };
 
-// Pages arrive as they are read. Iterate to drive the crawl; summary settles
-// when iteration ends.
+// A crawl reads its pages once, as the run is iterated or through pages(),
+// which can read them with a cache. summary settles when that reading ends.
 export type CrawlRun = AsyncIterable<ReadResult> & {
 	readonly settings: CrawlSettings;
 	// Settles once discovery has read the seed, before any page arrives.
 	readonly discovery: Promise<{ seed: string; scope: string }>;
 	readonly summary: Promise<CrawlSummary>;
-	// Before iterating: pages an earlier crawl read. The crawl asks their
-	// servers whether they changed instead of downloading them again, and
-	// stores every page it reads.
-	useCache(open: OpenPageCache): void;
+	// The pages, read with a cache of pages an earlier crawl read: the crawl
+	// asks their servers whether they changed instead of downloading them
+	// again, and stores every page it reads.
+	pages(options?: { cache?: OpenPageCache }): AsyncGenerator<ReadResult, void>;
 };
 
 // Failures that say nothing about whether the page still exists.
@@ -71,46 +71,59 @@ const transientFailures = new Set<FailureKind>(["fetch", "timeout", "http"]);
 
 export function crawl(url: string, options: CrawlOptions = {}): CrawlRun {
 	const settings = resolveCrawlSettings(url, options);
-	// Discovery starts now, so callers can place output before iterating.
+	// Discovery starts now, so callers can place output before the pages
+	// arrive.
 	const session = startDiscovery(settings);
 	const discovery = session.then(({ seed, scope }) => ({ seed, scope }));
-	// Iterating throws what a failed discovery rejects with, so a caller that
-	// iterates need not await this.
+	// Reading the pages throws what a failed discovery rejects with, so a
+	// caller that reads them need not await this.
 	discovery.catch(() => {});
 	const summary = Promise.withResolvers<CrawlSummary>();
-	// The summary rejects when iteration stops before the end: with what it
-	// threw, or because the caller stopped iterating. A caller that only
-	// iterates need not await it, so its rejection must not go unhandled;
-	// awaiting the summary still rejects.
+	// The summary rejects when the pages stop before the end: with what
+	// reading them threw, or because the caller stopped reading. A caller
+	// that only reads the pages need not await it, so its rejection must not
+	// go unhandled; awaiting the summary still rejects.
 	summary.promise.catch(() => {});
-	let openCache: OpenPageCache | undefined;
-	let started = false;
-	const pages = (async function* () {
-		started = true;
-		try {
-			const cache = await openCache?.(extractionIdentity(settings));
-			summary.resolve(yield* readPages(settings, await session, cache));
-		} catch (error) {
-			summary.reject(error);
-			throw error;
-		} finally {
-			// Settled already, unless iteration was abandoned before the end.
-			summary.reject(
-				new Error("Crawl iteration stopped before the crawl finished"),
-			);
-		}
-	})();
+	let taken = false;
+	const take = (open?: OpenPageCache) => {
+		if (taken) throw new Error("A crawl reads its pages once");
+		taken = true;
+		return readRun(settings, session, open, summary);
+	};
 	return {
 		settings,
 		discovery,
 		summary: summary.promise,
-		useCache: (open) => {
-			if (started)
-				throw new Error("A crawl's cache must be given before iterating it");
-			openCache = open;
-		},
-		[Symbol.asyncIterator]: () => pages,
+		pages: ({ cache } = {}) => take(cache),
+		[Symbol.asyncIterator]: () => take(),
 	};
+}
+
+// The crawl's pages, read with the cache open gives, if any, and the
+// summary settled when they end. The cache opens once discovery has found
+// the seed, before any page is read.
+async function* readRun(
+	settings: CrawlSettings,
+	session: Promise<DiscoverySession>,
+	open: OpenPageCache | undefined,
+	summary: {
+		resolve(summary: CrawlSummary): void;
+		reject(error: unknown): void;
+	},
+): AsyncGenerator<ReadResult, void> {
+	try {
+		const discovered = await session;
+		const cache = await open?.(extractionIdentity(settings));
+		summary.resolve(yield* readPages(settings, discovered, cache));
+	} catch (error) {
+		summary.reject(error);
+		throw error;
+	} finally {
+		// Settled already, unless iteration was abandoned before the end.
+		summary.reject(
+			new Error("Crawl iteration stopped before the crawl finished"),
+		);
+	}
 }
 
 // What a crawl run keeps while it reads: its settings and discovery, the

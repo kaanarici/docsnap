@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { PageCache } from "../src/core/cache.ts";
 import type { ReadResult } from "../src/core/types.ts";
 import { crawl } from "../src/crawl/crawl.ts";
 import type { CrawlOptions } from "../src/settings.ts";
@@ -52,14 +51,11 @@ async function crawlInto(dir: string, url: string, options: CrawlOptions = {}) {
 	const { seed, scope } = await run.discovery;
 	const folder = await writeFolder(
 		dir,
-		{
-			useCache: (open) => run.useCache(open),
-			async *[Symbol.asyncIterator]() {
-				for await (const page of run) {
-					pages.push(page);
-					yield page;
-				}
-			},
+		async function* (cache) {
+			for await (const page of run.pages({ cache })) {
+				pages.push(page);
+				yield page;
+			}
 		},
 		{
 			seedUrl: seed,
@@ -69,14 +65,6 @@ async function crawlInto(dir: string, url: string, options: CrawlOptions = {}) {
 	);
 	return { folder, pages, summary: await run.summary };
 }
-
-// A cache that holds nothing.
-const fakeCache = (): PageCache => ({
-	validators: () => undefined,
-	revalidated: async () => undefined,
-	identical: async () => undefined,
-	store: async () => {},
-});
 
 // A page as a reader sees it, without what differs between runs.
 const stable = (page: ReadResult) => {
@@ -241,18 +229,5 @@ describe("revalidating a folder's pages", () => {
 				.map(stable)
 				.sort((a, b) => a.url.localeCompare(b.url));
 		expect(byUrl(second.pages)).toEqual(byUrl(first.pages));
-	});
-
-	test("a crawl takes its cache only before it starts", async () => {
-		const { origin } = conditionalServer({
-			"/docs/": { html: doc("Docs"), etag: '"s"' },
-		});
-		const run = crawl(`${origin}/docs/`, { render: "never" });
-		const pages = run[Symbol.asyncIterator]();
-		await pages.next();
-		expect(() => run.useCache(async () => fakeCache())).toThrow(
-			"before iterating",
-		);
-		await pages.return?.(undefined);
 	});
 });
