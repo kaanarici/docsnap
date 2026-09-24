@@ -53,43 +53,9 @@ export async function startDiscovery(
 	config: CrawlSettings,
 ): Promise<DiscoverySession> {
 	const inputSeed = seedInputUrl(config.seedUrl);
-	const cache = new Map<string, Promise<FetchResult>>();
-	const llmsOptions: LlmsDiscoveryOptions = { cache };
-
-	if (classifyDiscoveryResource(inputSeed)?.source === "llms") {
-		await loadRobots(new URL(inputSeed).origin, config);
-		const seedResponse = fetchText(inputSeed, config, {
-			accept: preferredMarkdownAccept,
-		});
-		cache.set(inputSeed, seedResponse);
-		const listed = await discoverLlmsCorpus(
-			inputSeed,
-			"/",
-			config,
-			llmsOptions,
-			config.max,
-		);
-		const response = await seedResponse;
-		if (listed.length === 0) {
-			return {
-				seed: inputSeed,
-				scope: "/",
-				frontier: staticDiscoveryFrontier([
-					explicitLlmsSeedFailure(inputSeed, response),
-				]),
-			};
-		}
-		return {
-			seed: inputSeed,
-			scope: "/",
-			frontier: staticDiscoveryFrontier(listed),
-			seedResource: {
-				url: inputSeed,
-				finalUrl: normalizeResourceUrl(response.finalUrl) ?? inputSeed,
-				source: "llms",
-			},
-		};
-	}
+	const llmsOptions: LlmsDiscoveryOptions = { cache: new Map() };
+	if (classifyDiscoveryResource(inputSeed)?.source === "llms")
+		return discoverListed(inputSeed, config);
 
 	// The explicit seed does not depend on robots. Only speculative alternates
 	// and discovered URLs must wait for that policy.
@@ -100,8 +66,8 @@ export async function startDiscovery(
 		loadRobots(new URL(inputSeed).origin, config),
 	]);
 	const inputScope = scopeFromSeed(inputSeed);
+	// The seed failed; an index in its scope may still list the pages.
 	if (!seedResponse.ok) {
-		// The seed failed; an index in its scope may still list the pages.
 		const indexed = await indexUrls(
 			inputSeed,
 			inputScope,
@@ -163,6 +129,45 @@ export async function startDiscovery(
 		() => frontier.addIndex([], true),
 	);
 	return { seed, scope, frontier, pending };
+}
+
+// An llms.txt seed is a closed list: its pages, and nothing they link to.
+async function discoverListed(
+	inputSeed: string,
+	config: CrawlSettings,
+): Promise<DiscoverySession> {
+	await loadRobots(new URL(inputSeed).origin, config);
+	const seedResponse = fetchText(inputSeed, config, {
+		accept: preferredMarkdownAccept,
+	});
+	// The corpus reads the seed from here instead of fetching it again.
+	const cache = new Map([[inputSeed, seedResponse]]);
+	const listed = await discoverLlmsCorpus(
+		inputSeed,
+		"/",
+		config,
+		{ cache },
+		config.max,
+	);
+	const response = await seedResponse;
+	if (listed.length === 0)
+		return {
+			seed: inputSeed,
+			scope: "/",
+			frontier: staticDiscoveryFrontier([
+				explicitLlmsSeedFailure(inputSeed, response),
+			]),
+		};
+	return {
+		seed: inputSeed,
+		scope: "/",
+		frontier: staticDiscoveryFrontier(listed),
+		seedResource: {
+			url: inputSeed,
+			finalUrl: normalizeResourceUrl(response.finalUrl) ?? inputSeed,
+			source: "llms",
+		},
+	};
 }
 
 // The pages an llms.txt index and the sitemaps list in scope, llms first.
