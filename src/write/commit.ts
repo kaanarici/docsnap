@@ -14,6 +14,7 @@ import { dirname, join, sep } from "node:path";
 import { z } from "zod";
 import { isNotFound } from "../core/errors.ts";
 import {
+	readStateFile,
 	realPathIsInside,
 	resolveSafeRelativePath,
 } from "../core/fs-safety.ts";
@@ -23,7 +24,9 @@ import {
 	folderIndex,
 	folderIndexName,
 	journalPath,
+	maxIndexBytes,
 	stagingDir,
+	stateDir,
 } from "./layout.ts";
 
 // A folder changes as one commit. Its journal is written before any file
@@ -39,6 +42,9 @@ const journal = z.object({
 
 export type CommitPlan = z.infer<typeof journal>;
 
+// A journal holds both indexes and the files to move.
+const maxJournalBytes = 2 * maxIndexBytes;
+
 export async function commit(root: string, plan: CommitPlan): Promise<void> {
 	await writeAtomic(journalPath(root), `${JSON.stringify(plan)}\n`);
 	await applyCommit(root, plan);
@@ -47,16 +53,11 @@ export async function commit(root: string, plan: CommitPlan): Promise<void> {
 
 // Finishes a commit a crash interrupted, from its journal.
 export async function replayCommit(root: string): Promise<void> {
-	let text: string;
-	try {
-		text = await readFile(journalPath(root), "utf8");
-	} catch (error) {
-		if (isNotFound(error)) return;
-		throw error;
-	}
+	const bytes = await readStateFile(journalPath(root), maxJournalBytes);
+	if (!bytes) return;
 	let parsed: unknown;
 	try {
-		parsed = JSON.parse(text);
+		parsed = JSON.parse(bytes.toString("utf8"));
 	} catch {}
 	const plan = parseWith(journal, parsed);
 	if (plan) await applyCommit(root, plan);
@@ -91,9 +92,12 @@ async function applyCommit(root: string, plan: CommitPlan) {
 		);
 }
 
+// An index that cannot be read back is replaced, never followed.
 async function writeIfChanged(path: string, content: string) {
-	const current = await readFile(path, "utf8").catch(() => undefined);
-	if (current !== content) await writeAtomic(path, content);
+	const current = await readStateFile(path, maxIndexBytes).catch(
+		() => undefined,
+	);
+	if (!current?.equals(Buffer.from(content))) await writeAtomic(path, content);
 }
 
 async function writeAtomic(target: string, content: string) {
@@ -108,7 +112,8 @@ async function writeAtomic(target: string, content: string) {
 }
 
 // Whether target already holds staged's bytes. A target that is a symlink
-// or not a file is never replaced.
+// or not a file is never replaced, except that a symlink among DocSnap's own
+// state is replaced rather than followed.
 async function sameContent(staged: string, target: string, file: string) {
 	let existing: Awaited<ReturnType<typeof lstat>>;
 	try {
@@ -117,6 +122,8 @@ async function sameContent(staged: string, target: string, file: string) {
 		if (isNotFound(error)) return false;
 		throw error;
 	}
+	if (existing.isSymbolicLink() && file.startsWith(`${stateDir}/`))
+		return false;
 	if (existing.isSymbolicLink() || !existing.isFile())
 		throw new Error(`Refusing to replace a non-file: ${file}`);
 	if (existing.size !== (await stat(staged)).size) return false;
