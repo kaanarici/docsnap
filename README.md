@@ -134,7 +134,12 @@ no failure that might pass. An incomplete crawl keeps them.
 The folder changes as a unit. Pages are staged while the crawl runs and
 committed together when it ends; a commit a crash interrupted is finished
 by the next run, and a second run into a folder is refused while one is
-writing it. A crawl that reads no page fails and changes nothing.
+writing it. A crawl that reads no page fails and changes nothing. A folder
+holds one site's crawl: a crawl of another site or scope into it is
+refused, since it would find none of the folder's pages and remove them
+all. When two URLs map to one path, the path goes to the URL that had it
+before, or else to the first URL in order; the others get a hash of their
+URL, so a rerun never swaps files.
 
 Without `-o`, pages print as they arrive and the summary goes to stderr:
 pages read, failures by kind, and whether the crawl was complete.
@@ -181,10 +186,10 @@ at once, so a cron expression that names both is refused.
 ## Library
 
 ```ts
-import { crawl, read, render } from "docsnap";
+import { crawl, formatPage, read } from "docsnap";
 
 const page = await read("https://react.dev/learn");
-if (page.ok) console.log(page.title, page.sections, render(page, "csv"));
+if (page.ok) console.log(page.title, page.sections, formatPage(page, "csv"));
 
 const run = crawl("https://bun.sh/docs", { max: 200 });
 for await (const found of run) if (found.ok) console.log(found.url);

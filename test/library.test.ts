@@ -4,12 +4,12 @@ import {
 	crawl,
 	defaultPlugins,
 	fetchUrl,
+	formatPage,
 	InputError,
 	map,
 	type Plugin,
 	parseHTML,
 	read,
-	render,
 	writeFolder,
 } from "../src/index.ts";
 import { allowTestOrigin, tempDir } from "./fixtures.ts";
@@ -53,7 +53,7 @@ test("reads, maps, crawls, and writes folders in-process with typed results", as
 		title: "Guide",
 		contentTrust: "unverified_web",
 	});
-	expect(render(guide, "text")).toContain("Guide documentation");
+	expect(formatPage(guide, "text")).toContain("Guide documentation");
 
 	expect(await map(`${origin}/docs/`, quiet)).toMatchObject({
 		scope: "/docs/",

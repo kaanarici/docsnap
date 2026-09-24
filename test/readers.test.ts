@@ -3,7 +3,7 @@ import type { Page, ReadResult } from "../src/core/types.ts";
 import { documentPayload } from "../src/fetch/body.ts";
 import { read } from "../src/index.ts";
 import { setTestOriginForTests } from "../src/security/url.ts";
-import { pageJson, render } from "../src/write/formats.ts";
+import { formatPage, pageJson } from "../src/write/formats.ts";
 
 type Route = [body: string | Uint8Array<ArrayBuffer>, contentType: string];
 
@@ -70,7 +70,7 @@ test("renders a JSON list of records as a table that round-trips", async () => {
 	const users = page(await readUrl(`${origin}/users.json`));
 	expect(users.kind).toBe("data");
 	expect(users.markdown).toContain("| id | name | active | email |");
-	expect(render(users, "tables")).toBe(
+	expect(formatPage(users, "tables")).toBe(
 		`${JSON.stringify(
 			[
 				[
@@ -83,7 +83,7 @@ test("renders a JSON list of records as a table that round-trips", async () => {
 			2,
 		)}\n`,
 	);
-	expect(render(users, "csv")).toBe(
+	expect(formatPage(users, "csv")).toBe(
 		`id,name,active,email\n1,${tricky},true,\n2,two lines,,\n`,
 	);
 	expect(users.data).toEqual([
@@ -255,12 +255,12 @@ test("reads CSV and TSV as tables that write back as CSV", async () => {
 	});
 	const csv = page(await readUrl(`${origin}/people.csv`));
 	expect(csv.kind).toBe("data");
-	expect(render(csv, "csv")).toBe(
+	expect(formatPage(csv, "csv")).toBe(
 		'name,city\n"Doe, Jane",Zürich\nBob,"Says ""hi"""\n',
 	);
 	const tsv = page(await readUrl(`${origin}/people.tsv`));
 	expect(tsv.kind).toBe("data");
-	expect(render(tsv, "tables")).toBe(
+	expect(formatPage(tsv, "tables")).toBe(
 		`${JSON.stringify(
 			[
 				[
@@ -273,7 +273,7 @@ test("reads CSV and TSV as tables that write back as CSV", async () => {
 			2,
 		)}\n`,
 	);
-	expect(render(tsv, "csv")).toBe('name,note\nJane,"a, b, c"\nBob,x|y\n');
+	expect(formatPage(tsv, "csv")).toBe('name,note\nJane,"a, b, c"\nBob,x|y\n');
 });
 
 test("reads RSS and Atom feeds as their entries, with the feed as data", async () => {

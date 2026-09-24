@@ -1,5 +1,5 @@
 import { existsSync, realpathSync } from "node:fs";
-import { mkdir, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,6 +12,7 @@ import {
 } from "../archive/archive.ts";
 import { parseArgs, type ScheduleWhen } from "../command/args.ts";
 import { errorMessage, InputError, isNotFound } from "../core/errors.ts";
+import { exists } from "../core/fs-safety.ts";
 import { shortHash } from "../core/hash.ts";
 import { parseWith } from "../core/json.ts";
 import { publicUrl, resolveCrawlSettings } from "../settings.ts";
@@ -496,14 +497,4 @@ async function spawnText(argv: string[]): Promise<CommandResult> {
 		child.exited,
 	]);
 	return { code, stdout, stderr };
-}
-
-async function exists(path: string) {
-	try {
-		await stat(path);
-		return true;
-	} catch (error) {
-		if (isNotFound(error)) return false;
-		throw error;
-	}
 }

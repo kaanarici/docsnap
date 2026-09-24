@@ -43,7 +43,7 @@ export function isFormat(value: string): value is Format {
 
 // A page in one format, or undefined when the page lacks it (no tables,
 // no screenshot requested).
-export function render(
+export function formatPage(
 	page: Page,
 	format: Format,
 ): string | Uint8Array | undefined {

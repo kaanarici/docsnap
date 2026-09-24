@@ -2,12 +2,12 @@ import { describe, expect, test } from "bun:test";
 import type { ReadFailure } from "../src/core/types.ts";
 import {
 	formatExtensions,
+	formatPage,
 	formats,
 	isFormat,
 	markdownTables,
 	pageJson,
 	plainText,
-	render,
 } from "../src/write/formats.ts";
 import { testPage } from "./fixtures.ts";
 
@@ -66,7 +66,7 @@ describe("formats", () => {
 	});
 
 	test("markdown is the page's Markdown with a final newline", () => {
-		expect(render(page, "markdown")).toBe(`${markdown}\n`);
+		expect(formatPage(page, "markdown")).toBe(`${markdown}\n`);
 	});
 
 	test("text keeps the words and structure without Markdown syntax", () => {
@@ -89,11 +89,11 @@ describe("formats", () => {
 		expect(text).not.toContain("alert(1)");
 		expect(text).not.toMatch(/\n{3}/);
 		expect(text).toEndWith("\n");
-		expect(render(page, "text")).toBe(text);
+		expect(formatPage(page, "text")).toBe(text);
 	});
 
 	test("html is a standalone document that resolves links against the page", () => {
-		const html = render(page, "html");
+		const html = formatPage(page, "html");
 		if (typeof html !== "string") throw new Error("html must be text");
 		expect(html).toStartWith("<!doctype html>\n<html>");
 		expect(html).toContain(
@@ -113,7 +113,10 @@ describe("formats", () => {
 		expect(html).not.toContain("<script>");
 		expect(html).toContain("Content-Security-Policy");
 		expect(
-			render({ ...page, canonicalUrl: "https://docs.example.com/c" }, "html"),
+			formatPage(
+				{ ...page, canonicalUrl: "https://docs.example.com/c" },
+				"html",
+			),
 		).toContain('<link rel="canonical" href="https://docs.example.com/c">');
 	});
 
@@ -128,7 +131,7 @@ describe("formats", () => {
 				'<details open><summary>More</summary><p onclick="alert(3)">Kept text.</p></details>',
 			].join("\n\n"),
 		};
-		const html = render(hostile, "html");
+		const html = formatPage(hostile, "html");
 		if (typeof html !== "string") throw new Error("html must be text");
 		for (const gone of [
 			"onerror",
@@ -153,8 +156,8 @@ describe("formats", () => {
 			["Free", "10", "multi-line"],
 		];
 		expect(markdownTables(markdown)).toEqual([rows]);
-		expect(JSON.parse(String(render(page, "tables")))).toEqual([rows]);
-		expect(render(page, "csv")).toBe(
+		expect(JSON.parse(String(formatPage(page, "tables")))).toEqual([rows]);
+		expect(formatPage(page, "csv")).toBe(
 			'Plan,"Requests, per day",Note\nPro,100,"says ""hi"""\nFree,10,multi-line\n',
 		);
 		const two = testPage(
@@ -168,34 +171,34 @@ describe("formats", () => {
 				["2", "3"],
 			],
 		]);
-		expect(render(two, "csv")).toBe("A\n1\n\nB,C\n2,3\n");
+		expect(formatPage(two, "csv")).toBe("A\n1\n\nB,C\n2,3\n");
 	});
 
 	test("a page without tables, raw source, or captures has no such output", () => {
 		const bare = testPage();
 		for (const format of ["tables", "csv", "raw", "screenshot", "pdf"] as const)
-			expect(render(bare, format)).toBeUndefined();
+			expect(formatPage(bare, format)).toBeUndefined();
 		// A pipe in prose is not a table.
 		expect(markdownTables("Use a | b in shell pipelines.")).toEqual([]);
 	});
 
 	test("links and images list one URL per line", () => {
-		expect(render(page, "links")).toBe(
+		expect(formatPage(page, "links")).toBe(
 			"https://docs.example.com/next\nhttps://docs.example.com/x\n",
 		);
-		expect(render(page, "images")).toBe(
+		expect(formatPage(page, "images")).toBe(
 			"https://docs.example.com/docs/diagram.svg\tDiagram\n",
 		);
-		expect(render(testPage(), "links")).toBe("");
+		expect(formatPage(testPage(), "links")).toBe("");
 	});
 
 	test("raw and captures pass through the bytes read returned", () => {
 		const screenshot = new Uint8Array([137, 80, 78, 71]);
 		const pdf = new Uint8Array([37, 80, 68, 70]);
 		const captured = { ...page, raw: "<main>source</main>", screenshot, pdf };
-		expect(render(captured, "raw")).toBe("<main>source</main>");
-		expect(render(captured, "screenshot")).toBe(screenshot);
-		expect(render(captured, "pdf")).toBe(pdf);
+		expect(formatPage(captured, "raw")).toBe("<main>source</main>");
+		expect(formatPage(captured, "screenshot")).toBe(screenshot);
+		expect(formatPage(captured, "pdf")).toBe(pdf);
 	});
 
 	test("json is the whole page with its tables but not its capture bytes", () => {
@@ -211,7 +214,7 @@ describe("formats", () => {
 		});
 		expect(json).not.toHaveProperty("screenshot");
 		expect(json).not.toHaveProperty("pdfBytes");
-		expect(JSON.parse(String(render(page, "json")))).toEqual(
+		expect(JSON.parse(String(formatPage(page, "json")))).toEqual(
 			JSON.parse(JSON.stringify(pageJson(page))),
 		);
 		expect(pageJson(testPage())).not.toHaveProperty("tables");

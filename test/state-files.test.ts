@@ -11,7 +11,11 @@ import {
 	writeFile,
 } from "node:fs/promises";
 import { join } from "node:path";
-import { readStateFile } from "../src/core/fs-safety.ts";
+import {
+	appendStateFile,
+	readStateFile,
+	readStateTail,
+} from "../src/core/fs-safety.ts";
 import { crawl } from "../src/crawl/crawl.ts";
 import { writeFolder } from "../src/write/folder.ts";
 import { folderIndexName, maxIndexBytes } from "../src/write/layout.ts";
@@ -98,6 +102,28 @@ describe("reading a state file", () => {
 		await expect(readStateFile(join(root, "fifo"), 2)).rejects.toThrow(
 			"is not a file",
 		);
+	});
+
+	test("a log is appended to, and read from its end, never through a symlink", async () => {
+		const root = await tempDir("state-log");
+		const log = join(root, "runs.jsonl");
+		await appendStateFile(log, "first\n");
+		await appendStateFile(log, "second\n");
+		expect((await readStateTail(log, 1024))?.toString()).toBe(
+			"first\nsecond\n",
+		);
+		expect((await readStateTail(log, 7))?.toString()).toBe("second\n");
+		expect(await readStateTail(join(root, "missing"), 7)).toBeUndefined();
+		const elsewhere = join(root, "elsewhere");
+		await writeFile(elsewhere, "");
+		await symlink(elsewhere, join(root, "link.jsonl"));
+		await expect(
+			appendStateFile(join(root, "link.jsonl"), "run\n"),
+		).rejects.toThrow("is a symlink");
+		await expect(readStateTail(join(root, "link.jsonl"), 7)).rejects.toThrow(
+			"is a symlink",
+		);
+		expect(await readFile(elsewhere, "utf8")).toBe("");
 	});
 });
 

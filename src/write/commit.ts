@@ -10,10 +10,11 @@ import {
 	stat,
 	unlink,
 } from "node:fs/promises";
-import { dirname, join, sep } from "node:path";
+import { basename, dirname, join, sep } from "node:path";
 import { z } from "zod";
 import { errorMessage, InputError, isNotFound } from "../core/errors.ts";
 import {
+	exists,
 	readStateFile,
 	realPathIsInside,
 	resolveSafeRelativePath,
@@ -57,7 +58,7 @@ export async function* commitSteps(
 	root: string,
 	plan: CommitPlan,
 ): AsyncGenerator<void> {
-	await writeAtomic(journalPath(root), `${JSON.stringify(plan)}\n`);
+	await writeAtomic(root, journalPath(root), `${JSON.stringify(plan)}\n`);
 	yield;
 	yield* applySteps(root, plan);
 	await unlink(journalPath(root));
@@ -117,12 +118,14 @@ async function* applySteps(
 		yield;
 	}
 	await writeIfChanged(
+		root,
 		join(root, folderIndexName),
 		`${JSON.stringify(plan.index, null, 2)}\n`,
 	);
 	yield;
 	if (plan.cache) {
 		await writeIfChanged(
+			root,
 			join(root, cacheIndexFile),
 			`${JSON.stringify(plan.cache)}\n`,
 		);
@@ -135,18 +138,21 @@ async function drain(steps: AsyncIterable<void>) {
 }
 
 // An index that cannot be read back is replaced, never followed.
-async function writeIfChanged(path: string, content: string) {
+async function writeIfChanged(root: string, path: string, content: string) {
 	const current = await readStateFile(path, maxIndexBytes).catch(
 		() => undefined,
 	);
-	if (!current?.equals(Buffer.from(content))) await writeAtomic(path, content);
+	if (!current?.equals(Buffer.from(content)))
+		await writeAtomic(root, path, content);
 }
 
 // Replaces target through a temporary file, syncing the file before the
 // rename and the directory after it: the journal and the indexes are what
 // the next run trusts after a crash. Page files are not synced one by one.
-async function writeAtomic(target: string, content: string) {
-	const temp = `${target}.${randomUUID()}.tmp`;
+async function writeAtomic(root: string, target: string, content: string) {
+	// The file is written in the folder's state directory, so one a crash
+	// leaves behind is never among the pages.
+	const temp = join(root, stateDir, `${basename(target)}.${randomUUID()}.tmp`);
 	const file = await open(temp, "wx", 0o644);
 	try {
 		try {
@@ -245,15 +251,5 @@ async function removeOwned(root: string, file: string) {
 		} catch {
 			return;
 		}
-	}
-}
-
-export async function exists(path: string): Promise<boolean> {
-	try {
-		await lstat(path);
-		return true;
-	} catch (error) {
-		if (isNotFound(error)) return false;
-		throw error;
 	}
 }

@@ -13,6 +13,7 @@ import { InputError, isNotFound } from "../core/errors.ts";
 import {
 	assertSafeRoot,
 	assertTrustedMutationPath,
+	exists,
 	realPathIsInside,
 	resolveSafeRelativePath,
 } from "../core/fs-safety.ts";
@@ -20,8 +21,8 @@ import { shortHash } from "../core/hash.ts";
 import { acquireLock } from "../core/lock.ts";
 import type { Page, ReadResult } from "../core/types.ts";
 import { type FolderCache, openFolderCache } from "./cache.ts";
-import { commit, exists, replayCommit } from "./commit.ts";
-import { type Format, formatExtensions, render } from "./formats.ts";
+import { commit, replayCommit } from "./commit.ts";
+import { type Format, formatExtensions, formatPage } from "./formats.ts";
 import {
 	type FolderIndex,
 	folderIndexName,
@@ -181,7 +182,7 @@ async function writePages(
 			? []
 			: (previous?.pages ?? []).filter((entry) => !arrived.has(entry.url)),
 	);
-	const { entries, files } = settle(
+	const { entries, files } = settlePaths(
 		root,
 		[...arrived.values()],
 		previous,
@@ -244,7 +245,7 @@ async function stagePages(
 			const files: StagedPage["files"] = [];
 			for (const format of formats) {
 				const content =
-					format === "markdown" ? markdownFile(page) : render(page, format);
+					format === "markdown" ? markdownFile(page) : formatPage(page, format);
 				if (content === undefined) continue;
 				const extension = formatExtensions[format];
 				await writeStaged(staging, `${name}${extension}`, content);
@@ -269,7 +270,7 @@ async function stagePages(
 // it and the others add a hash of their URL. The order pages arrive in is
 // network timing and never decides, so a rerun does not swap files. Returns
 // the pages' index entries by path, and each staged file with its path.
-function settle(
+function settlePaths(
 	root: string,
 	pages: readonly StagedPage[],
 	previous: FolderIndex | undefined,

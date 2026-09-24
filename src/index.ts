@@ -37,7 +37,7 @@ export { defaultPlugins } from "./settings.ts";
 export type { FolderOptions, FolderSummary } from "./write/folder.ts";
 export { writeFolder } from "./write/folder.ts";
 export type { Format, PageJson } from "./write/formats.ts";
-export { formats, render } from "./write/formats.ts";
+export { formatPage, formats } from "./write/formats.ts";
 
 // A raw fetch with every public-network safety check: the building block for
 // a custom scraper that wants bytes, not Markdown.

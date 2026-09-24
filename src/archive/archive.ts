@@ -9,6 +9,7 @@ import { homedir } from "node:os";
 import { join, parse, relative, resolve } from "node:path";
 import { z } from "zod";
 import { InputError, isNotFound } from "../core/errors.ts";
+import { appendStateFile, readStateTail } from "../core/fs-safety.ts";
 import { identityKeys } from "../core/identity.ts";
 import { parseWith } from "../core/json.ts";
 import { acquireLock } from "../core/lock.ts";
@@ -314,28 +315,28 @@ async function logRun(repo: string, result: ArchiveResult) {
 		failed: result.crawl.failed,
 		complete: result.crawl.complete,
 	};
-	await appendFile(runLog(repo), `${JSON.stringify(run)}\n`);
+	await appendStateFile(runLog(repo), `${JSON.stringify(run)}\n`);
 }
 
-// The newest logged run of a seed URL. A run that failed before committing
-// is not logged.
+// The log's newest runs, where a seed's last run is looked for: thousands
+// of runs, a year of hourly archives of one site.
+const recentRunBytes = 4 * 2 ** 20;
+
+// The newest logged run of a seed URL among the log's recent runs. A run
+// that failed before committing is not logged.
 export async function lastRun(
 	repo: string,
 	seed: string,
 ): Promise<ArchiveRun | undefined> {
-	let text: string;
-	try {
-		text = await readFile(runLog(repo), "utf8");
-	} catch (error) {
-		if (isNotFound(error)) return undefined;
-		throw error;
-	}
-	for (const line of text.split("\n").reverse()) {
+	const recent = await readStateTail(runLog(repo), recentRunBytes);
+	if (!recent) return undefined;
+	for (const line of recent.toString("utf8").split("\n").reverse()) {
 		let run: ArchiveRun | undefined;
 		try {
 			run = parseWith(archiveRun, JSON.parse(line));
 		} catch {
-			// A line cut short by a crash mid-append.
+			// A line cut short: by a crash mid-append, or where the recent
+			// runs begin.
 			continue;
 		}
 		if (run?.seed === seed) return run;

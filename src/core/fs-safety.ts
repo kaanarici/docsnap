@@ -24,6 +24,18 @@ const protectedHomeDirs = new Set([
 	"Public",
 ]);
 
+// Whether anything is at path, a symlink included. Errors other than a
+// missing path are thrown.
+export async function exists(path: string): Promise<boolean> {
+	try {
+		await lstat(path);
+		return true;
+	} catch (error) {
+		if (isNotFound(error)) return false;
+		throw error;
+	}
+}
+
 export function isInsideOrSame(parent: string, child: string): boolean {
 	const path = relative(parent, child);
 	return path === "" || (!path.startsWith("..") && !parse(path).root);
@@ -72,6 +84,39 @@ export async function readStateFile(
 	path: string,
 	maxBytes: number,
 ): Promise<Buffer | undefined> {
+	return withStateFile(path, async (file, size) => {
+		if (size > maxBytes)
+			throw new Error(
+				`Refusing to read ${path}: it is larger than ${
+					maxBytes % 2 ** 20 ? `${maxBytes} bytes` : `${maxBytes / 2 ** 20} MB`
+				}`,
+			);
+		// Room for one byte more than the file holds tells a file that grew.
+		const buffer = Buffer.allocUnsafe(size + 1);
+		const length = await readInto(file, buffer, 0);
+		if (length === buffer.length)
+			throw new Error(`Refusing to read ${path}: it grew while being read`);
+		return buffer.subarray(0, length);
+	});
+}
+
+// The last maxBytes of a state file that only grows, such as a log: its
+// newest records, read as readStateFile reads a whole file.
+export async function readStateTail(
+	path: string,
+	maxBytes: number,
+): Promise<Buffer | undefined> {
+	return withStateFile(path, async (file, size) => {
+		const start = Math.max(0, size - maxBytes);
+		const buffer = Buffer.allocUnsafe(size - start);
+		return buffer.subarray(0, await readInto(file, buffer, start));
+	});
+}
+
+async function withStateFile<T>(
+	path: string,
+	read: (file: FileHandle, size: number) => Promise<T>,
+): Promise<T | undefined> {
 	let file: FileHandle;
 	try {
 		// O_NONBLOCK keeps a FIFO in the file's place from stalling the open.
@@ -81,39 +126,70 @@ export async function readStateFile(
 		);
 	} catch (error) {
 		if (isNotFound(error)) return undefined;
-		// FreeBSD says EMLINK where Linux and macOS say ELOOP.
-		if (errorCode(error) === "ELOOP" || errorCode(error) === "EMLINK")
-			throw new Error(`Refusing to read ${path}: it is a symlink`);
+		throwIfLink(error, `Refusing to read ${path}`);
 		throw error;
 	}
 	try {
 		const info = await file.stat();
 		if (!info.isFile())
 			throw new Error(`Refusing to read ${path}: it is not a file`);
-		if (info.size > maxBytes)
-			throw new Error(
-				`Refusing to read ${path}: it is larger than ${
-					maxBytes % 2 ** 20 ? `${maxBytes} bytes` : `${maxBytes / 2 ** 20} MB`
-				}`,
-			);
-		// Room for one byte more than the file holds tells a file that grew.
-		const buffer = Buffer.allocUnsafe(info.size + 1);
-		let length = 0;
-		for (;;) {
-			const { bytesRead } = await file.read(
-				buffer,
-				length,
-				buffer.length - length,
-				length,
-			);
-			if (bytesRead === 0) return buffer.subarray(0, length);
-			length += bytesRead;
-			if (length === buffer.length)
-				throw new Error(`Refusing to read ${path}: it grew while being read`);
-		}
+		return await read(file, info.size);
 	} finally {
 		await file.close();
 	}
+}
+
+// Fills buffer from the file's position onward; returns the bytes read.
+async function readInto(file: FileHandle, buffer: Buffer, position: number) {
+	let length = 0;
+	while (length < buffer.length) {
+		const { bytesRead } = await file.read(
+			buffer,
+			length,
+			buffer.length - length,
+			position + length,
+		);
+		if (bytesRead === 0) break;
+		length += bytesRead;
+	}
+	return length;
+}
+
+// Appends to a state file that only grows, creating it, never through a
+// symlink.
+export async function appendStateFile(
+	path: string,
+	text: string,
+): Promise<void> {
+	let file: FileHandle;
+	try {
+		file = await open(
+			path,
+			constants.O_WRONLY |
+				constants.O_APPEND |
+				constants.O_CREAT |
+				constants.O_NOFOLLOW |
+				constants.O_NONBLOCK,
+			0o644,
+		);
+	} catch (error) {
+		throwIfLink(error, `Refusing to write ${path}`);
+		throw error;
+	}
+	try {
+		if (!(await file.stat()).isFile())
+			throw new Error(`Refusing to write ${path}: it is not a file`);
+		await file.appendFile(text);
+	} finally {
+		await file.close();
+	}
+}
+
+// An O_NOFOLLOW open that met a symlink. FreeBSD says EMLINK where Linux
+// and macOS say ELOOP.
+function throwIfLink(error: unknown, refusal: string) {
+	if (errorCode(error) === "ELOOP" || errorCode(error) === "EMLINK")
+		throw new Error(`${refusal}: it is a symlink`);
 }
 
 export async function assertTrustedMutationPath(

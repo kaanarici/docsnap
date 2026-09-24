@@ -10,8 +10,8 @@ import {
 	binaryFormats,
 	type Format,
 	formatExtensions,
+	formatPage,
 	pageJson,
-	render,
 } from "../../write/formats.ts";
 import { fail, pageFailure, succeed } from "../respond.ts";
 
@@ -48,7 +48,7 @@ export async function runRead(
 	// says why.
 	const uncaptured = formats.filter(
 		(format) =>
-			binaryFormats.has(format) && render(result, format) === undefined,
+			binaryFormats.has(format) && formatPage(result, format) === undefined,
 	);
 	if (uncaptured.length)
 		throw new Error(
@@ -66,7 +66,7 @@ export async function runRead(
 	);
 	if (!out) {
 		const [format] = formats;
-		const content = render(result, format);
+		const content = formatPage(result, format);
 		if (content === undefined)
 			throw new InputError(`The page has no ${format} output`);
 		// Bytes go to a file or a pipe, never a terminal.
@@ -81,7 +81,7 @@ export async function runRead(
 	const single = formats.length === 1 && extname(out) !== "";
 	if (!single) await mkdir(out, { recursive: true });
 	const outputs = formats.flatMap((format) => {
-		const content = render(result, format);
+		const content = formatPage(result, format);
 		if (content === undefined) return [];
 		const file = single
 			? out
