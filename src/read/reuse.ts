@@ -1,11 +1,10 @@
+import type { CachedPage, PageCache } from "../core/cache.ts";
 import type {
-	CachedPage,
 	CrawlSettings,
 	DiscoveredUrl,
 	FetchResult,
 	NotModified,
 	Page,
-	PageCache,
 	Validators,
 } from "../core/types.ts";
 import { pathAllowed } from "../discover/scope.ts";

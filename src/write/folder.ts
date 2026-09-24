@@ -8,6 +8,7 @@ import {
 	writeFile,
 } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve } from "node:path";
+import type { OpenPageCache } from "../core/cache.ts";
 import { InputError, isNotFound } from "../core/errors.ts";
 import {
 	assertSafeRoot,
@@ -17,7 +18,7 @@ import {
 } from "../core/fs-safety.ts";
 import { shortHash } from "../core/hash.ts";
 import { acquireLock } from "../core/lock.ts";
-import type { OpenPageCache, Page, ReadResult } from "../core/types.ts";
+import type { Page, ReadResult } from "../core/types.ts";
 import { type FolderCache, openFolderCache } from "./cache.ts";
 import { commit, exists, replayCommit } from "./commit.ts";
 import { type Format, formatExtensions, render } from "./formats.ts";

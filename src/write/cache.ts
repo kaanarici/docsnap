@@ -2,13 +2,12 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { z } from "zod";
+import type { CachedPage, PageCache } from "../core/cache.ts";
 import { isNotFound } from "../core/errors.ts";
 import { hashContent } from "../core/hash.ts";
 import { type Parsed, parseWith } from "../core/json.ts";
 import {
 	byteSources,
-	type CachedPage,
-	type PageCache,
 	pageExtractors,
 	pageKinds,
 	type Validators,

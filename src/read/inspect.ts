@@ -1,3 +1,4 @@
+import type { PageCache } from "../core/cache.ts";
 import { maxLinksPerPage } from "../core/limits.ts";
 import {
 	type CrawlSettings,
@@ -5,7 +6,6 @@ import {
 	type FetchedUrl,
 	type FetchResult,
 	isNotModified,
-	type PageCache,
 	type PageResources,
 	type Settings,
 } from "../core/types.ts";

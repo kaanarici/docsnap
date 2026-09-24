@@ -1,12 +1,10 @@
+import type { CachedPage, OpenPageCache, PageCache } from "../core/cache.ts";
 import { identityKeys } from "../core/identity.ts";
 import type {
-	CachedPage,
 	CrawlSettings,
 	DiscoveredUrl,
 	FailureKind,
-	OpenPageCache,
 	Page,
-	PageCache,
 	PageFailure,
 	PageResources,
 	ReadResult,
