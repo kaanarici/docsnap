@@ -1,5 +1,6 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { extname, join } from "node:path";
+import type { ReadFlags } from "../../command/args.ts";
 import { InputError } from "../../core/errors.ts";
 import type { ReadFailure } from "../../core/types.ts";
 import { captureWarnings } from "../../read/page.ts";
@@ -11,7 +12,6 @@ import {
 	pageJson,
 	render,
 } from "../../write/formats.ts";
-import type { ReadFlags } from "../args.ts";
 import { fail, pageFailure, succeed } from "../respond.ts";
 
 // A read prints one format on stdout, or writes every requested format with

@@ -1,3 +1,4 @@
+import type { ScheduleWhen } from "../command/args.ts";
 import { InputError } from "../core/errors.ts";
 
 // One launchd StartCalendarInterval dictionary. A missing key matches every
@@ -9,15 +10,6 @@ export type CalendarEntry = {
 	Hour?: number;
 	Minute?: number;
 };
-
-// When a scheduled archive runs, in local time. Each form mirrors its CLI
-// flag: daily "09:00", hourly 15 (the minute), weekly "mon 09:00", or five
-// cron fields.
-export type ScheduleWhen =
-	| { daily: string }
-	| { hourly: number }
-	| { weekly: string }
-	| { cron: string };
 
 // launchd keeps a timer for every entry, and restricting several cron fields
 // multiplies them: "*/5 9-17 * * 1-5" alone needs 540.

@@ -12,12 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs } from "../src/cli/args.ts";
-import {
-	calendarFor,
-	cronFor,
-	maxCalendarEntries,
-} from "../src/cli/calendar.ts";
+import { parseArgs } from "../src/command/args.ts";
 import {
 	addSchedule,
 	type CommandResult,
@@ -29,6 +24,11 @@ import {
 	runScheduleNow,
 	type ScheduleWhen,
 } from "../src/index.ts";
+import {
+	calendarFor,
+	cronFor,
+	maxCalendarEntries,
+} from "../src/schedule/calendar.ts";
 
 const macOS = process.platform === "darwin";
 const entry = fileURLToPath(new URL("../src/cli/entry.ts", import.meta.url));
@@ -433,6 +433,20 @@ test.skipIf(!macOS)(
 			).rejects.toThrow(message);
 		expect(fake.calls).toEqual([]);
 		expect(await exists(system.launchAgentsDir)).toBe(false);
+	},
+);
+
+test.skipIf(!macOS)(
+	"render true schedules Chrome for app shells, as it reads everywhere else",
+	async () => {
+		const { repo, system } = await sandbox();
+		const plan = planSchedule(
+			url,
+			{ daily: "09:00" },
+			{ ...system, repo, render: true },
+		);
+		const at = plan.command.indexOf("--render");
+		expect(plan.command[at + 1]).toBe("auto");
 	},
 );
 

@@ -1,5 +1,5 @@
 import { expect, onTestFinished, test } from "bun:test";
-import { parseArgs } from "../src/cli/args.ts";
+import { parseArgs } from "../src/command/args.ts";
 import { hashContent } from "../src/core/hash.ts";
 import { extractPage } from "../src/extract/html.ts";
 import { read } from "../src/read/read.ts";

@@ -4,7 +4,15 @@ import { maxCrawlPages } from "../core/limits.ts";
 import type { RenderMode } from "../core/types.ts";
 import type { CrawlOptions, FetchOptions } from "../settings.ts";
 import { type Format, formats, isFormat } from "../write/formats.ts";
-import type { ScheduleWhen } from "./calendar.ts";
+
+// When a scheduled archive runs, in local time. Each form is its flag:
+// daily "09:00", hourly 15 (the minute), weekly "mon 09:00", or five cron
+// fields.
+export type ScheduleWhen =
+	| { daily: string }
+	| { hourly: number }
+	| { weekly: string }
+	| { cron: string };
 
 export const commands = [
 	"read",

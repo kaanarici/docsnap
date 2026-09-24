@@ -10,25 +10,7 @@ export type {
 	HistoryEntry,
 } from "./archive/archive.ts";
 export { archive, at, history } from "./archive/archive.ts";
-export type { CalendarEntry, ScheduleWhen } from "./cli/calendar.ts";
-export type {
-	CommandResult,
-	Launchctl,
-	LaunchdOptions,
-	ScheduledArchive,
-	ScheduleList,
-	ScheduleOptions,
-	SchedulePlan,
-	ScheduleRef,
-	ScheduleStatus,
-} from "./cli/launchd.ts";
-export {
-	addSchedule,
-	listSchedules,
-	planSchedule,
-	removeSchedule,
-	runScheduleNow,
-} from "./cli/launchd.ts";
+export type { ScheduleWhen } from "./command/args.ts";
 export { InputError, type InputErrorCode } from "./core/errors.ts";
 export type {
 	FailureKind,
@@ -49,6 +31,25 @@ export { crawl } from "./crawl/crawl.ts";
 export { type MapResult, map } from "./crawl/map.ts";
 export type { ReadOptions } from "./read/read.ts";
 export { read } from "./read/read.ts";
+export type { CalendarEntry } from "./schedule/calendar.ts";
+export type {
+	CommandResult,
+	Launchctl,
+	LaunchdOptions,
+	ScheduledArchive,
+	ScheduleList,
+	ScheduleOptions,
+	SchedulePlan,
+	ScheduleRef,
+	ScheduleStatus,
+} from "./schedule/launchd.ts";
+export {
+	addSchedule,
+	listSchedules,
+	planSchedule,
+	removeSchedule,
+	runScheduleNow,
+} from "./schedule/launchd.ts";
 export type { CrawlOptions, FetchOptions } from "./settings.ts";
 export { defaultPlugins } from "./settings.ts";
 export type { FolderOptions, FolderSummary } from "./write/folder.ts";

@@ -1,4 +1,4 @@
-import type { Invocation } from "../args.ts";
+import type { Invocation } from "../../command/args.ts";
 import {
 	addSchedule,
 	listSchedules,
@@ -6,7 +6,7 @@ import {
 	removeSchedule,
 	runScheduleNow,
 	type ScheduledArchive,
-} from "../launchd.ts";
+} from "../../schedule/launchd.ts";
 import { succeed } from "../respond.ts";
 
 export async function runSchedule(

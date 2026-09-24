@@ -1,5 +1,5 @@
 import { archive, at, history } from "../../archive/archive.ts";
-import type { ArchiveFlags, RepoFlags } from "../args.ts";
+import type { ArchiveFlags, RepoFlags } from "../../command/args.ts";
 import { succeed } from "../respond.ts";
 import { crawlWarnings, readNothing } from "./crawl.ts";
 

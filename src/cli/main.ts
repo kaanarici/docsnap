@@ -1,6 +1,6 @@
 import packageJson from "../../package.json";
+import { type Invocation, parseArgs } from "../command/args.ts";
 import { errorCode, errorMessage, InputError } from "../core/errors.ts";
-import { type Invocation, parseArgs } from "./args.ts";
 import { help } from "./help.ts";
 import { fail, succeed } from "./respond.ts";
 

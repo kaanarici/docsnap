@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { parseArgs } from "../src/cli/args.ts";
+import { parseArgs } from "../src/command/args.ts";
 import { documentFixtures } from "./document-binaries.ts";
 import { tempDir } from "./fixtures.ts";
 

@@ -1,9 +1,9 @@
+import type { CrawlFlags, CrawlOutputFlags } from "../../command/args.ts";
 import { InputError } from "../../core/errors.ts";
 import { type CrawlSummary, crawl } from "../../crawl/crawl.ts";
 import { map } from "../../crawl/map.ts";
 import { type FolderSummary, writeFolder } from "../../write/folder.ts";
 import { pageJson } from "../../write/formats.ts";
-import type { CrawlFlags, CrawlOutputFlags } from "../args.ts";
 import { fail, pageFailure, succeed } from "../respond.ts";
 
 // Without -o, a crawl prints one JSON page per line as pages arrive and its

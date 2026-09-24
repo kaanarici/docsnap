@@ -1,4 +1,4 @@
-import { realpathSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { mkdir, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
@@ -10,23 +10,28 @@ import {
 	defaultArchive,
 	lastRun,
 } from "../archive/archive.ts";
+import { parseArgs, type ScheduleWhen } from "../command/args.ts";
 import { errorMessage, InputError, isNotFound } from "../core/errors.ts";
 import { shortHash } from "../core/hash.ts";
 import { parseWith } from "../core/json.ts";
-import { publicUrl, resolveCrawlSettings } from "../settings.ts";
+import { publicUrl, renderMode, resolveCrawlSettings } from "../settings.ts";
 import { isFormat } from "../write/formats.ts";
-import { parseArgs } from "./args.ts";
-import {
-	type CalendarEntry,
-	calendarFor,
-	cronFor,
-	type ScheduleWhen,
-} from "./calendar.ts";
+import { type CalendarEntry, calendarFor, cronFor } from "./calendar.ts";
 import { type PlistDict, plistXml } from "./plist.ts";
 
-// The script bun runs for the CLI, from source or from dist; a job starts
-// it by path. Scheduling installs the CLI, so it lives beside it.
-const cliEntry = fileURLToPath(new URL("./entry.ts", import.meta.url));
+// The script bun runs for the CLI, which a job starts by path: beside this
+// module once bundled into dist/, and in src/cli/ in a checkout.
+function cliEntry() {
+	const entry = [
+		new URL("./entry.ts", import.meta.url),
+		new URL("../cli/entry.ts", import.meta.url),
+	]
+		.map((url) => fileURLToPath(url))
+		.find((path) => existsSync(path));
+	if (!entry)
+		throw new Error("Cannot find the DocSnap CLI to run on a schedule");
+	return entry;
+}
 
 // Labels and plist names of DocSnap jobs: dev.docsnap.<id>.
 const labelPrefix = "dev.docsnap.";
@@ -123,7 +128,7 @@ export function planSchedule(
 	const repo = resolve(options.repo ?? defaultArchive);
 	const flags = archiveFlags(options);
 	const bun = bunPath();
-	const command = [bun, cliEntry, "archive", seed, "--repo", repo, ...flags];
+	const command = [bun, cliEntry(), "archive", seed, "--repo", repo, ...flags];
 	// The job runs the CLI, so its arguments must be ones the CLI accepts
 	// as an archive, not as a request for help.
 	if (parseArgs(command.slice(2)).command !== "archive")
@@ -341,15 +346,9 @@ function archiveFlags(options: ScheduledArchiveOptions): string[] {
 	for (const glob of options.exclude ?? []) flags.push("--exclude", glob);
 	if (options.concurrency !== undefined)
 		flags.push("--concurrency", String(options.concurrency));
+	// As everywhere, true means Chrome for app shells only.
 	if (options.render !== undefined)
-		flags.push(
-			"--render",
-			options.render === true
-				? "always"
-				: options.render === false
-					? "never"
-					: options.render,
-		);
+		flags.push("--render", renderMode(options.render));
 	if (options.preferMarkdown) flags.push("--prefer-markdown");
 	if (options.ocr === false) flags.push("--no-ocr");
 	if (options.timeoutMs !== undefined)
@@ -444,13 +443,14 @@ async function readJob(id: string, plist: string): Promise<ScheduledArchive> {
 	const args = parseArgs(job.ProgramArguments.slice(2));
 	if (args.command !== "archive")
 		throw new Error("It does not run docsnap archive.");
+	const { url } = args;
 	const { repo } = args.options;
 	const calendar = [job.StartCalendarInterval].flat();
 	const cron = cronFor(calendar);
 	return {
 		id,
 		label: job.Label,
-		url: args.url,
+		url,
 		// launchd runs jobs in /.
 		repo: repo === undefined ? defaultArchive : resolve("/", repo),
 		...(cron ? { cron } : {}),

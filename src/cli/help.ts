@@ -1,5 +1,5 @@
+import type { Command } from "../command/args.ts";
 import { formats } from "../write/formats.ts";
-import type { Command } from "./args.ts";
 
 const fetchHelp = `  --render [auto|always]        read through local Chrome: auto (the bare flag) for pages
                                 that serve an empty app shell, always for every page; off by default

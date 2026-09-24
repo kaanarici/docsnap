@@ -15,8 +15,10 @@ const layers = [
 	["read"], // one URL to one page
 	["crawl"], // pages under a scope
 	["write"], // formats and folders
-	["archive"], // git history and launchd schedules
-	["cli"], // the executable, and schedules that install it
+	["archive"], // git history of crawled sites
+	["command"], // the command-line grammar the CLI and scheduled jobs share
+	["schedule"], // launchd jobs that run the archive command
+	["cli"], // the executable
 	["index"], // the library
 ] as const;
 

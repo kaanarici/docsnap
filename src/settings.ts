@@ -102,7 +102,7 @@ export function publicUrl(value: string): string {
 	return href;
 }
 
-function renderMode(value: FetchOptions["render"]): RenderMode {
+export function renderMode(value: FetchOptions["render"]): RenderMode {
 	if (value === undefined || value === false) return "never";
 	if (value === true) return "auto";
 	if (value === "auto" || value === "always" || value === "never") return value;
