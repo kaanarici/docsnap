@@ -16,6 +16,7 @@ import { loadedRobots, resourceAllowed } from "../fetch/robots.ts";
 import { inspect } from "../read/inspect.ts";
 import { type Inspection, toPage } from "../read/page.ts";
 import {
+	type ChromeSession,
 	type ChromeSummary,
 	chromeSummary,
 	closeChromeSession,
@@ -23,7 +24,7 @@ import {
 	createChromeSession,
 } from "../render/session.ts";
 import { type CrawlOptions, resolveCrawlSettings } from "../settings.ts";
-import { crawlQueue } from "./queue.ts";
+import { type CrawlQueue, crawlQueue } from "./queue.ts";
 
 export type CrawlSummary = {
 	seedUrl: string;
@@ -107,6 +108,24 @@ export function crawl(url: string, options: CrawlOptions = {}): CrawlRun {
 	};
 }
 
+// What a crawl run keeps while it reads: its settings and discovery, the
+// reads in flight, what it has captured, and its running summary.
+type Crawl = {
+	settings: CrawlSettings;
+	session: DiscoverySession;
+	cache: PageCache | undefined;
+	chrome: ChromeSession;
+	queue: CrawlQueue;
+	// Reads in flight, by the order they started in.
+	active: Map<number, Promise<Read>>;
+	started: number;
+	captured: Set<string>;
+	summary: CrawlSummary;
+	// A failure that says nothing about whether its page still exists.
+	transient: boolean;
+};
+type Read = { id: number; item: DiscoveredUrl; inspection: Inspection };
+
 // Reads pages as the queue releases them, up to the concurrency and the
 // page limit, and yields each one as it settles.
 async function* run(
@@ -114,78 +133,36 @@ async function* run(
 	session: DiscoverySession,
 	cache: PageCache | undefined,
 ): AsyncGenerator<ReadResult, CrawlSummary> {
-	const chrome = createChromeSession(
-		crawlChromeBudgetMs(settings, Math.min(settings.max, 100)),
-	);
-	const gate = (url: string) => resourceAllowed(url, settings);
-	const queue = crawlQueue(session.frontier, settings.perOrigin);
-	const captured = new Set<string>();
-	const summary: CrawlSummary = {
-		seedUrl: settings.seedUrl,
-		scope: session.scope,
-		pages: 0,
-		reused: 0,
-		failed: 0,
-		duplicates: 0,
-		byFailureKind: {},
-		complete: false,
-		maxReached: false,
-		discoveryTruncated: false,
+	const crawl: Crawl = {
+		settings,
+		session,
+		cache,
+		chrome: createChromeSession(
+			crawlChromeBudgetMs(settings, Math.min(settings.max, 100)),
+		),
+		queue: crawlQueue(session.frontier, settings.perOrigin),
+		active: new Map(),
+		started: 0,
+		captured: new Set(),
+		summary: {
+			seedUrl: settings.seedUrl,
+			scope: session.scope,
+			pages: 0,
+			reused: 0,
+			failed: 0,
+			duplicates: 0,
+			byFailureKind: {},
+			complete: false,
+			maxReached: false,
+			discoveryTruncated: false,
+		},
+		transient: false,
 	};
-	let transient = false;
-	type Done = { id: number; item: DiscoveredUrl; inspection: Inspection };
-	const active = new Map<number, Promise<Done>>();
-	let nextId = 0;
-	const startReads = () => {
-		while (
-			active.size < settings.concurrency &&
-			summary.pages + active.size < settings.max
-		) {
-			const item = queue.next();
-			if (!item) return;
-			const id = nextId++;
-			const task = inspect(item, settings, {
-				chrome,
-				...(item.wasSeed ? {} : { gate }),
-				alternateGate: gate,
-				filters: settings,
-				extraction: { purpose: "crawl" },
-				...(cache ? { cache } : {}),
-			}).then((inspection) => ({ id, item, inspection }));
-			active.set(id, task);
-		}
-	};
-	// What a read yields: its failure, counted; its page, unless another URL
-	// already led to it; or nothing.
-	const settle = async (
-		item: DiscoveredUrl,
-		inspection: Inspection,
-	): Promise<ReadResult | undefined> => {
-		const { record, resources } = inspection;
-		if (!record.ok) {
-			countFailure(summary, record, item.wasSeed === true);
-			if (record.status === 429) queue.rateLimited(item);
-			if (transientFailures.has(record.failureKind)) transient = true;
-			return { ...record, contentTrust: "unverified_web" };
-		}
-		const keys = identityKeys(record);
-		if (keys.some((key) => captured.has(key))) {
-			summary.duplicates++;
-			return undefined;
-		}
-		for (const key of keys) captured.add(key);
-		summary.pages++;
-		if (inspection.reused) summary.reused++;
-		const page = inspection.reused ?? toPage(record, inspection);
-		if (cache && inspection.contentType && cacheable(page))
-			await cache.store(cachedPage(page, resources, inspection.contentType));
-		return page;
-	};
-
+	const { active, queue, summary } = crawl;
 	try {
 		for (;;) {
 			settings.signal?.throwIfAborted();
-			startReads();
+			startReads(crawl);
 			if (active.size === 0) {
 				if (!session.pending) break;
 				await session.pending;
@@ -197,14 +174,74 @@ async function* run(
 			queue.finished(item);
 			follow(session, inspection);
 			summary.discoveryTruncated ||= Boolean(inspection.resources.truncated);
-			const result = await settle(item, inspection);
+			const result = await settle(crawl, item, inspection);
 			if (result) yield result;
 		}
 	} finally {
 		// Abandoned iteration: let in-flight reads finish before Chrome closes.
 		await Promise.allSettled(active.values());
-		await closeChromeSession(chrome);
+		await closeChromeSession(crawl.chrome);
 	}
+	return finish(crawl);
+}
+
+// Starts reads until the concurrency or the page limit is reached, or the
+// queue has nothing that may start now.
+function startReads(crawl: Crawl) {
+	const { settings, active, summary, queue, cache, chrome } = crawl;
+	const gate = (url: string) => resourceAllowed(url, settings);
+	while (
+		active.size < settings.concurrency &&
+		summary.pages + active.size < settings.max
+	) {
+		const item = queue.next();
+		if (!item) return;
+		const id = crawl.started++;
+		const task = inspect(item, settings, {
+			chrome,
+			...(item.wasSeed ? {} : { gate }),
+			alternateGate: gate,
+			filters: settings,
+			extraction: { purpose: "crawl" },
+			...(cache ? { cache } : {}),
+		}).then((inspection) => ({ id, item, inspection }));
+		active.set(id, task);
+	}
+}
+
+// What a read yields: its failure, counted; its page, unless another URL
+// already led to it; or nothing.
+async function settle(
+	crawl: Crawl,
+	item: DiscoveredUrl,
+	inspection: Inspection,
+): Promise<ReadResult | undefined> {
+	const { summary, captured, cache } = crawl;
+	const { record, resources } = inspection;
+	if (!record.ok) {
+		countFailure(summary, record, item.wasSeed === true);
+		if (record.status === 429) crawl.queue.rateLimited(item);
+		if (transientFailures.has(record.failureKind)) crawl.transient = true;
+		return { ...record, contentTrust: "unverified_web" };
+	}
+	const keys = identityKeys(record);
+	if (keys.some((key) => captured.has(key))) {
+		summary.duplicates++;
+		return undefined;
+	}
+	for (const key of keys) captured.add(key);
+	summary.pages++;
+	if (inspection.reused) summary.reused++;
+	const page = inspection.reused ?? toPage(record, inspection);
+	if (cache && inspection.contentType && cacheable(page))
+		await cache.store(cachedPage(page, resources, inspection.contentType));
+	return page;
+}
+
+// The summary, once every read has settled: whether the crawl reached
+// everything it found, and what stopped it if not.
+async function finish(crawl: Crawl): Promise<CrawlSummary> {
+	const { settings, session, summary, queue } = crawl;
 	const exhausted = queue.exhausted();
 	const origin = new URL(session.seed).origin;
 	const robots = await loadedRobots(origin, settings);
@@ -213,14 +250,14 @@ async function* run(
 	// The limit matters only if it left pages unread.
 	summary.maxReached = !exhausted && summary.pages >= settings.max;
 	summary.discoveryTruncated ||= session.frontier.truncated;
-	const render = chromeSummary(chrome);
+	const render = chromeSummary(crawl.chrome);
 	if (render) summary.render = render;
 	summary.complete =
 		exhausted &&
 		!summary.discoveryTruncated &&
 		!summary.stopReason &&
 		!summary.robots &&
-		!transient &&
+		!crawl.transient &&
 		!queue.skipped &&
 		!render?.truncated &&
 		!render?.unavailable;
