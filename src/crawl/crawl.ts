@@ -109,6 +109,8 @@ export function crawl(url: string, options: CrawlOptions = {}): CrawlRun {
 	};
 }
 
+// Reads pages as the queue releases them, up to the concurrency and the
+// page limit, and yields each one as it settles.
 async function* run(
 	settings: CrawlSettings,
 	session: DiscoverySession,
@@ -136,30 +138,56 @@ async function* run(
 	type Done = { id: number; item: DiscoveredUrl; inspection: Inspection };
 	const active = new Map<number, Promise<Done>>();
 	let nextId = 0;
-	const start = (item: DiscoveredUrl) => {
-		const id = nextId++;
-		const task = inspect(item, settings, {
-			chrome,
-			...(item.wasSeed ? {} : { gate }),
-			alternateGate: gate,
-			filters: settings,
-			extraction: { purpose: "crawl" },
-			...(cache ? { cache } : {}),
-		}).then((inspection) => ({ id, item, inspection }));
-		active.set(id, task);
+	const startReads = () => {
+		while (
+			active.size < settings.concurrency &&
+			summary.pages + active.size < settings.max
+		) {
+			const item = queue.next();
+			if (!item) return;
+			const id = nextId++;
+			const task = inspect(item, settings, {
+				chrome,
+				...(item.wasSeed ? {} : { gate }),
+				alternateGate: gate,
+				filters: settings,
+				extraction: { purpose: "crawl" },
+				...(cache ? { cache } : {}),
+			}).then((inspection) => ({ id, item, inspection }));
+			active.set(id, task);
+		}
+	};
+	// What a read yields: its failure, counted; its page, unless another URL
+	// already led to it; or nothing.
+	const settle = async (
+		item: DiscoveredUrl,
+		inspection: Inspection,
+	): Promise<ReadResult | undefined> => {
+		const { record, resources } = inspection;
+		if (!record.ok) {
+			countFailure(summary, record, item.wasSeed === true);
+			if (record.status === 429) queue.rateLimited(item);
+			if (transientFailures.has(record.failureKind)) transient = true;
+			return { ...record, contentTrust: "unverified_web" };
+		}
+		const keys = identityKeys(record);
+		if (keys.some((key) => captured.has(key))) {
+			summary.duplicates++;
+			return undefined;
+		}
+		for (const key of keys) captured.add(key);
+		summary.pages++;
+		if (inspection.reused) summary.reused++;
+		const page = inspection.reused ?? toPage(record, inspection);
+		if (cache && inspection.contentType && cacheable(page))
+			await cache.store(cachedPage(page, resources, inspection.contentType));
+		return page;
 	};
 
 	try {
 		for (;;) {
 			settings.signal?.throwIfAborted();
-			while (
-				active.size < settings.concurrency &&
-				summary.pages + active.size < settings.max
-			) {
-				const item = queue.next();
-				if (!item) break;
-				start(item);
-			}
+			startReads();
 			if (active.size === 0) {
 				if (!session.pending) break;
 				await session.pending;
@@ -169,32 +197,10 @@ async function* run(
 			const { id, item, inspection } = await Promise.race(active.values());
 			active.delete(id);
 			queue.finished(item);
-			const { record, resources } = inspection;
-			if (record.ok)
-				session.frontier.observeLinks(record.finalUrl, record.links);
-			session.frontier.observeLinks(record.finalUrl, resources.links);
-			if (resources.next)
-				session.frontier.observeLinks(record.finalUrl, [resources.next]);
-			summary.discoveryTruncated ||= Boolean(resources.truncated);
-			if (!record.ok) {
-				countFailure(summary, record, item.wasSeed === true);
-				if (record.status === 429) queue.rateLimited(item);
-				if (transientFailures.has(record.failureKind)) transient = true;
-				yield { ...record, contentTrust: "unverified_web" };
-				continue;
-			}
-			const keys = identityKeys(record);
-			if (keys.some((key) => captured.has(key))) {
-				summary.duplicates++;
-				continue;
-			}
-			for (const key of keys) captured.add(key);
-			summary.pages++;
-			if (inspection.reused) summary.reused++;
-			const page = inspection.reused ?? toPage(record, inspection);
-			if (cache && inspection.contentType && cacheable(page))
-				await cache.store(cachedPage(page, resources, inspection.contentType));
-			yield page;
+			follow(session, inspection);
+			summary.discoveryTruncated ||= Boolean(inspection.resources.truncated);
+			const result = await settle(item, inspection);
+			if (result) yield result;
 		}
 	} finally {
 		// Abandoned iteration: let in-flight reads finish before Chrome closes.
@@ -221,6 +227,16 @@ async function* run(
 		!render?.truncated &&
 		!render?.unavailable;
 	return summary;
+}
+
+// Feeds the links a read found to discovery: the page's own, what else the
+// response linked to, and its rel=next page.
+function follow(session: DiscoverySession, inspection: Inspection) {
+	const { record, resources } = inspection;
+	if (record.ok) session.frontier.observeLinks(record.finalUrl, record.links);
+	session.frontier.observeLinks(record.finalUrl, resources.links);
+	if (resources.next)
+		session.frontier.observeLinks(record.finalUrl, [resources.next]);
 }
 
 // Counts a failure, and what it says about the crawl: why its seed could
