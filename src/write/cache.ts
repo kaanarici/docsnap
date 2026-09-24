@@ -46,7 +46,10 @@ export const cacheIndex = z.object({
 	// By the URL each page was read from.
 	pages: z.record(z.string(), cacheEntry),
 });
-const cachedPage = z.object({
+// A cache record: the page as a crawl yielded it, less what belongs to that
+// run, and the resources and content type that come with it. Storing
+// parses through this schema, so a record holds exactly these fields.
+export const cachedPageSchema = z.object({
 	page: z.object({
 		ok: z.literal(true),
 		url: z.string(),
@@ -156,7 +159,10 @@ export async function openFolderCache(
 							cached.page.sourceHash === source.sourceHash,
 					)
 				: Promise.resolve(undefined),
-		store: async (cached) => {
+		store: async (given) => {
+			// Only what the schema names is kept.
+			const cached = parseWith(cachedPageSchema, given);
+			if (!cached) return;
 			const { page, contentType } = cached;
 			const url = page.sourceUrl ?? page.finalUrl;
 			const kept = prior.get(url);
@@ -237,7 +243,7 @@ async function readRecord(
 		const text = gunzipSync(bytes, {
 			maxOutputLength: maxRecordBytes,
 		}).toString("utf8");
-		const cached = parseWith(cachedPage, JSON.parse(text));
+		const cached = parseWith(cachedPageSchema, JSON.parse(text));
 		if (
 			!cached ||
 			(cached.page.sourceUrl ?? cached.page.finalUrl) !== url ||

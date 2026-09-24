@@ -1,4 +1,4 @@
-import type { CachedPage, OpenPageCache, PageCache } from "../core/cache.ts";
+import type { OpenPageCache, PageCache } from "../core/cache.ts";
 import { identityKeys } from "../core/identity.ts";
 import type {
 	CrawlSettings,
@@ -6,7 +6,6 @@ import type {
 	FailureKind,
 	Page,
 	PageFailure,
-	PageResources,
 	ReadResult,
 } from "../core/types.ts";
 import { type DiscoverySession, startDiscovery } from "../discover/index.ts";
@@ -241,7 +240,11 @@ async function settle(
 	if (inspection.reused) summary.reused++;
 	const page = inspection.reused ?? toPage(record, inspection);
 	if (cache && inspection.contentType && cacheable(page))
-		await cache.store(cachedPage(page, resources, inspection.contentType));
+		await cache.store({
+			page,
+			resources,
+			contentType: inspection.contentType,
+		});
 	return page;
 }
 
@@ -304,32 +307,4 @@ function countFailure(
 // a Chrome render or a plugin's page drew on other requests.
 function cacheable(page: Page) {
 	return page.byteSource !== "chrome" && page.plugin === undefined;
-}
-
-// The page without what belongs to this run, or to a read's captures.
-function cachedPage(
-	page: Page,
-	resources: PageResources,
-	contentType: string,
-): CachedPage {
-	const {
-		source: _,
-		wasSeed: __,
-		fetchedAt: ___,
-		raw: ____,
-		screenshot: _____,
-		pdf: ______,
-		captureErrors: _______,
-		section: ________,
-		...kept
-	} = page;
-	const { next, truncated } = resources;
-	return {
-		page: kept,
-		resources: {
-			...(next ? { next } : {}),
-			...(truncated ? { truncated } : {}),
-		},
-		contentType,
-	};
 }
