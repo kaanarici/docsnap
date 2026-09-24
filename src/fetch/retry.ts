@@ -24,6 +24,17 @@ export function retryDelayMs(
 	return Math.min(250 * 2 ** attempt + Math.floor(Math.random() * 80), 2500);
 }
 
+// The later of two retry times.
+export function laterRetry(
+	current: string | undefined,
+	candidate: string | undefined,
+): string | undefined {
+	if (!candidate) return current;
+	return !current || Date.parse(candidate) > Date.parse(current)
+		? candidate
+		: current;
+}
+
 export function retryAtFromHeader(
 	retryAfter?: string | null,
 	now = Date.now(),

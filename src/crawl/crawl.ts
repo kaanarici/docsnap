@@ -1,4 +1,4 @@
-import { candidateKey, identityKeys } from "../core/identity.ts";
+import { identityKeys } from "../core/identity.ts";
 import type {
 	CachedPage,
 	CrawlSettings,
@@ -7,11 +7,13 @@ import type {
 	OpenPageCache,
 	Page,
 	PageCache,
+	PageFailure,
 	PageResources,
 	ReadResult,
 } from "../core/types.ts";
 import { type DiscoverySession, startDiscovery } from "../discover/index.ts";
 import { extractionIdentity } from "../extract/versions.ts";
+import { laterRetry } from "../fetch/retry.ts";
 import { loadedRobots, resourceAllowed } from "../fetch/robots.ts";
 import { inspect } from "../read/inspect.ts";
 import { type Inspection, toPage } from "../read/page.ts";
@@ -23,6 +25,7 @@ import {
 	createChromeSession,
 } from "../render/session.ts";
 import { type CrawlOptions, resolveCrawlSettings } from "../settings.ts";
+import { crawlQueue } from "./queue.ts";
 
 export type CrawlSummary = {
 	seedUrl: string;
@@ -115,9 +118,8 @@ async function* run(
 		crawlChromeBudgetMs(settings, Math.min(settings.max, 100)),
 	);
 	const gate = (url: string) => resourceAllowed(url, settings);
-	const seen = new Set<string>();
+	const queue = crawlQueue(session.frontier, settings.perOrigin);
 	const captured = new Set<string>();
-	const rateLimited = new Set<string>();
 	const summary: CrawlSummary = {
 		seedUrl: settings.seedUrl,
 		scope: session.scope,
@@ -132,44 +134,8 @@ async function* run(
 	};
 	let transient = false;
 	type Done = { id: number; item: DiscoveredUrl; inspection: Inspection };
-	const active = new Map<number, { origin: string; task: Promise<Done> }>();
+	const active = new Map<number, Promise<Done>>();
 	let nextId = 0;
-
-	const originOf = (item: DiscoveredUrl) => new URL(item.url).origin;
-	const busy = (origin: string) => {
-		let count = 0;
-		for (const entry of active.values()) if (entry.origin === origin) count++;
-		return count >= settings.perOrigin;
-	};
-	// URLs whose origin is at its concurrency limit wait here, in order.
-	const waiting: DiscoveredUrl[] = [];
-	const nextUnseen = (): DiscoveredUrl | undefined => {
-		for (;;) {
-			const [item] = session.frontier.take(1);
-			if (!item) return undefined;
-			const key = candidateKey(item.url);
-			if (seen.has(key)) continue;
-			seen.add(key);
-			if (!rateLimited.has(originOf(item))) return item;
-			transient = true;
-		}
-	};
-	const takeNext = (): DiscoveredUrl | undefined => {
-		for (let index = 0; index < waiting.length; ) {
-			const item = waiting[index]!;
-			// A rate-limited origin gets no new requests, queued or not.
-			if (rateLimited.has(originOf(item))) {
-				waiting.splice(index, 1);
-				transient = true;
-			} else if (!busy(originOf(item))) return waiting.splice(index, 1)[0];
-			else index++;
-		}
-		for (let item = nextUnseen(); item; item = nextUnseen()) {
-			if (!busy(originOf(item))) return item;
-			waiting.push(item);
-		}
-		return undefined;
-	};
 	const start = (item: DiscoveredUrl) => {
 		const id = nextId++;
 		const task = inspect(item, settings, {
@@ -180,7 +146,7 @@ async function* run(
 			extraction: { purpose: "crawl" },
 			...(cache ? { cache } : {}),
 		}).then((inspection) => ({ id, item, inspection }));
-		active.set(id, { origin: originOf(item), task });
+		active.set(id, task);
 	};
 
 	try {
@@ -190,7 +156,7 @@ async function* run(
 				active.size < settings.concurrency &&
 				summary.pages + active.size < settings.max
 			) {
-				const item = takeNext();
+				const item = queue.next();
 				if (!item) break;
 				start(item);
 			}
@@ -200,10 +166,9 @@ async function* run(
 				delete session.pending;
 				continue;
 			}
-			const { id, item, inspection } = await Promise.race(
-				[...active.values()].map((entry) => entry.task),
-			);
+			const { id, item, inspection } = await Promise.race(active.values());
 			active.delete(id);
+			queue.finished(item);
 			const { record, resources } = inspection;
 			if (record.ok)
 				session.frontier.observeLinks(record.finalUrl, record.links);
@@ -212,26 +177,9 @@ async function* run(
 				session.frontier.observeLinks(record.finalUrl, [resources.next]);
 			summary.discoveryTruncated ||= Boolean(resources.truncated);
 			if (!record.ok) {
-				if (item.wasSeed)
-					summary.seedFailure ??= {
-						error: record.error,
-						failureKind: record.failureKind,
-						status: record.status,
-					};
-				if (record.status === 429) {
-					rateLimited.add(originOf(item));
-					summary.stopReason = "rate_limited";
-					if (
-						record.retryAt &&
-						(!summary.retryAt ||
-							Date.parse(record.retryAt) > Date.parse(summary.retryAt))
-					)
-						summary.retryAt = record.retryAt;
-				}
+				countFailure(summary, record, item.wasSeed === true);
+				if (record.status === 429) queue.rateLimited(item);
 				if (transientFailures.has(record.failureKind)) transient = true;
-				summary.failed++;
-				summary.byFailureKind[record.failureKind] =
-					(summary.byFailureKind[record.failureKind] ?? 0) + 1;
 				yield { ...record, contentTrust: "unverified_web" };
 				continue;
 			}
@@ -250,10 +198,10 @@ async function* run(
 		}
 	} finally {
 		// Abandoned iteration: let in-flight reads finish before Chrome closes.
-		await Promise.allSettled([...active.values()].map((entry) => entry.task));
+		await Promise.allSettled(active.values());
 		await closeChromeSession(chrome);
 	}
-	const exhausted = waiting.length === 0 && nextUnseen() === undefined;
+	const exhausted = queue.exhausted();
 	const origin = new URL(session.seed).origin;
 	const robots = await loadedRobots(origin, settings);
 	if (robots?.unavailable)
@@ -269,9 +217,29 @@ async function* run(
 		!summary.stopReason &&
 		!summary.robots &&
 		!transient &&
+		!queue.skipped &&
 		!render?.truncated &&
 		!render?.unavailable;
 	return summary;
+}
+
+// Counts a failure, and what it says about the crawl: why its seed could
+// not be read, and until when a site asked for no more requests.
+function countFailure(
+	summary: CrawlSummary,
+	record: PageFailure,
+	wasSeed: boolean,
+) {
+	const { error, failureKind, status } = record;
+	if (wasSeed) summary.seedFailure ??= { error, failureKind, status };
+	if (status === 429) {
+		summary.stopReason = "rate_limited";
+		const retryAt = laterRetry(summary.retryAt, record.retryAt);
+		if (retryAt) summary.retryAt = retryAt;
+	}
+	summary.failed++;
+	summary.byFailureKind[failureKind] =
+		(summary.byFailureKind[failureKind] ?? 0) + 1;
 }
 
 // A page one response made can be reused while that response is unchanged;

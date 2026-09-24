@@ -26,6 +26,7 @@ import {
 import { refreshUrl } from "./refresh.ts";
 import { failed, failureKind } from "./result.ts";
 import {
+	laterRetry,
 	retryAtFromHeader,
 	retryDelayMs,
 	shouldRetry,
@@ -248,7 +249,7 @@ async function fetchOnce(
 				);
 			const retryAfter = response.headers.get("retry-after");
 			if (response.status === 429)
-				retryAt = latest(retryAt, retryAtFromHeader(retryAfter));
+				retryAt = laterRetry(retryAt, retryAtFromHeader(retryAfter));
 			if (shouldRetry(response.status, attempt, retryAfter)) {
 				await awaitWithSignal(
 					Bun.sleep(retryDelayMs(attempt, retryAfter)),
@@ -352,14 +353,6 @@ async function classify(
 	return request.plugins
 		? applyPlugins(ok, request.settings, request.allowUrl)
 		: ok;
-}
-
-// The later of two retry times.
-function latest(current: string | undefined, candidate: string | undefined) {
-	if (!candidate) return current;
-	return !current || Date.parse(candidate) > Date.parse(current)
-		? candidate
-		: current;
 }
 
 // The first plugin that replaces a response wins. A plugin that throws is
