@@ -28,25 +28,50 @@ import { stripControls } from "./structured-fallback-shared.ts";
 import { titleFromContent } from "./title.ts";
 import { type ExtractionEngine, extractorVersion } from "./versions.ts";
 
+// What an extractor made of a source. Where the Markdown came from decides
+// how a page is built from it, so each origin carries only its own fields.
 export type ExtractedBody = {
 	markdown: string;
-	extractor: PageExtractor;
-	engine?: ExtractionEngine;
 	title?: string;
-	canonicalUrl?: string;
 	truncated?: boolean;
-	// Source heading ids for extractors that return Markdown without ids.
-	headingIds?: ReadonlyMap<string, string>;
-	selection?: FragmentSelection;
-	plugin?: string;
-	jsonLd?: JsonValue[];
-	data?: unknown;
-	// DocSnap wrote the Markdown itself from a structured source such as a
-	// data file. Page-chrome cleanup could only damage it, and prose-quality
-	// heuristics do not describe it.
-	generated?: true;
 	warnings?: string[];
-};
+} & (
+	| {
+			// Defuddle's Markdown for an article. Defuddle drops the ids of the
+			// source's headings, so they come beside it.
+			origin: "article";
+			headingIds: ReadonlyMap<string, string>;
+			canonicalUrl?: string;
+			jsonLd?: JsonValue[];
+	  }
+	| {
+			// Page HTML DocSnap serialized itself, or the page's plain text.
+			origin: "html";
+			extractor: "structured" | "fallback";
+			canonicalUrl?: string;
+			jsonLd?: JsonValue[];
+	  }
+	| {
+			// The source element a reader asked for, exactly as serialized.
+			origin: "selection";
+			selection: FragmentSelection;
+			canonicalUrl?: string;
+	  }
+	| { origin: "plugin"; plugin: string; data?: unknown; jsonLd?: JsonValue[] }
+	| {
+			// A Markdown file, or a document an engine converted to Markdown.
+			origin: "markdown";
+			engine?: Exclude<ExtractionEngine, "defuddle">;
+	  }
+	| { origin: "code" }
+	| {
+			// DocSnap wrote the Markdown itself from a structured source such
+			// as a data file. Page-chrome cleanup could only damage it, and
+			// prose-quality heuristics do not describe it.
+			origin: "generated";
+			data?: unknown;
+	  }
+);
 
 export function recordFromExtracted(
 	input: FetchedUrl,
@@ -55,8 +80,9 @@ export function recordFromExtracted(
 ): PageRecord {
 	const { result, source, wasSeed } = input;
 	const text = stripControls(extracted.markdown);
+	const generated = extracted.origin === "generated";
 	const cleaned =
-		extracted.selection || extracted.generated
+		generated || extracted.origin === "selection"
 			? text.trim()
 			: cleanMarkdown(text);
 	const title = titleFromContent(
@@ -64,7 +90,10 @@ export function recordFromExtracted(
 		extracted.title && stripControls(extracted.title),
 	);
 	const markdown = absoluteLinks(
-		annotateHeadings(cleaned, extracted.headingIds),
+		annotateHeadings(
+			cleaned,
+			extracted.origin === "article" ? extracted.headingIds : undefined,
+		),
 		result.finalUrl,
 	);
 	const shell = kind === "app-shell";
@@ -74,7 +103,7 @@ export function recordFromExtracted(
 	if (!markdown) return fail(emptyError, shell ? "app_shell" : "empty");
 	// Error and gate pages are HTML; a data file or feed that mentions a
 	// paywall is still data.
-	if (!extracted.generated) {
+	if (!generated) {
 		const reportedNotFound = reportedNotFoundError(markdown, title);
 		if (reportedNotFound) {
 			return fail(reportedNotFound, "not_found");
@@ -87,7 +116,7 @@ export function recordFromExtracted(
 			return fail("language selector without article content", "empty");
 		}
 	}
-	const reasons = extracted.generated ? [] : qualityReasons(markdown, title);
+	const reasons = generated ? [] : qualityReasons(markdown, title);
 	const quality = [
 		...reasons,
 		...(extracted.truncated ? ["truncated extraction"] : []),
@@ -97,11 +126,12 @@ export function recordFromExtracted(
 		markdown,
 		result.finalUrl,
 	);
+	const extractor = extractorOf(extracted);
 	if (
 		isChromeOnlyContent(
 			markdown,
 			title,
-			extracted.extractor,
+			extractor,
 			reasons.includes("thin content"),
 			links.length,
 		)
@@ -120,19 +150,23 @@ export function recordFromExtracted(
 		sourceHash:
 			result.sourceHash ?? hashContent(result.document ?? result.body),
 		contentHash: hashContent(markdown),
-		extractor: extracted.extractor,
-		extractorVersion: extractorVersion(extracted.engine),
+		extractor,
+		extractorVersion: extractorVersion(engineOf(extracted)),
 		qualityReasons: quality,
 		source,
 	};
-	if (extracted.selection) page.selection = extracted.selection;
+	if (extracted.origin === "selection") page.selection = extracted.selection;
 	if (result.sourceUrl) page.sourceUrl = result.sourceUrl;
 	if (result.validators) page.validators = result.validators;
-	const plugin = extracted.plugin ?? result.plugin;
+	const plugin =
+		extracted.origin === "plugin" ? extracted.plugin : result.plugin;
 	if (plugin) page.plugin = plugin;
-	if (extracted.jsonLd?.length) page.jsonLd = extracted.jsonLd;
-	if (extracted.data !== undefined) page.data = extracted.data;
-	if (extracted.canonicalUrl) page.canonicalUrl = extracted.canonicalUrl;
+	if ("jsonLd" in extracted && extracted.jsonLd?.length)
+		page.jsonLd = extracted.jsonLd;
+	if ("data" in extracted && extracted.data !== undefined)
+		page.data = extracted.data;
+	if ("canonicalUrl" in extracted && extracted.canonicalUrl)
+		page.canonicalUrl = extracted.canonicalUrl;
 	if (title) page.title = title;
 	if (wasSeed) page.wasSeed = true;
 	if (linksTruncated) page.linksTruncated = true;
@@ -141,6 +175,31 @@ export function recordFromExtracted(
 }
 
 const shellError = "app shell without static text";
+
+function extractorOf(extracted: ExtractedBody): PageExtractor {
+	switch (extracted.origin) {
+		case "article":
+			return "html";
+		case "html":
+			return extracted.extractor;
+		case "selection":
+			return "structured";
+		case "plugin":
+			return "plugin";
+		case "markdown":
+			return "markdown";
+		case "code":
+		case "generated":
+			return "text";
+	}
+}
+
+// The third-party engine that made the Markdown, if one did.
+function engineOf(extracted: ExtractedBody): ExtractionEngine | undefined {
+	if (extracted.origin === "article") return "defuddle";
+	if (extracted.origin === "markdown") return extracted.engine;
+	return undefined;
+}
 
 const titleStopTerms = new Set(["and", "the", "with", "from", "your"]);
 

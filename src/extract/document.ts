@@ -80,8 +80,8 @@ export async function extractDocument(
 		return recordFromExtracted(
 			input,
 			{
+				origin: "markdown",
 				markdown,
-				extractor: "markdown",
 				engine: format === anydoc.Format.pdf ? "pdf-inspector" : "anydoc",
 				title: titleFromMarkdown(markdown, path.replace(/\.[^./]+$/, "")),
 				...(warnings.length ? { warnings } : {}),

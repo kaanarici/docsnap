@@ -45,12 +45,20 @@ const maxEntries = 500;
 const maxSummaryChars = 600;
 
 export function isFeedResponse(result: FetchResult): boolean {
-	return result.ok && !result.document && sourceFormat(result) === "feed";
+	return (
+		result.ok && !result.document && sourceFormat(result).format === "feed"
+	);
 }
 
-export function parseFeed(result: FetchResult): Feed | undefined {
+// json is the body's value when format detection already parsed it.
+export function parseFeed(
+	result: FetchResult,
+	json?: unknown,
+): Feed | undefined {
 	const text = result.body;
-	const feed = /^\s*[[{]/.test(text) ? jsonFeed(text) : xmlFeed(text);
+	const feed = /^\s*[[{]/.test(text)
+		? jsonFeed(json ?? jsonValue(text))
+		: xmlFeed(text);
 	if (!feed) return undefined;
 	for (const entry of feed.entries) {
 		const link = entry.link && publicUrl(entry.link, result.finalUrl);
@@ -104,11 +112,10 @@ export function readFeed(feed: Feed, result: FetchSuccess): ExtractedBody {
 		if (entry.summary) blocks.push(paragraph(entry.summary));
 	}
 	const extracted: ExtractedBody = {
+		origin: "generated",
 		markdown: blocks.join("\n\n"),
-		extractor: "text",
 		title,
 		data: { ...feed, entries: feed.entries.slice(0, maxEntries) },
-		generated: true,
 	};
 	if (feed.entries.length > maxEntries)
 		extracted.warnings = [
@@ -292,13 +299,15 @@ type JsonFeedItem = {
 	attachments?: unknown;
 };
 
-function jsonFeed(text: string): Feed | undefined {
-	let value: unknown;
+function jsonValue(text: string): unknown {
 	try {
-		value = JSON.parse(text);
+		return JSON.parse(text);
 	} catch {
 		return undefined;
 	}
+}
+
+function jsonFeed(value: unknown): Feed | undefined {
 	if (
 		!isRecord(value) ||
 		typeof value["version"] !== "string" ||

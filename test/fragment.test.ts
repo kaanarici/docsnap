@@ -1,7 +1,7 @@
 import { expect, onTestFinished, test } from "bun:test";
 import { parseArgs } from "../src/command/args.ts";
 import { hashContent } from "../src/core/hash.ts";
-import { extractPage } from "../src/extract/html.ts";
+import { extractPage } from "../src/extract/page.ts";
 import { read } from "../src/read/read.ts";
 import { allowTestOrigin, okFetch } from "./fixtures.ts";
 

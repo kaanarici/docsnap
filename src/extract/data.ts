@@ -3,11 +3,7 @@ import { isRecord } from "../core/json.ts";
 import { maxDataChars, maxDataValues } from "../core/limits.ts";
 import { beforeFirst, safeDecode } from "../core/text.ts";
 import type { FetchSuccess } from "../core/types.ts";
-import {
-	languageForPath,
-	languageFromContentType,
-	type SourceFormat,
-} from "./content.ts";
+import type { SourceFormat } from "./content.ts";
 import type { ExtractedBody } from "./page-record.ts";
 import {
 	maxBacktickRun,
@@ -28,10 +24,12 @@ type Parsed =
 	| { error: string };
 
 // A data file reads as its source in a fenced block, or as a table when it
-// is a list of flat records, and carries its parsed value as data.
+// is a list of flat records, and carries its parsed value as data. JSON
+// that format detection had to parse comes with its value.
 export function readData(
 	format: DataFormat,
 	result: FetchSuccess,
+	json?: unknown,
 ): ExtractedBody {
 	const text = result.body;
 	const title = fileTitle(result.finalUrl);
@@ -43,7 +41,8 @@ export function readData(
 			`data omitted: source exceeds ${maxDataChars / 1024 / 1024} MiB`,
 		);
 	} else {
-		const parsed = parseData(format, text);
+		const parsed =
+			json === undefined ? parseData(format, text) : parsedValue(json);
 		if ("error" in parsed)
 			warnings.push(`invalid ${format.toUpperCase()}: ${parsed.error}`);
 		else {
@@ -64,10 +63,9 @@ export function readData(
 			: text;
 	const body = rows ? markdownTable(rows) : fenced(source, format);
 	const extracted: ExtractedBody = {
+		origin: "generated",
 		markdown: `# ${sanitizeText(title)}\n\n${body.markdown}`,
-		extractor: "text",
 		title,
-		generated: true,
 	};
 	if (body.truncated) extracted.truncated = true;
 	if (value !== undefined) extracted.data = value;
@@ -89,22 +87,6 @@ function expandsBeyond(value: unknown, max: number): boolean {
 		}
 	}
 	return false;
-}
-
-// Source code reads as one fenced block in its language.
-export function readCode(result: FetchSuccess): ExtractedBody {
-	const title = fileTitle(result.finalUrl);
-	const language =
-		languageForPath(new URL(result.finalUrl).pathname) ||
-		languageFromContentType(result.contentType);
-	const body = fenced(result.body, language);
-	const extracted: ExtractedBody = {
-		markdown: `# ${sanitizeText(title)}\n\n${body.markdown}`,
-		extractor: "text",
-		title,
-	};
-	if (body.truncated) extracted.truncated = true;
-	return extracted;
 }
 
 // The file a URL names, or its host for a bare origin.

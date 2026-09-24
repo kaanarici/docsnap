@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { extractPage } from "../src/extract/html.ts";
+import { extractPage } from "../src/extract/page.ts";
 import {
 	chromeStopped,
 	chromeSummary,

@@ -16,7 +16,7 @@ import {
 	sectionsOf,
 	slugify,
 } from "../src/extract/headings.ts";
-import { extractPage } from "../src/extract/html.ts";
+import { extractPage } from "../src/extract/page.ts";
 import { writeFolder } from "../src/write/folder.ts";
 import { allowTestOrigin, okFetch, tempDir } from "./fixtures.ts";
 

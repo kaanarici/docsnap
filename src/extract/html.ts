@@ -1,19 +1,12 @@
 import { parseHTML } from "linkedom";
-import { errorMessage } from "../core/errors.ts";
 import { type JsonValue, parseJsonValue } from "../core/json.ts";
-import { maxLinksPerPage } from "../core/limits.ts";
 import { markdownLinkHrefs } from "../core/markdown.ts";
 import { wordCount } from "../core/text.ts";
 import type {
 	FetchedUrl,
 	FetchResult,
-	FetchSuccess,
-	PageExtractor,
 	PageKind,
 	PageRecord,
-	PageResources,
-	Plugin,
-	PluginContext,
 } from "../core/types.ts";
 import { urlWithoutFragment } from "../core/url.ts";
 import {
@@ -21,15 +14,8 @@ import {
 	isLanguageSelector,
 	isRecoverableAppShell,
 } from "./app-shell.ts";
-import { type SourceFormat, sourceFormat } from "./content.ts";
-import { readCode, readData } from "./data.ts";
-import { extractDocument } from "./document.ts";
-import { entryLinks, parseFeed, readFeed } from "./feed.ts";
 import { extractFragment } from "./fragment.ts";
 import { headingIdMap, stripPermalinks } from "./headings.ts";
-import type { OcrOptions } from "./image.ts";
-import { discoverFetchedResources } from "./links.ts";
-import { readNotebook } from "./notebook.ts";
 import {
 	type ExtractedBody,
 	failedRecord,
@@ -42,8 +28,6 @@ import {
 	maxSerializeVisits,
 	walkText,
 } from "./structured-fallback-shared.ts";
-import { readSvg } from "./svg.ts";
-import { titleFromMarkdown } from "./title.ts";
 
 type HtmlExtractKind = Extract<
 	PageKind,
@@ -55,139 +39,50 @@ type HtmlClass =
 	| { kind: "empty"; error: string }
 	| { kind: "blocked"; error: string };
 
-export type ExtractionOptions = OcrOptions & {
-	// Why the page is read. A read takes whatever the URL holds, such as a
-	// partial PDF with a warning. A crawl keeps only whole content pages.
-	// Extraction without a purpose behaves as for a crawl.
-	purpose?: "read" | "crawl";
-	fragment?: string;
-	plugins?: { list: readonly Plugin[]; context: PluginContext };
-};
-
-export async function extractPage(
+// Reads an HTML page by what it holds: a blocked or empty page fails, a
+// requested fragment is read alone, and any other page by its kind. The
+// document is the page's own, parsed once; reading changes it.
+export async function readHtml(
 	input: FetchedUrl,
-	observe?: (resources: PageResources) => void,
-	options?: ExtractionOptions,
+	document: Document,
+	jsonLd: JsonValue[],
+	fragment?: string,
 ): Promise<PageRecord> {
 	const { result, source, wasSeed } = input;
-	const reading = options?.purpose === "read";
-	try {
-		if (!result.ok)
-			return failedRecord(
-				result,
-				source,
-				result.error,
-				result.failureKind,
-				wasSeed,
-			);
-		if (options?.fragment !== undefined && result.document)
-			throw new Error("Fragment selection requires source HTML");
-		if (result.document)
-			return await extractDocument(input, {
-				partial: reading,
-				ocr: options?.ocr,
-				signal: options?.signal,
-			});
-		const format = sourceFormat(result);
-		if (options?.fragment !== undefined && format !== "html")
-			throw new Error(
-				"Fragment selection requires source HTML; Markdown heading IDs are not source fragments",
-			);
-		const document = format === "html" ? parseDocument(result.body) : undefined;
-		const jsonLd = document ? readJsonLd(document) : [];
-		const plugged = await pluginExtract(result, document, options?.plugins);
-		const feed = format === "feed" ? parseFeed(result) : undefined;
-		const resources: PageResources =
-			options?.fragment !== undefined
-				? { links: [] }
-				: feed
-					? { links: entryLinks(feed) }
-					: discoverFetchedResources(result, document);
-		observe?.(resources);
-		const { links } = resources;
-		const withLinks = (record: PageRecord): PageRecord => {
-			if (record.ok) {
-				const merged = [...new Set([...record.links, ...links])];
-				if (resources.truncated || merged.length > maxLinksPerPage)
-					record.linksTruncated = true;
-				record.links = merged.slice(0, maxLinksPerPage);
-			}
-			return record;
-		};
-		if (plugged) {
-			const title = plugged.page.title ?? (document && documentTitle(document));
-			return withLinks(
-				recordFromExtracted(
-					input,
-					{
-						markdown: plugged.page.markdown,
-						extractor: "plugin",
-						plugin: plugged.name,
-						...(title ? { title } : {}),
-						...(plugged.page.data !== undefined
-							? { data: plugged.page.data }
-							: {}),
-						jsonLd,
-					},
-					document ? "article-html" : "markdown",
-				),
-			);
-		}
-		// A crawl follows a feed's entries; only a read wants the feed itself.
-		if (feed)
-			return reading
-				? withLinks(recordFromExtracted(input, readFeed(feed, result), "feed"))
-				: failedRecord(
-						result,
-						source,
-						"feed resource, not a content page",
-						"empty",
-						wasSeed,
-					);
-		if (format !== "html") return withLinks(readSource(format, input, result));
-		if (!document) {
-			return failedRecord(result, source, "empty content", "empty", wasSeed);
-		}
-
-		const classified = classifyHtml(result, document);
-		if (classified.kind === "blocked") {
-			return failedRecord(result, source, classified.error, "blocked", wasSeed);
-		}
-		if (classified.kind === "empty") {
-			return failedRecord(result, source, classified.error, "empty", wasSeed);
-		}
-		if (options?.fragment !== undefined && classified.kind !== "app-shell") {
-			const fragment = extractFragment(
-				document,
-				options.fragment,
-				result.finalUrl,
-			);
-			const extracted: ExtractedBody = {
-				...fragment,
-				extractor: "structured",
-			};
-			const title = documentTitle(document);
-			if (title) extracted.title = title;
-			const canonical = resolveCanonical(
-				document.querySelector('link[rel="canonical"]')?.getAttribute("href"),
-				result.finalUrl,
-			);
-			if (canonical) extracted.canonicalUrl = canonical;
-			return recordFromExtracted(input, extracted, classified.kind);
-		}
-
-		const extracted = await extractBody(result, document, classified.kind);
-		extracted.jsonLd = jsonLd;
-		return withLinks(recordFromExtracted(input, extracted, classified.kind));
-	} catch (error) {
+	const classified = classifyHtml(result, document);
+	if (classified.kind === "blocked" || classified.kind === "empty")
 		return failedRecord(
 			result,
 			source,
-			errorMessage(error),
-			"extract",
+			classified.error,
+			classified.kind,
 			wasSeed,
 		);
-	}
+	// An app shell fails as one even for a fragment: its source is in the
+	// page Chrome renders.
+	if (fragment !== undefined && classified.kind !== "app-shell")
+		return readFragment(input, document, fragment, classified.kind);
+	const body = await extractBody(result, document, classified.kind);
+	return recordFromExtracted(input, { ...body, jsonLd }, classified.kind);
+}
+
+// Exactly one source element, with the page's title and canonical URL.
+function readFragment(
+	input: FetchedUrl,
+	document: Document,
+	id: string,
+	kind: HtmlExtractKind,
+): PageRecord {
+	const { finalUrl } = input.result;
+	const extracted: ExtractedBody = {
+		...extractFragment(document, id, finalUrl),
+		origin: "selection",
+	};
+	const title = documentTitle(document);
+	if (title) extracted.title = title;
+	const canonical = canonicalUrl(document, finalUrl);
+	if (canonical) extracted.canonicalUrl = canonical;
+	return recordFromExtracted(input, extracted, kind);
 }
 
 function classifyHtml(result: FetchResult, document: Document): HtmlClass {
@@ -250,17 +145,14 @@ async function extractBody(
 	result: FetchResult,
 	document: Document,
 	kind: HtmlExtractKind,
-): Promise<ExtractedBody> {
+): Promise<HtmlBody> {
 	removeScriptsAndStyles(document);
 	removeHiddenElements(document);
-	const canonical = resolveCanonical(
-		document.querySelector('link[rel="canonical"]')?.getAttribute("href"),
-		result.finalUrl,
-	);
+	const canonical = canonicalUrl(document, result.finalUrl);
 	const title = documentTitle(document);
 	switch (kind) {
 		case "app-shell":
-			return extractedBody("", "fallback", title, canonical);
+			return htmlBody("", "fallback", title, canonical);
 		case "docs-html": {
 			const extracted = htmlFallback(document, result, title, canonical);
 			if (extracted.markdown.trim()) return extracted;
@@ -296,7 +188,7 @@ async function extractArticleHtml(
 		const parsedTitle = title || parsed.title;
 		const markdown = parsed.content.trim();
 		if (isTitleOnly(markdown, parsedTitle)) {
-			return extractedBody("", "fallback", parsedTitle, canonical);
+			return htmlBody("", "fallback", parsedTitle, canonical);
 		}
 		if (linkOnlyMarkdown(markdown)) {
 			const fallback = structuredOrFlat(
@@ -304,7 +196,7 @@ async function extractArticleHtml(
 				result.finalUrl,
 			);
 			if (wordCount(fallback.markdown) > 20) {
-				return extractedBody(
+				return htmlBody(
 					fallback.markdown,
 					fallback.extractor,
 					parsedTitle,
@@ -313,9 +205,9 @@ async function extractArticleHtml(
 				);
 			}
 		}
-		const article = extractedBody(markdown, "html", parsedTitle, canonical);
-		article.engine = "defuddle";
-		article.headingIds = headingIds;
+		const article: HtmlBody = { origin: "article", markdown, headingIds };
+		if (parsedTitle) article.title = parsedTitle;
+		if (canonical) article.canonicalUrl = canonical;
 		return article;
 	}
 	return htmlFallback(freshDocument(result.body), result, title, canonical);
@@ -329,7 +221,7 @@ function htmlFallback(
 ) {
 	const fallback = structuredOrFlat(document, result.finalUrl);
 	const shell = isTitleOnly(fallback.markdown, title);
-	return extractedBody(
+	return htmlBody(
 		shell ? "" : fallback.markdown,
 		fallback.extractor,
 		title,
@@ -338,65 +230,24 @@ function htmlFallback(
 	);
 }
 
-// Text sources DocSnap reads without an HTML extractor.
-function readSource(
-	format: Exclude<SourceFormat, "html">,
-	input: FetchedUrl,
-	result: FetchSuccess,
-): PageRecord {
-	switch (format) {
-		// A feed that does not parse as one is still XML or JSON.
-		case "feed":
-			return readSource(
-				/^\s*</.test(result.body) ? "xml" : "json",
-				input,
-				result,
-			);
-		case "markdown":
-			return recordFromExtracted(input, markdownAssetBody(result), "markdown");
-		case "code":
-			return recordFromExtracted(input, readCode(result), "markdown");
-		// A notebook or SVG that does not parse as one is still JSON or XML.
-		case "notebook": {
-			const notebook = readNotebook(result);
-			return notebook
-				? recordFromExtracted(input, notebook, "markdown")
-				: readSource("json", input, result);
-		}
-		case "svg": {
-			const svg = readSvg(result);
-			return svg
-				? recordFromExtracted(input, svg, "image")
-				: readSource("xml", input, result);
-		}
-		default:
-			return recordFromExtracted(input, readData(format, result), "data");
-	}
-}
+// What the HTML extractors make of a whole page.
+type HtmlBody = Extract<ExtractedBody, { origin: "article" | "html" }>;
 
-function markdownAssetBody(result: FetchResult): ExtractedBody {
-	const body = result.body.trim();
-	const truncated = body.length > maxOutputChars;
-	const markdown = truncated ? body.slice(0, maxOutputChars) : body;
-	const title = titleFromMarkdown(markdown, new URL(result.finalUrl).pathname);
-	return extractedBody(markdown, "markdown", title, undefined, truncated);
-}
-
-function extractedBody(
+function htmlBody(
 	markdown: string,
-	extractor: PageExtractor,
+	extractor: "structured" | "fallback",
 	title?: string,
 	canonicalUrl?: string,
 	truncated = false,
-): ExtractedBody {
-	const extracted: ExtractedBody = { markdown, extractor };
+): HtmlBody {
+	const extracted: HtmlBody = { origin: "html", extractor, markdown };
 	if (title) extracted.title = title;
 	if (canonicalUrl) extracted.canonicalUrl = canonicalUrl;
 	if (truncated) extracted.truncated = true;
 	return extracted;
 }
 
-function parseDocument(html: string) {
+export function parseDocument(html: string) {
 	const { document } = parseHTML(html);
 	stripPermalinks(document);
 	return document;
@@ -503,7 +354,10 @@ function readableText(node: Node) {
 	};
 }
 
-function resolveCanonical(href: string | null | undefined, base: string) {
+function canonicalUrl(document: Document, base: string) {
+	const href = document
+		.querySelector('link[rel="canonical"]')
+		?.getAttribute("href");
 	if (!href) return undefined;
 	try {
 		return urlWithoutFragment(href, base);
@@ -520,7 +374,7 @@ function isTitleOnly(markdown: string, title: string | undefined) {
 	);
 }
 
-function documentTitle(document: Document) {
+export function documentTitle(document: Document) {
 	return (
 		document.querySelector("h1")?.textContent?.trim() ||
 		document.querySelector("title")?.textContent?.trim() ||
@@ -540,33 +394,11 @@ function meta(document: Document, name: string) {
 	return undefined;
 }
 
-// The first plugin that recognizes the response extracts it.
-async function pluginExtract(
-	result: FetchSuccess,
-	document: Document | undefined,
-	plugins: ExtractionOptions["plugins"],
-) {
-	if (!plugins) return undefined;
-	const { list, context } = plugins;
-	for (const plugin of list) {
-		if (!plugin.extract) continue;
-		context.settings.signal?.throwIfAborted();
-		try {
-			const page = await plugin.extract(
-				document ? { result, document } : { result },
-				context,
-			);
-			if (page) return { name: plugin.name, page };
-		} catch {}
-	}
-	return undefined;
-}
-
 const maxJsonLdBlocks = 32;
 const maxJsonLdChars = 256 * 1024;
 
 // JSON-LD blocks the page publishes, read before scripts are removed.
-function readJsonLd(document: Document): JsonValue[] {
+export function readJsonLd(document: Document): JsonValue[] {
 	const blocks: JsonValue[] = [];
 	for (const script of document.querySelectorAll(
 		'script[type="application/ld+json" i]',

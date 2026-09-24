@@ -47,19 +47,19 @@ export function discoverPageResources(
 	return resources;
 }
 
-export function discoverFetchedResources(
-	result: FetchResult,
-	parsedDocument?: Document,
-): PageResources {
+// Where a response leads, for discovery, which meets responses before
+// anything has read them and so tells an HTML page by its type and markup.
+// Extraction knows the format and calls the discovery that fits it.
+export function discoverFetchedResources(result: FetchResult): PageResources {
 	if (isFeedResponse(result)) return { links: feedLinks(result) };
-	if (isHtmlResponse(result)) {
-		return discoverPageResources(
-			result.body,
-			result.finalUrl,
-			false,
-			parsedDocument,
-		);
-	}
+	if (isHtmlResponse(result))
+		return discoverPageResources(result.body, result.finalUrl);
+	return textResources(result);
+}
+
+// The links in text served as text or Markdown: Markdown links, bare URLs,
+// and root-relative paths. A response of any other type names none.
+export function textResources(result: FetchResult): PageResources {
 	if (
 		result.ok &&
 		(/(?:markdown|text\/plain)/i.test(result.contentType) ||
