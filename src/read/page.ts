@@ -3,7 +3,7 @@ import { markdownImages } from "../core/markdown.ts";
 import type { Page, PageRecord, PageResources } from "../core/types.ts";
 import { sectionsOf } from "../extract/headings.ts";
 import { publicHrefs } from "../extract/page-record.ts";
-import type { RenderCapture } from "../render/chromium.ts";
+import type { RenderCapture } from "../render/snapshot.ts";
 
 // What reading one URL found: the page or its failure, the links that lead
 // on from it, and what a read asked for besides.

@@ -1,16 +1,15 @@
 import { expect, test } from "bun:test";
 import { inspect } from "../src/read/inspect.ts";
-import { ChromiumRenderer } from "../src/render/chromium.ts";
 import {
 	closeChromeSession,
 	createChromeSession,
 } from "../src/render/session.ts";
-import { FakeView, rendering } from "./fake-view.ts";
+import { FakeView, fakeRenderer, rendering } from "./fake-view.ts";
 import { allowTestOrigin, okFetch, testSettings } from "./fixtures.ts";
 
 test("does not install process signal handlers", async () => {
 	const before = new Set(process.listeners("SIGTERM"));
-	const renderer = new ChromiumRenderer(new FakeView(), testSettings());
+	const renderer = fakeRenderer(new FakeView(), testSettings());
 	try {
 		expect(process.listeners("SIGTERM")).toEqual([...before]);
 	} finally {
@@ -22,7 +21,7 @@ test("rendered fragment failures replace the original app-shell error", async ()
 	const url = "https://docs.example.com/guide";
 	const settings = { ...rendering(), render: "auto" as const };
 	const chrome = createChromeSession(10_000);
-	chrome.browser = new ChromiumRenderer(new FakeView(url), settings);
+	chrome.browser = fakeRenderer(new FakeView(url), settings);
 	try {
 		const inspection = await inspect(
 			{
@@ -49,7 +48,7 @@ test("rendered fragment failures replace the original app-shell error", async ()
 
 test("intercepts browser networking before navigation", async () => {
 	const view = new FakeView();
-	const renderer = new ChromiumRenderer(view, testSettings({ timeoutMs: 250 }));
+	const renderer = fakeRenderer(view, testSettings({ timeoutMs: 250 }));
 	try {
 		const result = await renderer.renderPage(
 			okFetch(
@@ -88,7 +87,7 @@ test("intercepts browser networking before navigation", async () => {
 test("clears browser state before reusing the view", async () => {
 	const url = "https://docs.example.com/guide";
 	const view = new FakeView(url);
-	const renderer = new ChromiumRenderer(view, rendering());
+	const renderer = fakeRenderer(view, rendering());
 	try {
 		for (let attempt = 0; attempt < 2; attempt++) {
 			const result = await renderer.renderPage(
@@ -124,10 +123,7 @@ test("bypasses final-document robots only for an explicit seed", async () => {
 	allowTestOrigin(origin);
 	const config = testSettings({ timeoutMs: 2_000 });
 	try {
-		const seedRenderer = new ChromiumRenderer(
-			new FakeView(`${origin}/guide`),
-			config,
-		);
+		const seedRenderer = fakeRenderer(new FakeView(`${origin}/guide`), config);
 		try {
 			const result = await seedRenderer.renderPage(
 				okFetch(`${origin}/guide`, "<main>Loading</main>"),
@@ -139,7 +135,7 @@ test("bypasses final-document robots only for an explicit seed", async () => {
 			await seedRenderer.close();
 		}
 
-		const discoveredRenderer = new ChromiumRenderer(
+		const discoveredRenderer = fakeRenderer(
 			new FakeView(`${origin}/private`),
 			config,
 		);
@@ -164,7 +160,7 @@ test("stores the rendered final URL without userinfo or hash", async () => {
 	const view = new FakeView(
 		"https://user:secret@docs.example.com/guide#section",
 	);
-	const renderer = new ChromiumRenderer(view, rendering());
+	const renderer = fakeRenderer(view, rendering());
 	try {
 		const result = await renderer.renderPage(
 			okFetch(
@@ -183,7 +179,7 @@ test("stores the rendered final URL without userinfo or hash", async () => {
 
 test("rejects a rendered final URL that is not public HTTP", async () => {
 	const view = new FakeView("http://127.0.0.1/guide");
-	const renderer = new ChromiumRenderer(view, rendering());
+	const renderer = fakeRenderer(view, rendering());
 	try {
 		const result = await renderer.renderPage(
 			okFetch(
@@ -203,7 +199,7 @@ test("rejects a rendered final URL that is not public HTTP", async () => {
 
 test("labels rendered HTTP error documents with an explicit FailureKind", async () => {
 	const view = new FakeView("https://docs.example.com/missing");
-	const renderer = new ChromiumRenderer(view, rendering());
+	const renderer = fakeRenderer(view, rendering());
 	try {
 		const result = await renderer.renderPage(
 			okFetch(

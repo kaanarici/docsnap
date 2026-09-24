@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { appShellDom } from "../extract/app-shell.ts";
 import { srcsetCandidates } from "../extract/structured-fallback-shared.ts";
 
@@ -48,6 +49,35 @@ export const shellStateExpression = `(() => {
 	// even when it is about loading.
 	return [document.readyState !== "loading", text.length, meaningful, loadingHits > 0 && (text.length < 180 || loadingHits > 1 && text.length < 500), fingerprint >>> 0, pendingFrames, closedHosts];
 })()`;
+export const shellStateSchema = z
+	.tuple([
+		z.boolean(),
+		z.number(),
+		z.number(),
+		z.boolean(),
+		z.number(),
+		z.number(),
+		z.number(),
+	])
+	.transform(
+		([
+			ready,
+			textLength,
+			meaningful,
+			loading,
+			fingerprint,
+			pendingFrames,
+			closedHosts,
+		]) => ({
+			ready,
+			textLength,
+			meaningful,
+			loading,
+			fingerprint,
+			pendingFrames,
+			closedHosts,
+		}),
+	);
 
 // Scrolls the page (or, in app layouts, its largest scrolling pane) one
 // viewport at a time, so lazy images and load-on-scroll content arrive, and
@@ -76,6 +106,14 @@ export const autoScrollExpression = (budgetMs: number) => `(async () => {
 	scroller.scrollTo({ top: 0, behavior: "instant" });
 	return [steps, initial, height, still >= ${scrollBottomMs}];
 })()`;
+export const autoScrollSchema = z
+	.tuple([z.number(), z.number(), z.number(), z.boolean()])
+	.transform(([steps, startHeight, endHeight, bottom]) => ({
+		steps,
+		startHeight,
+		endHeight,
+		bottom,
+	}));
 
 // Before a screenshot or PDF: fonts ready and loaded images decoded, within
 // the budget, and finite animations (the fade-ins that scrolling started)
@@ -91,6 +129,9 @@ export const visualReadyExpression = (budgetMs: number) => `(async () => {
 	await Promise.race([new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))), deadline]);
 	return [images.length, loaded.length];
 })()`;
+export const visualReadySchema = z
+	.tuple([z.number(), z.number()])
+	.transform(([total, loaded]) => ({ total, loaded }));
 
 // Called on an <iframe>: whether it shows anything. Hidden and one-pixel
 // frames are trackers, not content.
@@ -105,6 +146,9 @@ export const attachFrameSource = `function (html) { this[${frameKey}] = new DOMP
 // Called on a closed shadow root's host with the root.
 export const attachShadowSource = `function (root) { this[${shadowKey}] = root; }`;
 
+// The page's HTML, its URLs made absolute and each shadow root and readable
+// frame copied in as a section. Reports [HTML, URL, bytes, the budget it
+// went past]; the HTML is empty past maxBytes.
 export const renderedPageExpression = (maxBytes: number) => `(() => {
 	const parseSrcset = ${srcsetCandidates.toString()};
 	const primarySelector = ${JSON.stringify(`${appShellDom.mount},${appShellDom.primary}`)};
@@ -194,8 +238,16 @@ export const renderedPageExpression = (maxBytes: number) => `(() => {
 		}
 	};
 	const root = document.documentElement?.cloneNode(true);
-	if (!root) return ["", location.href, 0];
+	if (!root) return ["", location.href, 0, ""];
 	copyRoots(document.documentElement, root);
 	const html = root.outerHTML, bytes = new TextEncoder().encode(html).byteLength;
 	return [bytes <= ${maxBytes} ? html : "", location.href, bytes, ""];
 })()`;
+export const renderedPageSchema = z
+	.tuple([z.string(), z.string(), z.number(), z.string()])
+	.transform(([html, url, bytes, exceeded]) => ({
+		html,
+		url,
+		bytes,
+		exceeded,
+	}));
