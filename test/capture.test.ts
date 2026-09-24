@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import type { JsonObject } from "../src/core/json.ts";
 import type { Settings } from "../src/core/types.ts";
-import { inspect, toPage } from "../src/read/read.ts";
+import { inspect } from "../src/read/inspect.ts";
+import { toPage } from "../src/read/page.ts";
 import { ChromiumRenderer } from "../src/render/chromium.ts";
 import {
 	closeChromeSession,

@@ -13,7 +13,8 @@ import type {
 import { type DiscoverySession, startDiscovery } from "../discover/index.ts";
 import { extractionIdentity } from "../extract/versions.ts";
 import { loadedRobots, resourceAllowed } from "../fetch/robots.ts";
-import { type Inspection, inspect, toPage } from "../read/read.ts";
+import { inspect } from "../read/inspect.ts";
+import { type Inspection, toPage } from "../read/page.ts";
 import {
 	type ChromeSummary,
 	chromeSummary,

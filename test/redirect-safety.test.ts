@@ -10,7 +10,7 @@ import {
 } from "../src/fetch/cookies.ts";
 import { fetchText } from "../src/fetch/fetcher.ts";
 import { requestPublicHttp } from "../src/fetch/transport.ts";
-import { inspect } from "../src/read/read.ts";
+import { inspect } from "../src/read/inspect.ts";
 import { createChromeSession } from "../src/render/session.ts";
 import { allowTestOrigin, collect, okFetch, testSettings } from "./fixtures.ts";
 

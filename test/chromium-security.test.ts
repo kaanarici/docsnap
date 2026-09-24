@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { inspect } from "../src/read/read.ts";
+import { inspect } from "../src/read/inspect.ts";
 import { ChromiumRenderer } from "../src/render/chromium.ts";
 import {
 	closeChromeSession,
