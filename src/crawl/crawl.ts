@@ -123,6 +123,8 @@ type Crawl = {
 	summary: CrawlSummary;
 	// A failure that says nothing about whether its page still exists.
 	transient: boolean;
+	// Sitemap URLs discovery is still reading, until the crawl has them.
+	pending: Promise<void> | undefined;
 };
 type Read = { id: number; item: DiscoveredUrl; inspection: Inspection };
 
@@ -161,6 +163,7 @@ async function* run(
 			discoveryTruncated: false,
 		},
 		transient: false,
+		pending: session.pending,
 	};
 	const { active, queue, summary } = crawl;
 	try {
@@ -168,9 +171,9 @@ async function* run(
 			settings.signal?.throwIfAborted();
 			startReads(crawl);
 			if (active.size === 0) {
-				if (!session.pending) break;
-				await session.pending;
-				delete session.pending;
+				if (!crawl.pending) break;
+				await crawl.pending;
+				crawl.pending = undefined;
 				continue;
 			}
 			const { id, item, inspection } = await Promise.race(active.values());
