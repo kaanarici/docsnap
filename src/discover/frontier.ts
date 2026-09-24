@@ -40,6 +40,10 @@ export type DiscoveryFrontier = {
 
 type LinkStream = { urls: string[]; source: "crawl" | "nav"; index: number };
 
+// Past this many, links are normalized again each time they come back, so
+// a crawl's memory stays bounded however many links its pages carry.
+const maxWeighedLinks = 200_000;
+
 // A complete list, such as an llms.txt or sitemap corpus, taken as is.
 export function staticDiscoveryFrontier(
 	urls: DiscoveredUrl[],
@@ -117,7 +121,16 @@ export function createDiscoveryFrontier(
 		}
 	};
 
+	// Absolute links already weighed. Pages repeat their site's navigation,
+	// and each page's links arrive both from its Markdown and from
+	// discovery, so most links come back many times; what became of a link
+	// never changes, and a lookup costs less than normalizing it again.
+	const weighed = new Set<string>();
 	const queue = (raw: string, base?: string) => {
+		if (/^https?:\/\//i.test(raw)) {
+			if (weighed.has(raw)) return;
+			if (weighed.size < maxWeighedLinks) weighed.add(raw);
+		}
 		const url = normalizeUrl(raw, base);
 		if (!url || seen.has(url) || crawlQueued.has(url) || !accepted(url)) {
 			return;
