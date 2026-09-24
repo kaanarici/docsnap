@@ -213,12 +213,15 @@ export async function assertOutputFolder(dir: string): Promise<void> {
 // directory unless named absolutely, one it may replace, and in a
 // directory that passes the folder's trust check. The folder's rules for
 // roots do not apply: a file named in the home directory is meant to be
-// there.
+// there. Only the file is DocSnap's, so a shared directory such as /tmp
+// will do when its sticky bit keeps other users from replacing the file.
 export async function assertOutputFile(file: string): Promise<void> {
 	const dir = dirname(resolve(file));
 	await assertInsideCurrentDirectory(file, dir);
 	await assertReplaceableFile(file);
-	await assertTrustedMutationPath(dir, `Refusing to write ${file}`);
+	await assertTrustedMutationPath(dir, `Refusing to write ${file}`, {
+		shared: true,
+	});
 }
 
 // What an output file may replace: nothing, or a file. A symlink is never
@@ -270,13 +273,15 @@ const untrustedNext =
 export async function assertTrustedMutationPath(
 	dir: string,
 	message: string,
+	// A directory DocSnap only adds a file to, rather than one it manages.
+	options: { shared?: boolean } = {},
 ): Promise<void> {
 	const uid = process.getuid?.();
 	if (uid === undefined) return;
 	const resolved = resolve(dir);
 	const existing = await nearestExistingPath(resolved);
 	const real = await realpath(existing);
-	const ownsRoot = existing === resolved;
+	const ownsRoot = existing === resolved && !options.shared;
 	await assertTrustedAncestors(existing, uid, message, ownsRoot);
 	if (real !== existing)
 		await assertTrustedAncestors(real, uid, message, ownsRoot);

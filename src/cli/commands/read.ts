@@ -11,6 +11,7 @@ import {
 import type { Page, ReadFailure } from "../../core/types.ts";
 import { captureUnavailable, pageWarnings } from "../../read/page.ts";
 import { read } from "../../read/read.ts";
+import { publicUrl } from "../../settings.ts";
 import {
 	type Format,
 	formatExtensions,
@@ -83,7 +84,7 @@ export async function runRead(
 		process.stdout.write(content);
 		return;
 	}
-	const written = await writeOutput(output, result, formats);
+	const written = await writeOutput(output, result, formats, url);
 	succeed(
 		{
 			message: `Wrote ${written.length} file${written.length === 1 ? "" : "s"}.`,
@@ -97,23 +98,30 @@ export async function runRead(
 // format named after the page.
 type Output = { dir: string; file?: string };
 
-// Writes each format the page has. Every file is checked before any is
-// written. Returns the files written.
+// Writes each format the page has, as files named after the URL the reader
+// asked for: a redirect is the server's choice, and must not choose which
+// of the reader's files is replaced. Every file is checked again once its
+// directory exists, so one made by someone else meanwhile is refused.
+// Returns the files written.
 async function writeOutput(
 	output: Output,
 	page: Page,
 	formats: readonly Format[],
+	requested: string,
 ): Promise<string[]> {
+	const name = pageName(publicUrl(requested));
 	const files = formats.flatMap((format) => {
 		const content = formatPage(page, format);
 		if (content === undefined) return [];
 		const file =
-			output.file ??
-			join(output.dir, `${pageName(page.finalUrl)}${formatExtensions[format]}`);
+			output.file ?? join(output.dir, `${name}${formatExtensions[format]}`);
 		return [{ file, content }];
 	});
+	if (!files.length) return [];
+	await mkdir(output.dir, { recursive: true });
+	if (output.file) await assertOutputFile(output.file);
+	else await assertOutputFolder(output.dir);
 	for (const { file } of files) await assertReplaceableFile(file);
-	if (files.length) await mkdir(output.dir, { recursive: true });
 	for (const { file, content } of files) await replaceFile(file, content);
 	return files.map(({ file }) => file);
 }

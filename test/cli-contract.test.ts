@@ -456,6 +456,52 @@ test("read -o refuses a directory other users can write", async () => {
 	}
 });
 
+test("read -o names files after the URL asked for, never after a redirect", async () => {
+	// A server that redirects must not choose which of the reader's files
+	// is replaced, such as an agent's AGENTS.md.
+	const site = docsServer((path) => {
+		if (path === "/docs/guide")
+			return new Response(null, {
+				status: 302,
+				headers: { location: "/docs/AGENTS" },
+			});
+		return path === "/docs/AGENTS" ? docsPage("Agents") : undefined;
+	});
+	try {
+		const dir = join(await tempDir("read-redirect"), "out");
+		const result = await runCli(
+			[`${site.origin}/docs/guide`, "-f", "markdown,json", "-o", dir],
+			site.env,
+		);
+		expect(result.exitCode).toBe(0);
+		expect((await readdir(dir)).sort()).toEqual(["guide.json", "guide.md"]);
+	} finally {
+		site.stop();
+	}
+});
+
+test("read -o writes one file into a shared directory whose sticky bit protects it", async () => {
+	const site = guideSite();
+	try {
+		// Like /tmp: anyone may add files, only their owner may replace them.
+		const shared = join(await tempDir("read-sticky"), "shared");
+		await mkdir(shared);
+		await chmod(shared, 0o1777);
+		const file = join(shared, "guide.md");
+		const written = await runCli([site.guide, "-o", file], site.env);
+		expect(written.exitCode).toBe(0);
+		expect(await readFile(file, "utf8")).toContain("Guide");
+		// A whole output folder there is still refused.
+		const folder = await runCli(
+			[site.guide, "-f", "text,json", "-o", shared],
+			site.env,
+		);
+		expect(folder.exitCode).toBe(2);
+	} finally {
+		site.stop();
+	}
+});
+
 test("read -o writes a file into the home directory but never makes it the folder", async () => {
 	const site = guideSite();
 	try {

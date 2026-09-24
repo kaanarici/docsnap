@@ -64,12 +64,13 @@ export async function inspect(
 			context: pluginContext(settings, context.gate),
 		},
 	};
+	const first: FetchedUrl = {
+		source: item.source,
+		...(item.wasSeed ? { wasSeed: true as const } : {}),
+		result: admitted(source.result, item.wasSeed === true, context),
+	};
 	const read = await extractRecovering(
-		{
-			source: item.source,
-			...(item.wasSeed ? { wasSeed: true as const } : {}),
-			result: admitted(source.result, item.wasSeed === true, context),
-		},
+		first,
 		item,
 		settings,
 		context,
@@ -81,7 +82,7 @@ export async function inspect(
 		result.ok
 			? { ...read.inspection, contentType: result.contentType }
 			: read.inspection,
-		read.input,
+		{ read: read.input, fetched: first },
 		settings,
 		context,
 		extraction,
@@ -121,11 +122,13 @@ async function extractRecovering(
 	extraction: ExtractionOptions,
 ): Promise<{ inspection: Inspection; input: FetchedUrl }> {
 	const { cache, gate } = context;
-	const read = async (input: FetchedUrl) => ({
+	const read = async (
+		input: FetchedUrl,
+	): Promise<{ inspection: Inspection; input: FetchedUrl }> => ({
 		input,
 		inspection:
 			(cache && (await identical(cache, input.result, item))) ??
-			(await extractInput(input, extraction)),
+			(await extractPage(input, extraction)),
 	});
 	let current = await read(first);
 	const { inspection, input } = current;
@@ -172,28 +175,51 @@ async function extractRecovering(
 // could not be captured says why.
 async function renderAsked(
 	inspection: Inspection,
-	input: FetchedUrl,
+	// The input the page was read from, and the response first fetched for
+	// it, which differ when the page was read through its Markdown copy.
+	inputs: { read: FetchedUrl; fetched: FetchedUrl },
 	settings: Settings,
 	context: InspectContext,
 	extraction: ExtractionOptions,
 ): Promise<Inspection> {
+	const { capture } = context;
+	const captures = Boolean(capture?.screenshot || capture?.pdf);
 	const wantsChrome =
-		context.capture?.screenshot ||
-		context.capture?.pdf ||
+		captures ||
 		settings.render === "always" ||
 		(settings.render === "auto" && needsChrome(inspection.record));
-	const renderable =
-		input.result.ok &&
-		!input.result.document &&
-		/html/i.test(input.result.contentType);
-	let result = !wantsChrome
-		? inspection
-		: renderable
-			? await renderInChrome(inspection, input, settings, context, extraction)
-			: uncaptured(inspection, context.capture, "the page is not HTML");
-	if (context.keepRaw && input.result.ok && result.raw === undefined)
-		result = { ...result, raw: input.result.document ?? input.result.body };
+	let result = inspection;
+	if (wantsChrome && renderable(inputs.read))
+		result = await renderInChrome(
+			inspection,
+			inputs.read,
+			settings,
+			context,
+			extraction,
+		);
+	else if (captures && renderable(inputs.fetched)) {
+		// Captures show the page as a browser shows it, even when its text
+		// came from its Markdown copy, which stays the page's text.
+		const rendered = await renderInChrome(
+			inspection,
+			inputs.fetched,
+			settings,
+			context,
+			extraction,
+		);
+		if (rendered.captures)
+			result = { ...inspection, captures: rendered.captures };
+	} else if (wantsChrome)
+		result = uncaptured(inspection, capture, "the page is not HTML");
+	const { result: source } = inputs.read;
+	if (context.keepRaw && source.ok && result.raw === undefined)
+		result = { ...result, raw: source.document ?? source.body };
 	return result;
+}
+
+// Whether Chrome can render the input: an HTML response.
+function renderable({ result }: FetchedUrl): boolean {
+	return result.ok && !result.document && /html/i.test(result.contentType);
 }
 
 // The page as Chrome rendered it, when the render gives it something to
@@ -243,7 +269,7 @@ async function renderInChrome(
 		...input,
 		result: admitted(rendered.result, input.wasSeed === true, context),
 	};
-	const read = await extractInput(page, extraction);
+	const read = await extractPage(page, extraction);
 	renderRecovered(chrome, read.record.ok);
 	if (!read.record.ok)
 		return !page.result.ok || extraction.fragment !== undefined
@@ -308,13 +334,6 @@ function admitted(
 	return context.filters
 		? rejectFiltered(result, wasSeed, context.filters)
 		: result;
-}
-
-function extractInput(
-	input: FetchedUrl,
-	extraction: ExtractionOptions,
-): Promise<Inspection> {
-	return extractPage(input, extraction);
 }
 
 // A discovered page that redirected outside the crawl's path filters, or to

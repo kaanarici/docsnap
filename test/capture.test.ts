@@ -14,7 +14,7 @@ import {
 } from "../src/render/session.ts";
 import type { CaptureRequest } from "../src/render/snapshot.ts";
 import { FakeView, fakeRenderer, rendering } from "./fake-view.ts";
-import { okFetch } from "./fixtures.ts";
+import { okFetch, serve } from "./fixtures.ts";
 
 const url = "https://docs.example.com/guide";
 const html = `<html><body><main><h1>Guide</h1><p>${"Readable guide text. ".repeat(12)}</p></main></body></html>`;
@@ -219,6 +219,40 @@ test("each capture a failed or impossible render cannot take says why", async ()
 		error: "Chrome unavailable: no Chrome here",
 	});
 	expect(unavailable.page).not.toHaveProperty("screenshot");
+});
+
+test("an app shell read through its Markdown copy is still screenshotted as the page", async () => {
+	const { origin } = serve((path) =>
+		path === "/guide.md"
+			? new Response(`# Guide\n\n${"Readable guide text. ".repeat(12)}`, {
+					headers: { "content-type": "text/markdown" },
+				})
+			: undefined,
+	);
+	const page = `${origin}/guide`;
+	const shell =
+		'<html><body><div id="root"></div><script src="/app.js"></script></body></html>';
+	const settings: Settings = { ...rendering(), render: "never" };
+	const chrome = createChromeSession(10_000);
+	chrome.browser = fakeRenderer(new FakeView(page, tallPage), settings);
+	try {
+		const inspection = await inspect(
+			{
+				url: page,
+				source: "seed",
+				wasSeed: true,
+				fetched: okFetch(page, shell),
+			},
+			settings,
+			{ chrome, capture: { screenshot: true } },
+		);
+		if (!inspection.record.ok) throw new Error(inspection.record.error);
+		// The text is the Markdown copy's; the screenshot is the page's.
+		expect(inspection.record.sourceUrl).toBe(`${origin}/guide.md`);
+		expect(inspection.captures).toEqual({ screenshot: png });
+	} finally {
+		await closeChromeSession(chrome);
+	}
 });
 
 test("a capture that cannot happen says why on the page", async () => {
