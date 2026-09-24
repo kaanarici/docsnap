@@ -14,13 +14,9 @@ import { parseWith } from "../core/json.ts";
 import { acquireLock } from "../core/lock.ts";
 import { type CrawlSummary, crawl } from "../crawl/crawl.ts";
 import type { CrawlOptions } from "../settings.ts";
-import {
-	type FolderSummary,
-	folderIndexName,
-	readFolderIndex,
-	writeFolder,
-} from "../write/folder.ts";
+import { type FolderSummary, writeFolder } from "../write/folder.ts";
 import type { Format } from "../write/formats.ts";
+import { folderIndexName, readFolderIndex } from "../write/layout.ts";
 import { pageBasePath } from "../write/paths.ts";
 import { commitIdentity, git } from "./git.ts";
 

@@ -14,6 +14,7 @@ import {
 	type Validators,
 } from "../core/types.ts";
 import { isValidatorValue } from "../fetch/fetcher.ts";
+import { stateDir } from "./layout.ts";
 
 // A folder keeps each page as the crawl read it, so the next crawl into the
 // folder can ask the page's server whether it changed, and reuse the page
@@ -21,8 +22,8 @@ import { isValidatorValue } from "../fetch/fetcher.ts";
 // the URL each page was read from to what identifies its source: the
 // validators its server sent, and the hash and type of its bytes. Each page
 // is a gzipped record in .docsnap/cache/.
-export const cacheIndexFile = ".docsnap/cache.json";
-const cacheDir = ".docsnap/cache";
+export const cacheIndexFile = `${stateDir}/cache.json`;
+const cacheDir = `${stateDir}/cache`;
 // A record larger than any page DocSnap reads is not one it wrote.
 const maxRecordBytes = 256 * 1024 * 1024;
 

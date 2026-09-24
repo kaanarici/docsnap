@@ -1,0 +1,187 @@
+import { randomUUID } from "node:crypto";
+import {
+	lstat,
+	mkdir,
+	readFile,
+	realpath,
+	rename,
+	rmdir,
+	stat,
+	unlink,
+	writeFile,
+} from "node:fs/promises";
+import { dirname, join, sep } from "node:path";
+import { z } from "zod";
+import { isNotFound } from "../core/errors.ts";
+import {
+	realPathIsInside,
+	resolveSafeRelativePath,
+} from "../core/fs-safety.ts";
+import { parseWith } from "../core/json.ts";
+import { cacheIndex, cacheIndexFile } from "./cache.ts";
+import {
+	folderIndex,
+	folderIndexName,
+	journalPath,
+	stagingDir,
+} from "./layout.ts";
+
+// A folder changes as one commit. Its journal is written before any file
+// moves: move each staged file into place, remove the files no page owns
+// any more, then write the folder's index and its page cache's. Every step
+// can run again, so the next run finishes a commit a crash interrupted.
+const journal = z.object({
+	index: folderIndex,
+	files: z.array(z.string()),
+	removals: z.array(z.string()),
+	cache: cacheIndex.optional(),
+});
+
+export type CommitPlan = z.infer<typeof journal>;
+
+export async function commit(root: string, plan: CommitPlan): Promise<void> {
+	await writeAtomic(journalPath(root), `${JSON.stringify(plan)}\n`);
+	await applyCommit(root, plan);
+	await unlink(journalPath(root));
+}
+
+// Finishes a commit a crash interrupted, from its journal.
+export async function replayCommit(root: string): Promise<void> {
+	let text: string;
+	try {
+		text = await readFile(journalPath(root), "utf8");
+	} catch (error) {
+		if (isNotFound(error)) return;
+		throw error;
+	}
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(text);
+	} catch {}
+	const plan = parseWith(journal, parsed);
+	if (plan) await applyCommit(root, plan);
+	await unlink(journalPath(root));
+}
+
+// A staged file already moved is gone, a removed file stays removed, and
+// the indexes are rewritten whole. A file that already holds the staged
+// bytes is left alone.
+async function applyCommit(root: string, plan: CommitPlan) {
+	const staging = stagingDir(root);
+	const directories = new Set<string>([root]);
+	for (const file of plan.files) {
+		const from = resolveSafeRelativePath(staging, file);
+		const target = resolveSafeRelativePath(root, file);
+		if (!from || !target)
+			throw new Error(`Refusing to write outside the folder: ${file}`);
+		if (!(await exists(from))) continue;
+		await ensureDirectory(root, dirname(target), directories);
+		if (await sameContent(from, target, file)) await unlink(from);
+		else await rename(from, target);
+	}
+	for (const file of plan.removals) await removeOwned(root, file);
+	await writeIfChanged(
+		join(root, folderIndexName),
+		`${JSON.stringify(plan.index, null, 2)}\n`,
+	);
+	if (plan.cache)
+		await writeIfChanged(
+			join(root, cacheIndexFile),
+			`${JSON.stringify(plan.cache)}\n`,
+		);
+}
+
+async function writeIfChanged(path: string, content: string) {
+	const current = await readFile(path, "utf8").catch(() => undefined);
+	if (current !== content) await writeAtomic(path, content);
+}
+
+async function writeAtomic(target: string, content: string) {
+	const temp = `${target}.${randomUUID()}.tmp`;
+	await writeFile(temp, content, { flag: "wx", mode: 0o644 });
+	try {
+		await rename(temp, target);
+	} catch (error) {
+		await unlink(temp).catch(() => undefined);
+		throw error;
+	}
+}
+
+// Whether target already holds staged's bytes. A target that is a symlink
+// or not a file is never replaced.
+async function sameContent(staged: string, target: string, file: string) {
+	let existing: Awaited<ReturnType<typeof lstat>>;
+	try {
+		existing = await lstat(target);
+	} catch (error) {
+		if (isNotFound(error)) return false;
+		throw error;
+	}
+	if (existing.isSymbolicLink() || !existing.isFile())
+		throw new Error(`Refusing to replace a non-file: ${file}`);
+	if (existing.size !== (await stat(staged)).size) return false;
+	return (await readFile(staged)).equals(await readFile(target));
+}
+
+// Creates each missing directory below root, refusing symlinks and files
+// in the way so no write can leave the folder.
+async function ensureDirectory(
+	root: string,
+	target: string,
+	directories: Set<string>,
+) {
+	if (directories.has(target)) return;
+	const parts = target.slice(root.length).split(sep).filter(Boolean);
+	let current = root;
+	for (const part of parts) {
+		current = join(current, part);
+		if (directories.has(current)) continue;
+		try {
+			const info = await lstat(current);
+			if (info.isSymbolicLink() || !info.isDirectory())
+				throw new Error(`Refusing to write through ${current}`);
+		} catch (error) {
+			if (!isNotFound(error)) throw error;
+			await mkdir(current, { mode: 0o755 });
+		}
+		directories.add(current);
+	}
+}
+
+// Removes a file an earlier run wrote, then any directories it leaves empty.
+// A directory replaced by a symlink is never followed out of the folder.
+async function removeOwned(root: string, file: string) {
+	const target = resolveSafeRelativePath(root, file);
+	if (!target) return;
+	if (!(await realPathIsInside(await realpath(root), dirname(target))))
+		throw new Error(`Refusing to remove ${file} through a link out of ${root}`);
+	try {
+		const info = await lstat(target);
+		if (!info.isFile()) return;
+		await unlink(target);
+	} catch (error) {
+		if (isNotFound(error)) return;
+		throw error;
+	}
+	for (
+		let dir = dirname(target);
+		dir.startsWith(`${root}${sep}`);
+		dir = dirname(dir)
+	) {
+		try {
+			await rmdir(dir);
+		} catch {
+			return;
+		}
+	}
+}
+
+export async function exists(path: string): Promise<boolean> {
+	try {
+		await lstat(path);
+		return true;
+	} catch (error) {
+		if (isNotFound(error)) return false;
+		throw error;
+	}
+}

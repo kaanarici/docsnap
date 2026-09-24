@@ -17,12 +17,8 @@ import {
 } from "../src/core/fs-safety.ts";
 import { shortHash } from "../src/core/hash.ts";
 import type { ReadResult } from "../src/core/types.ts";
-import {
-	type FolderOptions,
-	folderIndexName,
-	readFolderIndex,
-	writeFolder,
-} from "../src/write/folder.ts";
+import { type FolderOptions, writeFolder } from "../src/write/folder.ts";
+import { folderIndexName, readFolderIndex } from "../src/write/layout.ts";
 import { streamOf, tempDir, testPage } from "./fixtures.ts";
 
 const seedUrl = "https://docs.example.com/docs/";

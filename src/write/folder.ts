@@ -1,19 +1,13 @@
-import { randomUUID } from "node:crypto";
 import {
-	lstat,
 	mkdir,
 	readdir,
-	readFile,
 	realpath,
-	rename,
 	rm,
 	rmdir,
 	stat,
-	unlink,
 	writeFile,
 } from "node:fs/promises";
-import { dirname, isAbsolute, join, posix, resolve, sep } from "node:path";
-import { z } from "zod";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { InputError, isNotFound } from "../core/errors.ts";
 import {
 	assertSafeRoot,
@@ -22,51 +16,23 @@ import {
 	resolveSafeRelativePath,
 } from "../core/fs-safety.ts";
 import { shortHash } from "../core/hash.ts";
-import { identityKeys, unambiguousIndex } from "../core/identity.ts";
-import { parseWith } from "../core/json.ts";
 import { acquireLock } from "../core/lock.ts";
-import { replaceMarkdownLinks } from "../core/markdown.ts";
 import type { OpenPageCache, Page, ReadResult } from "../core/types.ts";
-import {
-	cacheIndex,
-	cacheIndexFile,
-	type FolderCache,
-	openFolderCache,
-} from "./cache.ts";
+import { type FolderCache, openFolderCache } from "./cache.ts";
+import { commit, exists, replayCommit } from "./commit.ts";
 import { type Format, formatExtensions, render } from "./formats.ts";
+import {
+	type FolderIndex,
+	folderIndexName,
+	type IndexEntry,
+	journalPath,
+	lockPath,
+	readFolderIndex,
+	stagingDir,
+	stateDir,
+} from "./layout.ts";
+import { linkStaged } from "./local-links.ts";
 import { pageBasePath } from "./paths.ts";
-
-export const folderIndexName = "docsnap.json";
-// Run state inside the folder, gone when a run ends: the lock, pages staged
-// for the commit, and the commit's journal.
-const stateDir = ".docsnap";
-
-const indexEntry = z.object({
-	path: z.string(),
-	url: z.string(),
-	title: z.string().optional(),
-	contentHash: z.string(),
-	files: z.array(z.string()),
-});
-const folderIndex = z.object({
-	docsnap: z.literal(1),
-	seed: z.string(),
-	scope: z.string(),
-	pages: z.array(indexEntry),
-});
-// What a commit does, written before it starts so a crash can be replayed:
-// move each staged file into place, remove files no page owns any more,
-// then write the index and the page cache's index.
-const journal = z.object({
-	index: folderIndex,
-	files: z.array(z.string()),
-	removals: z.array(z.string()),
-	cache: cacheIndex.optional(),
-});
-
-type IndexEntry = z.infer<typeof indexEntry>;
-export type FolderIndex = z.infer<typeof folderIndex>;
-type Journal = z.infer<typeof journal>;
 
 export type FolderOptions = {
 	seedUrl: string;
@@ -115,6 +81,28 @@ export async function writeFolder(
 	options: FolderOptions,
 ): Promise<FolderSummary> {
 	const root = resolve(dir);
+	await checkFolder(dir, root);
+	const created = !(await exists(root));
+	const state = join(root, stateDir);
+	await mkdir(state, { recursive: true, mode: 0o755 });
+	const release = await acquireLock(lockPath(root), { waitMs: 0, holder: dir });
+	try {
+		await replayCommit(root);
+		return await writePages(root, pages, options);
+	} finally {
+		// Staged pages stay while a commit that failed can still be replayed.
+		if (!(await exists(journalPath(root))))
+			await rm(stagingDir(root), { recursive: true, force: true });
+		await release();
+		await rmdir(state).catch(() => undefined);
+		if (created) await rmdir(root).catch(() => undefined);
+	}
+}
+
+// The folder must be one DocSnap may write: inside the current directory
+// unless named absolutely, a directory, owned by a trusted user, and empty
+// or DocSnap's own.
+async function checkFolder(dir: string, root: string) {
 	assertSafeRoot(root, `Refusing to write into ${dir}`);
 	// A relative folder is meant to be here; one that climbs out of the
 	// current directory is a mistake. Absolute paths are explicit.
@@ -143,24 +131,6 @@ export async function writeFolder(
 			`${dir} is not empty and has no ${folderIndexName}`,
 			"Choose an empty directory or one DocSnap wrote.",
 		);
-	const created = !(await exists(root));
-	const state = join(root, stateDir);
-	await mkdir(state, { recursive: true, mode: 0o755 });
-	const release = await acquireLock(join(state, "lock"), {
-		waitMs: 0,
-		holder: dir,
-	});
-	try {
-		await replayCommit(root);
-		return await writePages(root, pages, options);
-	} finally {
-		// Staged pages stay while a commit that failed can still be replayed.
-		if (!(await exists(journalPath(root))))
-			await rm(join(state, "staging"), { recursive: true, force: true });
-		await release();
-		await rmdir(state).catch(() => undefined);
-		if (created) await rmdir(root).catch(() => undefined);
-	}
 }
 
 async function writePages(
@@ -169,31 +139,62 @@ async function writePages(
 	options: FolderOptions,
 ): Promise<FolderSummary> {
 	const previous = await readFolderIndex(root);
-	const staging = join(root, stateDir, "staging");
+	const staging = stagingDir(root);
 	await mkdir(staging, { recursive: true });
 	let cache: FolderCache | undefined;
 	pages.useCache?.(async (extraction) => {
 		cache = await openFolderCache(root, staging, extraction);
 		return cache;
 	});
+	const { entries, staged, failure } = await stagePages(
+		pages,
+		staging,
+		options,
+	);
+	if (entries.size === 0) {
+		// Nothing to commit: every earlier page stays as it was.
+		if (failure) throw failure.error;
+		return {
+			...emptySummary(root),
+			kept: previous?.pages.length ?? 0,
+		};
+	}
+	// A run that failed or was cancelled still commits the pages it read,
+	// and removes nothing.
+	const complete = !failure && (await options.complete());
+	const { summary, removals } = compare(root, previous, entries, complete);
+	const index: FolderIndex = {
+		docsnap: 1,
+		seed: options.seedUrl,
+		scope: options.scope,
+		pages: [...entries.values()].sort((a, b) =>
+			a.path < b.path ? -1 : a.path > b.path ? 1 : 0,
+		),
+	};
+	await linkStaged(staging, staged, index);
+	const cached = cache?.plan(new Set(index.pages.map((entry) => entry.url)));
+	await commit(root, {
+		index,
+		files: [...staged, ...(cached?.files ?? [])],
+		removals: [...removals, ...(cached?.removals ?? [])],
+		...(cached?.index ? { cache: cached.index } : {}),
+	});
+	if (failure) throw failure.error;
+	return summary;
+}
+
+// Stages each page's files as the page arrives. A failure ends staging but
+// keeps what was staged.
+async function stagePages(
+	pages: AsyncIterable<ReadResult>,
+	staging: string,
+	options: FolderOptions,
+) {
 	const formats = options.formats?.length
 		? options.formats
 		: ["markdown" as const];
 	const entries = new Map<string, IndexEntry>();
 	const staged: string[] = [];
-	const summary: FolderSummary = {
-		dir: root,
-		pages: 0,
-		added: [],
-		changed: [],
-		removed: [],
-		unchanged: 0,
-		kept: 0,
-		complete: false,
-	};
-	// A run that fails or is cancelled still commits the pages it read, and
-	// removes nothing.
-	let failure: { error: unknown } | undefined;
 	try {
 		for await (const page of pages) {
 			if (!page.ok) continue;
@@ -217,17 +218,26 @@ async function writePages(
 				staged.push(file);
 			}
 		}
+		return { entries, staged };
 	} catch (error) {
-		failure = { error };
+		return { entries, staged, failure: { error } };
 	}
-	summary.pages = entries.size;
-	if (summary.pages === 0) {
-		// Nothing to commit: every earlier page stays as it was.
-		summary.kept = previous?.pages.length ?? 0;
-		if (failure) throw failure.error;
-		return summary;
-	}
-	summary.complete = !failure && (await options.complete());
+}
+
+// How this run's pages compare to the folder's: what changed, and the
+// files to remove. Earlier pages this run did not read stay unless the
+// crawl was complete; they join entries.
+function compare(
+	root: string,
+	previous: FolderIndex | undefined,
+	entries: Map<string, IndexEntry>,
+	complete: boolean,
+) {
+	const summary: FolderSummary = {
+		...emptySummary(root),
+		pages: entries.size,
+		complete,
+	};
 	const removals: string[] = [];
 	const earlier = new Set<string>();
 	for (const old of previous?.pages ?? []) {
@@ -245,7 +255,7 @@ async function writePages(
 			)
 				summary.changed.push(old.path);
 			else summary.unchanged++;
-		} else if (summary.complete) {
+		} else if (complete) {
 			removals.push(...old.files);
 			summary.removed.push(old.path);
 		} else {
@@ -257,172 +267,19 @@ async function writePages(
 		if (!earlier.has(path)) summary.added.push(path);
 	for (const list of [summary.added, summary.changed, summary.removed])
 		list.sort();
-	const index: FolderIndex = {
-		docsnap: 1,
-		seed: options.seedUrl,
-		scope: options.scope,
-		pages: [...entries.values()].sort((a, b) =>
-			a.path < b.path ? -1 : a.path > b.path ? 1 : 0,
-		),
-	};
-	await linkStaged(staging, staged, index);
-	const cached = cache?.plan(new Set(index.pages.map((entry) => entry.url)));
-	const plan: Journal = {
-		index,
-		files: [...staged, ...(cached?.files ?? [])],
-		removals: [...removals, ...(cached?.removals ?? [])],
-		...(cached?.index ? { cache: cached.index } : {}),
-	};
-	await writeAtomic(journalPath(root), `${JSON.stringify(plan)}\n`);
-	await applyCommit(root, plan);
-	await unlink(journalPath(root));
-	if (failure) throw failure.error;
-	return summary;
+	return { summary, removals };
 }
 
-// Points links between this folder's pages at their Markdown files, in the
-// staged Markdown, now that every page's path is known. Other links stay
-// absolute, as extraction left them.
-async function linkStaged(
-	staging: string,
-	staged: readonly string[],
-	index: FolderIndex,
-) {
-	const targets = unambiguousIndex(
-		index.pages.flatMap((entry) => {
-			const file = entry.files.find((name) => name.endsWith(".md"));
-			return file
-				? identityKeys({ url: entry.url }).map((key) => [key, file] as const)
-				: [];
-		}),
-	);
-	if (targets.size === 0) return;
-	const origins = new Set(
-		index.pages.map((entry) => new URL(entry.url).origin),
-	);
-	// Pages share their navigation, so most links repeat across the folder.
-	const found = new Map<string, string | null>();
-	const lookup = (url: string) => {
-		let target = found.get(url);
-		if (target === undefined) {
-			target = null;
-			if (origins.has(url.slice(0, url.indexOf("/", 8))))
-				try {
-					for (const key of identityKeys({ url })) {
-						target = targets.get(key) ?? null;
-						if (target) break;
-					}
-				} catch {}
-			found.set(url, target);
-		}
-		return target ?? undefined;
-	};
-	for (const file of staged) {
-		if (!file.endsWith(".md")) continue;
-		const path = join(staging, file);
-		const markdown = await readFile(path, "utf8");
-		const linked = localLinks(markdown, file, lookup);
-		if (linked !== markdown) await writeFile(path, linked);
-	}
-}
-
-// Rewrites links whose URL lookup finds a Markdown file in the folder as
-// relative paths to it; lookup maps an absolute URL to a folder file.
-export function localLinks(
-	markdown: string,
-	from: string,
-	lookup: (url: string) => string | undefined,
-): string {
-	if (!markdown.includes("](")) return markdown;
-	return replaceMarkdownLinks(markdown, (link) => {
-		// Images are not pages.
-		if (markdown[link.start - 1] === "!") return undefined;
-		const hash = link.href.indexOf("#");
-		const bare = hash < 0 ? link.href : link.href.slice(0, hash);
-		const fragment = hash < 0 ? "" : link.href.slice(hash);
-		if (!/^https?:\/\//i.test(bare)) return undefined;
-		const target = lookup(bare);
-		if (!target) return undefined;
-		const destination =
-			target === from
-				? fragment || undefined
-				: `${posix.relative(posix.dirname(from), target)}${fragment}`;
-		return destination && `[${link.text}](${destination}${link.suffix})`;
-	});
-}
-
-// Finishes a commit a crash interrupted, from its journal.
-async function replayCommit(root: string) {
-	let text: string;
-	try {
-		text = await readFile(journalPath(root), "utf8");
-	} catch (error) {
-		if (isNotFound(error)) return;
-		throw error;
-	}
-	let parsed: unknown;
-	try {
-		parsed = JSON.parse(text);
-	} catch {}
-	const plan = parseWith(journal, parsed);
-	if (plan) await applyCommit(root, plan);
-	await unlink(journalPath(root));
-}
-
-// Every step can run again: a staged file already moved is gone, a removed
-// file stays removed, and the indexes are rewritten whole. A file that
-// already holds the staged bytes is left alone.
-async function applyCommit(root: string, plan: Journal) {
-	const staging = join(root, stateDir, "staging");
-	const directories = new Set<string>([root]);
-	for (const file of plan.files) {
-		const from = resolveSafeRelativePath(staging, file);
-		const target = resolveSafeRelativePath(root, file);
-		if (!from || !target)
-			throw new Error(`Refusing to write outside the folder: ${file}`);
-		if (!(await exists(from))) continue;
-		await ensureDirectory(root, dirname(target), directories);
-		if (await sameContent(from, target, file)) await unlink(from);
-		else await rename(from, target);
-	}
-	for (const file of plan.removals) await removeOwned(root, file);
-	await writeIfChanged(
-		join(root, folderIndexName),
-		`${JSON.stringify(plan.index, null, 2)}\n`,
-	);
-	if (plan.cache)
-		await writeIfChanged(
-			join(root, cacheIndexFile),
-			`${JSON.stringify(plan.cache)}\n`,
-		);
-}
-
-async function writeIfChanged(path: string, content: string) {
-	const current = await readFile(path, "utf8").catch(() => undefined);
-	if (current !== content) await writeAtomic(path, content);
-}
-
-export async function readFolderIndex(
-	root: string,
-): Promise<FolderIndex | undefined> {
-	let text: string;
-	try {
-		text = await readFile(join(root, folderIndexName), "utf8");
-	} catch (error) {
-		if (isNotFound(error)) return undefined;
-		throw error;
-	}
-	let parsed: unknown;
-	try {
-		parsed = JSON.parse(text);
-	} catch {
-		parsed = undefined;
-	}
-	const index = parseWith(folderIndex, parsed);
-	if (!index)
-		throw new Error(`${join(root, folderIndexName)} is not a DocSnap index`);
-	return index;
-}
+const emptySummary = (dir: string): FolderSummary => ({
+	dir,
+	pages: 0,
+	added: [],
+	changed: [],
+	removed: [],
+	unchanged: 0,
+	kept: 0,
+	complete: false,
+});
 
 // Frontmatter names the page and its source; everything that changes on
 // every run (capture time) stays out, so an unchanged page stays unchanged.
@@ -444,8 +301,6 @@ function markdownFile(page: Page) {
 	return `---\n${frontmatter}\n---\n\n${page.markdown}\n`;
 }
 
-const journalPath = (root: string) => join(root, stateDir, "commit.json");
-
 async function writeStaged(
 	staging: string,
 	file: string,
@@ -457,86 +312,6 @@ async function writeStaged(
 	await writeFile(target, content);
 }
 
-async function writeAtomic(target: string, content: string) {
-	const temp = `${target}.${randomUUID()}.tmp`;
-	await writeFile(temp, content, { flag: "wx", mode: 0o644 });
-	try {
-		await rename(temp, target);
-	} catch (error) {
-		await unlink(temp).catch(() => undefined);
-		throw error;
-	}
-}
-
-// Whether target already holds staged's bytes. A target that is a symlink
-// or not a file is never replaced.
-async function sameContent(staged: string, target: string, file: string) {
-	let existing: Awaited<ReturnType<typeof lstat>>;
-	try {
-		existing = await lstat(target);
-	} catch (error) {
-		if (isNotFound(error)) return false;
-		throw error;
-	}
-	if (existing.isSymbolicLink() || !existing.isFile())
-		throw new Error(`Refusing to replace a non-file: ${file}`);
-	if (existing.size !== (await stat(staged)).size) return false;
-	return (await readFile(staged)).equals(await readFile(target));
-}
-
-// Creates each missing directory below root, refusing symlinks and files
-// in the way so no write can leave the folder.
-async function ensureDirectory(
-	root: string,
-	target: string,
-	directories: Set<string>,
-) {
-	if (directories.has(target)) return;
-	const parts = target.slice(root.length).split(sep).filter(Boolean);
-	let current = root;
-	for (const part of parts) {
-		current = join(current, part);
-		if (directories.has(current)) continue;
-		try {
-			const info = await lstat(current);
-			if (info.isSymbolicLink() || !info.isDirectory())
-				throw new Error(`Refusing to write through ${current}`);
-		} catch (error) {
-			if (!isNotFound(error)) throw error;
-			await mkdir(current, { mode: 0o755 });
-		}
-		directories.add(current);
-	}
-}
-
-// Removes a file an earlier run wrote, then any directories it leaves empty.
-// A directory replaced by a symlink is never followed out of the folder.
-async function removeOwned(root: string, file: string) {
-	const target = resolveSafeRelativePath(root, file);
-	if (!target) return;
-	if (!(await realPathIsInside(await realpath(root), dirname(target))))
-		throw new Error(`Refusing to remove ${file} through a link out of ${root}`);
-	try {
-		const info = await lstat(target);
-		if (!info.isFile()) return;
-		await unlink(target);
-	} catch (error) {
-		if (isNotFound(error)) return;
-		throw error;
-	}
-	for (
-		let dir = dirname(target);
-		dir.startsWith(`${root}${sep}`);
-		dir = dirname(dir)
-	) {
-		try {
-			await rmdir(dir);
-		} catch {
-			return;
-		}
-	}
-}
-
 async function isDirectoryOrMissing(root: string) {
 	try {
 		return (await stat(root)).isDirectory();
@@ -546,17 +321,7 @@ async function isDirectoryOrMissing(root: string) {
 	}
 }
 
-async function exists(path: string) {
-	try {
-		await lstat(path);
-		return true;
-	} catch (error) {
-		if (isNotFound(error)) return false;
-		throw error;
-	}
-}
-
-// Anything but DocSnap's own run state and Finder's metadata.
+// Anything but DocSnap's own state and Finder's metadata.
 async function hasEntries(root: string) {
 	try {
 		return (await readdir(root)).some(
