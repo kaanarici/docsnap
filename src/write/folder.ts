@@ -7,7 +7,7 @@ import {
 	stat,
 	writeFile,
 } from "node:fs/promises";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { OpenPageCache } from "../core/cache.ts";
 import { InputError, isNotFound } from "../core/errors.ts";
 import {
@@ -276,7 +276,11 @@ function settle(
 	kept: ReadonlySet<IndexEntry>,
 	scope: string,
 ) {
-	const taken = new Set([...kept].map((entry) => entry.path));
+	// docsnap.json is the folder's index, so no page is named docsnap.
+	const taken = new Set([
+		basename(folderIndexName, ".json"),
+		...[...kept].map((entry) => entry.path),
+	]);
 	const earlier = new Map<string, string>();
 	for (const entry of previous?.pages ?? [])
 		if (!earlier.has(entry.url)) earlier.set(entry.url, entry.path);

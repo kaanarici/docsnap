@@ -387,6 +387,23 @@ describe("folder writer", () => {
 		);
 	});
 
+	test("no page takes the name of the folder's index", async () => {
+		const dir = await folderDir("folder-index-name");
+		const named = page("docsnap");
+		const path = `docsnap-${shortHash(named.url)}`;
+		expect(
+			await write(dir, [named, page("guide")], {
+				formats: ["markdown", "json"],
+			}),
+		).toMatchObject({ added: [path, "guide"] });
+		expect(await readFolderIndex(dir)).toMatchObject({
+			pages: [{ path, files: [`${path}.md`, `${path}.json`] }, {}],
+		});
+		expect(
+			JSON.parse(await readFile(join(dir, `${path}.json`), "utf8")),
+		).toMatchObject({ url: named.url });
+	});
+
 	test("an interrupted run removes nothing and indexes what it rewrote", async () => {
 		const dir = await folderDir("folder-interrupted");
 		await write(dir, [page("guide"), page("a")]);
