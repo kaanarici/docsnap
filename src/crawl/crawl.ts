@@ -74,37 +74,36 @@ export function crawl(url: string, options: CrawlOptions = {}): CrawlRun {
 	// Discovery starts now, so callers can place output before iterating.
 	const session = startDiscovery(settings);
 	const discovery = session.then(({ seed, scope }) => ({ seed, scope }));
+	// Iterating throws what a failed discovery rejects with, so a caller that
+	// iterates need not await this.
 	discovery.catch(() => {});
-	let settle: (summary: CrawlSummary) => void = () => {};
-	let fail: (error: unknown) => void = () => {};
-	const summary = new Promise<CrawlSummary>((resolve, reject) => {
-		settle = resolve;
-		fail = reject;
-	});
-	summary.catch(() => {});
+	const summary = Promise.withResolvers<CrawlSummary>();
+	// The summary rejects when iteration stops before the end: with what it
+	// threw, or because the caller stopped iterating. A caller that only
+	// iterates need not await it, so its rejection must not go unhandled;
+	// awaiting the summary still rejects.
+	summary.promise.catch(() => {});
 	let openCache: OpenPageCache | undefined;
 	let started = false;
 	const pages = (async function* () {
 		started = true;
-		let settled = false;
 		try {
 			const cache = await openCache?.(extractionIdentity(settings));
-			settle(yield* readPages(settings, await session, cache));
-			settled = true;
+			summary.resolve(yield* readPages(settings, await session, cache));
 		} catch (error) {
-			settled = true;
-			fail(error);
+			summary.reject(error);
 			throw error;
 		} finally {
-			// Iteration abandoned early: the crawl never finished.
-			if (!settled)
-				fail(new Error("Crawl iteration stopped before the crawl finished"));
+			// Settled already, unless iteration was abandoned before the end.
+			summary.reject(
+				new Error("Crawl iteration stopped before the crawl finished"),
+			);
 		}
 	})();
 	return {
 		settings,
 		discovery,
-		summary,
+		summary: summary.promise,
 		useCache: (open) => {
 			if (started)
 				throw new Error("A crawl's cache must be given before iterating it");
