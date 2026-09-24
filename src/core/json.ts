@@ -43,7 +43,3 @@ export function isJsonObject(
 export function isJsonString(value: JsonValue | undefined): value is string {
 	return typeof value === "string";
 }
-
-export function isJsonNumber(value: JsonValue | undefined): value is number {
-	return typeof value === "number" && Number.isFinite(value);
-}

@@ -1,3 +1,4 @@
+import { parseHTML as parseWithLinkedom } from "linkedom";
 import { candidateKey } from "./core/identity.ts";
 import {
 	type CrawlOptions,
@@ -87,23 +88,29 @@ export async function map(
 	// One entry per page: a page listed as page.md and as page/ appears once,
 	// in the form a crawl would fetch first.
 	const seen = new Set<string>();
+	// One more page than the limit shows the limit cut the list short.
+	let more = false;
 	for (
 		let batch = session.frontier.take(256);
-		batch.length && urls.length < settings.max;
+		batch.length && !more;
 		batch = session.frontier.take(256)
 	) {
 		for (const item of batch) {
 			const key = candidateKey(item.url);
 			if (seen.has(key)) continue;
 			seen.add(key);
+			if (urls.length === settings.max) {
+				more = true;
+				break;
+			}
 			urls.push({ url: item.url, source: item.source });
 		}
 	}
 	return {
 		seed: session.seed,
 		scope: session.scope,
-		urls: urls.slice(0, settings.max),
-		truncated: session.frontier.truncated || urls.length > settings.max,
+		urls,
+		truncated: more || session.frontier.truncated,
 	};
 }
 
@@ -117,4 +124,15 @@ export function fetchUrl(
 	return fetchText(url, resolveSettings(rest), accept ? { accept } : {});
 }
 
-export { parseHTML } from "linkedom";
+// A DOM for HTML a scraper fetched itself, from the parser DocSnap reads
+// pages with. It is bundled, so the types are DocSnap's own.
+export function parseHTML(html: string): {
+	document: Document;
+	window: Window;
+} {
+	const { document, window } = parseWithLinkedom(html);
+	return {
+		document: document as unknown as Document,
+		window: window as unknown as Window,
+	};
+}

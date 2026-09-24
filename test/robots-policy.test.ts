@@ -30,6 +30,7 @@ describe("robots fetch policy", () => {
 		"fails closed above the $budget byte budget",
 		async ({ maxBytes, bodyBytes }) => {
 			const server = Bun.serve({
+				hostname: "127.0.0.1",
 				port: 0,
 				fetch: () => new Response("x".repeat(bodyBytes)),
 			});
@@ -100,6 +101,7 @@ describe("robots fetch policy", () => {
 		let childHits = 0;
 		const requests: string[] = [];
 		const server = Bun.serve({
+			hostname: "127.0.0.1",
 			port: 0,
 			fetch(request) {
 				const path = new URL(request.url).pathname;
@@ -152,6 +154,7 @@ describe("robots fetch policy", () => {
 		"parses an explicit $source resource while filtering listed pages through robots",
 		async ({ path, contentType, body, source }) => {
 			const server = Bun.serve({
+				hostname: "127.0.0.1",
 				port: 0,
 				fetch(request) {
 					const requested = new URL(request.url).pathname;

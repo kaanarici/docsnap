@@ -23,6 +23,7 @@ import {
 import { annotateHeadings } from "./headings.ts";
 import { cleanMarkdown } from "./markdown.ts";
 import { qualityReasons } from "./quality.ts";
+import { stripControls } from "./structured-fallback-shared.ts";
 import { titleFromContent } from "./title.ts";
 import { type ExtractionEngine, extractorVersion } from "./versions.ts";
 
@@ -52,11 +53,15 @@ export function recordFromExtracted(
 	kind: PageKind,
 ): PageRecord {
 	const { result, source, wasSeed } = input;
+	const text = stripControls(extracted.markdown);
 	const cleaned =
 		extracted.selection || extracted.generated
-			? extracted.markdown.trim()
-			: cleanMarkdown(extracted.markdown);
-	const title = titleFromContent(cleaned, extracted.title);
+			? text.trim()
+			: cleanMarkdown(text);
+	const title = titleFromContent(
+		cleaned,
+		extracted.title && stripControls(extracted.title),
+	);
 	const markdown = absoluteLinks(
 		annotateHeadings(cleaned, extracted.headingIds),
 		result.finalUrl,

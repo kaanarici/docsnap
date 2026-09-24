@@ -21,12 +21,6 @@ export function qualityReasons(markdown: string, title?: string) {
 	return reasons;
 }
 
-export function isLowQuality(reasons: readonly string[]) {
-	return (
-		reasons.includes("thin content") || reasons.includes("truncated extraction")
-	);
-}
-
 function isUsefulShortPage(
 	markdown: string,
 	words: number,

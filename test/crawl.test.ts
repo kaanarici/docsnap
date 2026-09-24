@@ -476,6 +476,13 @@ describe("crawl", () => {
 		const limited = await map(`${origin}/docs/`, { max: 5 });
 		expect(limited.urls).toHaveLength(5);
 		expect(limited.truncated).toBe(true);
+		// A limit the list just fits is not a cut; one page short is.
+		expect(await map(`${origin}/docs/`, { max: 13 })).toMatchObject({
+			truncated: false,
+		});
+		expect(await map(`${origin}/docs/`, { max: 12 })).toMatchObject({
+			truncated: true,
+		});
 		const few = await crawled(`${origin}/docs/`, { max: 5 });
 		expect(few.pages).toHaveLength(5);
 	});

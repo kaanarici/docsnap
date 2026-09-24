@@ -267,6 +267,34 @@ test("read preserves request limits, cancellation and private-network checks", a
 	});
 });
 
+test("a rate limit is asked again only after the short wait it names", async () => {
+	const hits = new Map<string, number>();
+	const { origin } = serve((path) => {
+		hits.set(path, (hits.get(path) ?? 0) + 1);
+		const waits: Record<string, string | undefined> = {
+			"/long": "60",
+			"/short": "0",
+			"/unnamed": undefined,
+		};
+		return new Response("slow down", {
+			status: 429,
+			headers: waits[path] === undefined ? {} : { "retry-after": waits[path] },
+		});
+	});
+	const long = await read(`${origin}/long`);
+	expect(long).toMatchObject({ ok: false, status: 429 });
+	expect(Date.parse((long as { retryAt: string }).retryAt)).toBeGreaterThan(
+		Date.now() + 50_000,
+	);
+	await read(`${origin}/short`);
+	await read(`${origin}/unnamed`);
+	expect(Object.fromEntries(hits)).toEqual({
+		"/long": 1,
+		"/short": 2,
+		"/unnamed": 1,
+	});
+});
+
 test("an unrecoverable app shell fails as app_shell when Chrome is off", async () => {
 	const { origin } = serve((path) =>
 		path === "/app"

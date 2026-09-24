@@ -8,6 +8,10 @@ import {
 	ResponseTooLargeError,
 } from "./errors.ts";
 
+// The longest a request waits to be retried. A server that asks for longer
+// is not retried: the failure carries the time it asked for instead.
+const maxRetryWaitMs = 10_000;
+
 export function retryDelayMs(
 	attempt: number,
 	retryAfter?: string | null,
@@ -15,7 +19,7 @@ export function retryDelayMs(
 ): number {
 	const retryAt = retryAtMs(retryAfter, now);
 	if (retryAt !== undefined) {
-		return Math.min(Math.max(0, retryAt - now), 10_000);
+		return Math.min(Math.max(0, retryAt - now), maxRetryWaitMs);
 	}
 	return Math.min(250 * 2 ** attempt + Math.floor(Math.random() * 80), 2500);
 }
@@ -41,8 +45,19 @@ function retryAtMs(retryAfter: string | null | undefined, now: number) {
 	return Number.isFinite(retryAt) ? retryAt : undefined;
 }
 
-export function shouldRetry(status: number, attempt: number): boolean {
-	return attempt < 2 && (status === 429 || status >= 500);
+// Server errors get two more tries. A rate limit gets one, and only when the
+// server names a wait short enough to honor; asking again sooner, or while
+// it wants a long pause, is the load it asked to stop.
+export function shouldRetry(
+	status: number,
+	attempt: number,
+	retryAfter?: string | null,
+	now = Date.now(),
+): boolean {
+	const retryAt = retryAtMs(retryAfter, now);
+	if (retryAt !== undefined && retryAt - now > maxRetryWaitMs) return false;
+	if (status === 429) return attempt < 1 && retryAt !== undefined;
+	return attempt < 2 && status >= 500;
 }
 
 // Network errors get two more tries; a timeout gets exactly one, so a hung

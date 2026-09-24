@@ -382,6 +382,12 @@ export function tidyInline(value: string) {
 		.trim();
 }
 
+// Control characters are never content, and a terminal runs them as
+// commands. Tab and newline stay; a carriage return goes.
+export function stripControls(value: string) {
+	return value.replace(sanitizeControlPattern, "");
+}
+
 // Source text stays literal. Only a "<" that could open raw HTML is
 // escaped, so `Vec<T>` and `->` read as written. The parser splits text at
 // entities, so a "<" ending a chunk may start a tag in the next one.

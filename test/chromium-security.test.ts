@@ -113,6 +113,7 @@ test("clears browser state before reusing the view", async () => {
 test("bypasses final-document robots only for an explicit seed", async () => {
 	let robotsHits = 0;
 	const server = Bun.serve({
+		hostname: "127.0.0.1",
 		port: 0,
 		fetch(request) {
 			if (new URL(request.url).pathname === "/robots.txt") robotsHits++;

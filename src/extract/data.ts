@@ -1,5 +1,5 @@
 import { errorMessage } from "../core/errors.ts";
-import { maxDataChars } from "../core/limits.ts";
+import { maxDataChars, maxDataValues } from "../core/limits.ts";
 import { safeDecode } from "../core/text.ts";
 import type { FetchSuccess } from "../core/types.ts";
 import {
@@ -74,6 +74,22 @@ export function readData(
 	return extracted;
 }
 
+// Counts the values a tree holds when written out, a shared node once per
+// place it appears, and stops as soon as the count passes max.
+function expandsBeyond(value: unknown, max: number): boolean {
+	const stack: unknown[] = [value];
+	for (let count = 0; stack.length > 0; ) {
+		const next = stack.pop();
+		if (++count + stack.length > max) return true;
+		if (next === null || typeof next !== "object") continue;
+		for (const child of Array.isArray(next) ? next : Object.values(next)) {
+			stack.push(child);
+			if (count + stack.length > max) return true;
+		}
+	}
+	return false;
+}
+
 // Source code reads as one fenced block in its language.
 export function readCode(result: FetchSuccess): ExtractedBody {
 	const title = fileTitle(result.finalUrl);
@@ -104,8 +120,20 @@ function parseData(format: DataFormat, text: string): Parsed {
 				return parseJson(text);
 			case "jsonl":
 				return parseJsonLines(text);
-			case "yaml":
-				return parsedValue(plainJson(Bun.YAML.parse(text)));
+			case "yaml": {
+				// Aliases share nodes until the tree is written out, which is
+				// where a small file becomes millions of values.
+				const tree = Bun.YAML.parse(text);
+				if (expandsBeyond(tree, maxDataValues))
+					return {
+						value: undefined,
+						exact: false,
+						warnings: [
+							`data omitted: expands to more than ${maxDataValues} values`,
+						],
+					};
+				return parsedValue(plainJson(tree));
+			}
 			case "toml":
 				return parsedValue(plainJson(Bun.TOML.parse(text)));
 			case "xml":

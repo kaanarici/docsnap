@@ -29,16 +29,6 @@ export function isInsideOrSame(parent: string, child: string): boolean {
 	return path === "" || (!path.startsWith("..") && !parse(path).root);
 }
 
-export function assertInsideRoot(
-	root: string,
-	target: string,
-	message: string,
-): string {
-	const next = resolve(target);
-	if (!isInsideOrSame(resolve(root), next)) throw new Error(message);
-	return next;
-}
-
 function isSafeRelativePath(path: string): boolean {
 	return (
 		path.trim() !== "" &&
@@ -73,14 +63,6 @@ export async function realPathIsInside(
 			current = next;
 		}
 	}
-}
-
-export async function assertRealPathInside(
-	root: string,
-	target: string,
-	message: string,
-): Promise<void> {
-	if (!(await realPathIsInside(root, target))) throw new Error(message);
 }
 
 export async function assertTrustedMutationPath(

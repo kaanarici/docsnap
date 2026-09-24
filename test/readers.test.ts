@@ -493,3 +493,36 @@ test("reads an SVG image as its title, description, and drawn text", async () =>
 		].join("\n\n"),
 	);
 });
+
+test("a YAML file whose aliases expand to millions of values keeps only its source", async () => {
+	let yaml =
+		'a0: &a0 ["lol","lol","lol","lol","lol","lol","lol","lol","lol","lol"]\n';
+	for (let level = 1; level <= 6; level++)
+		yaml += `a${level}: &a${level} [${Array(10)
+			.fill(`*a${level - 1}`)
+			.join(",")}]\n`;
+	const origin = serve({ "/bomb.yaml": [yaml, "application/yaml"] });
+	const bomb = page(await readUrl(`${origin}/bomb.yaml`));
+	expect(bomb.data).toBeUndefined();
+	expect(bomb.qualityReasons).toEqual([
+		"data omitted: expands to more than 500000 values",
+	]);
+	expect(bomb.markdown).toContain("a6: &a6 [*a5,");
+	expect(JSON.stringify(pageJson(bomb)).length).toBeLessThan(10_000);
+});
+
+test("control characters never reach the output, where a terminal would run them", async () => {
+	const origin = serve({
+		"/notes.txt": [
+			"Title\n\nred \u001b[31mtext\u001b[0m and a bell\u0007 end.\r\n",
+			"text/plain",
+		],
+	});
+	const notes = page(await readUrl(`${origin}/notes.txt`));
+	const controls = [...notes.markdown].filter((char) => {
+		const code = char.charCodeAt(0);
+		return (code < 32 && char !== "\n" && char !== "\t") || code === 127;
+	});
+	expect(controls).toEqual([]);
+	expect(notes.markdown).toContain("red [31mtext[0m and a bell end.");
+});

@@ -236,7 +236,13 @@ async function fetchOnce(
 					retryAt = candidate;
 				}
 			}
-			if (shouldRetry(response.status, attempt)) {
+			if (
+				shouldRetry(
+					response.status,
+					attempt,
+					response.headers.get("retry-after"),
+				)
+			) {
 				await awaitWithSignal(
 					Bun.sleep(retryDelayMs(attempt, response.headers.get("retry-after"))),
 					signal,

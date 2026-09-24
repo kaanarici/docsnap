@@ -280,7 +280,7 @@ async function expectKind(
 }
 
 function serve(fetch: (request: Request) => Response | Promise<Response>) {
-	const server = Bun.serve({ port: 0, fetch });
+	const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch });
 	onTestFinished(() => server.stop(true));
 	const origin = `http://127.0.0.1:${server.port}`;
 	allowTestOrigin(origin);
@@ -289,6 +289,7 @@ function serve(fetch: (request: Request) => Response | Promise<Response>) {
 
 function closedOrigin() {
 	const server = Bun.serve({
+		hostname: "127.0.0.1",
 		port: 0,
 		fetch: () => new Response("unused"),
 	});

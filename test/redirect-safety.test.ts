@@ -84,8 +84,8 @@ describe("redirect target safety", () => {
 
 	test("rejects discovered redirects into excluded paths", async () => {
 		const server = Bun.serve({
-			port: 0,
 			hostname: "127.0.0.1",
+			port: 0,
 			fetch(request) {
 				const path = new URL(request.url).pathname;
 				if (path === "/robots.txt")
@@ -134,6 +134,7 @@ describe("redirect target safety", () => {
 
 	test("forwards a cookie set by a redirect to the final response", async () => {
 		const server = Bun.serve({
+			hostname: "127.0.0.1",
 			port: 0,
 			fetch: (request) =>
 				new URL(request.url).pathname === "/start"
@@ -209,6 +210,7 @@ describe("redirect target safety", () => {
 
 	test("revalidates HTTP and refresh redirects before connecting", async () => {
 		const server = Bun.serve({
+			hostname: "127.0.0.1",
 			port: 0,
 			fetch: (request) =>
 				new URL(request.url).pathname === "/http"

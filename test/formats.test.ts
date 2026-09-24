@@ -7,7 +7,6 @@ import {
 	markdownTables,
 	pageJson,
 	plainText,
-	readNeeds,
 	render,
 } from "../src/write/formats.ts";
 import { testPage } from "./fixtures.ts";
@@ -57,18 +56,13 @@ const page = testPage("https://docs.example.com/docs/guide", markdown, {
 });
 
 describe("formats", () => {
-	test("every format has a file extension and read knows what each needs", () => {
+	test("every format has its own file extension", () => {
 		for (const format of formats) {
 			expect(isFormat(format)).toBe(true);
 			expect(formatExtensions[format]).toStartWith(".");
 		}
 		expect(new Set(Object.values(formatExtensions)).size).toBe(formats.length);
 		expect(isFormat("docx")).toBe(false);
-		expect(readNeeds(["markdown", "raw", "screenshot"])).toEqual({
-			raw: true,
-			screenshot: true,
-			pdf: false,
-		});
 	});
 
 	test("markdown is the page's Markdown with a final newline", () => {

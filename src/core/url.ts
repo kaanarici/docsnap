@@ -33,24 +33,6 @@ export function classifyDiscoveryResource(
 	}
 }
 
-export function looksLikeSpecificContentUrl(raw: string): boolean {
-	let url: URL;
-	try {
-		url = new URL(raw);
-	} catch {
-		return false;
-	}
-	const segments = url.pathname.split("/").filter(Boolean);
-	if (segments.length === 0) return false;
-	const last = segments[segments.length - 1] ?? "";
-	return (
-		/\.(?:html?|mdx?|txt|json|rst)$/i.test(last) ||
-		isDocumentPath(last) ||
-		segments.length >= 3 ||
-		(segments.length >= 2 && !url.pathname.endsWith("/"))
-	);
-}
-
 export function isDocumentPath(path: string) {
 	return /\.(?:doc|docx|docm|ppt|pps|pot|pptx|pptm|ppsx|ppsm|xls|xlsx|xlsm|xlsb|odt|ods|odp|rtf|epub|csv|tsv|pdf)$/i.test(
 		path,

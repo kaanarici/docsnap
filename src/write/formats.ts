@@ -41,15 +41,6 @@ export function isFormat(value: string): value is Format {
 	return (formats as readonly string[]).includes(value);
 }
 
-// What a format needs read to fetch beyond Markdown.
-export function readNeeds(wanted: readonly Format[]) {
-	return {
-		raw: wanted.includes("raw"),
-		screenshot: wanted.includes("screenshot"),
-		pdf: wanted.includes("pdf"),
-	};
-}
-
 // A page in one format, or undefined when the page lacks it (no tables,
 // no screenshot requested).
 export function render(
