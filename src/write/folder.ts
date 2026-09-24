@@ -72,10 +72,11 @@ type PageSource = AsyncIterable<ReadResult> & {
 // folder is always either the last run's or this one's; a commit a crash
 // interrupted is finished by the next run. A file is replaced only when its
 // content changed. Links between pages in the folder point at each other's
-// Markdown files. The folder must be empty or one DocSnap wrote, and files
-// DocSnap did not write are never touched. A run that reads nothing leaves
-// the folder as it was. A crawl written into the folder asks each page's
-// server whether it changed since the last run, and reuses what did not.
+// Markdown files. The folder must be empty or one DocSnap wrote for the same
+// site and scope, and files DocSnap did not write are never touched. A run
+// that reads nothing leaves the folder as it was. A crawl written into the
+// folder asks each page's server whether it changed since the last run, and
+// reuses what did not.
 export async function writeFolder(
 	dir: string,
 	pages: PageSource,
@@ -89,7 +90,9 @@ export async function writeFolder(
 	const release = await acquireLock(lockPath(root), { waitMs: 0, holder: dir });
 	try {
 		await replayCommit(root);
-		return await writePages(root, pages, options);
+		const previous = await readFolderIndex(root);
+		if (previous) checkSite(dir, previous, options);
+		return await writePages(root, previous, pages, options);
 	} finally {
 		// Staged pages stay while a commit that failed can still be replayed.
 		if (!(await exists(journalPath(root))))
@@ -134,12 +137,26 @@ async function checkFolder(dir: string, root: string) {
 		);
 }
 
+// A folder holds one crawl. Another site's, or another scope's, would find
+// none of the folder's pages and remove them all.
+function checkSite(dir: string, index: FolderIndex, options: FolderOptions) {
+	const site = (seed: string, scope: string) =>
+		`${URL.canParse(seed) ? new URL(seed).origin : seed}${scope}`;
+	const held = site(index.seed, index.scope);
+	const wanted = site(options.seedUrl, options.scope);
+	if (held !== wanted)
+		throw new InputError(
+			`${dir} holds a crawl of ${held}, not ${wanted}`,
+			"Write each site into a folder of its own: choose another directory with -o, or remove this one first.",
+		);
+}
+
 async function writePages(
 	root: string,
+	previous: FolderIndex | undefined,
 	pages: PageSource,
 	options: FolderOptions,
 ): Promise<FolderSummary> {
-	const previous = await readFolderIndex(root);
 	const staging = stagingDir(root);
 	await mkdir(staging, { recursive: true });
 	let cache: FolderCache | undefined;

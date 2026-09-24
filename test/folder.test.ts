@@ -628,6 +628,33 @@ describe("folder safety", () => {
 		expect(await write(dir, [page("guide")])).toMatchObject({ pages: 1 });
 	});
 
+	test("refuses a folder that holds another site's or another scope's crawl", async () => {
+		const dir = await folderDir("folder-other-site");
+		await write(dir, [page("guide")]);
+		const before = await files(dir);
+		const other = testPage("https://other.example.com/docs/guide", "# Other");
+		const error = await write(dir, [other], {
+			seedUrl: "https://other.example.com/docs/",
+		}).catch((caught) => caught);
+		expect(error).toBeInstanceOf(InputError);
+		expect(error.message).toBe(
+			`${dir} holds a crawl of https://docs.example.com/docs/, not https://other.example.com/docs/`,
+		);
+		expect(error.next).toBe(
+			"Write each site into a folder of its own: choose another directory with -o, or remove this one first.",
+		);
+		await expect(
+			write(dir, [page("api/client")], { scope: "/docs/api/" }),
+		).rejects.toThrow(
+			`${dir} holds a crawl of https://docs.example.com/docs/, not https://docs.example.com/docs/api/`,
+		);
+		expect(await files(dir)).toEqual(before);
+		// Any page of the same site and scope may seed the crawl.
+		expect(
+			await write(dir, [page("guide")], { seedUrl: `${seedUrl}guide` }),
+		).toMatchObject({ pages: 1, unchanged: 1 });
+	});
+
 	test("refuses a docsnap.json that is not a DocSnap index", async () => {
 		const dir = await folderDir("folder-bad-index");
 		await write(dir, [page("guide")]);
