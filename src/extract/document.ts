@@ -212,11 +212,15 @@ function nativePackage(base: string) {
 	throw new Error(`unsupported native document platform: ${platform}-${arch}`);
 }
 
-// glibc reports its version in the process report; musl does not.
+// glibc reports its version in the process report; musl does not. The
+// report is costly to gather, so it is read once per process.
+let libc: "gnu" | "musl" | undefined;
 function linuxLibc() {
+	if (libc) return libc;
 	const report = process.report?.getReport?.();
 	const header = report && "header" in report ? report.header : undefined;
-	return isRecord(header) && header["glibcVersionRuntime"] ? "gnu" : "musl";
+	libc = isRecord(header) && header["glibcVersionRuntime"] ? "gnu" : "musl";
+	return libc;
 }
 
 function documentError(error: Error, path: string) {
