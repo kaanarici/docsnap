@@ -118,10 +118,18 @@ getting requests, and the summary gives the time it asked for.
 With `-o`, each page is written to a path taken from its URL, one file per
 format, plus `docsnap.json`, which lists the files each page owns. Links
 between pages in the folder point at each other's Markdown files, so an
-agent can follow them on disk. A rerun rewrites only files whose content
-changed. It removes the files of pages that are gone only after a complete
-crawl: every page reached, nothing truncated, and no failure that might
-pass. An incomplete crawl keeps them.
+agent can follow them on disk. The result lists the pages added, changed,
+and removed since the last run.
+
+A rerun into the same folder is cheap when little changed. The folder keeps
+each page as it was read, in `.docsnap/`, with the `ETag` and
+`Last-Modified` its server sent. The next crawl sends them back, and a page
+the server says is unchanged (`304 Not Modified`), or one it sends again
+byte for byte, is reused instead of extracted again. A new DocSnap version
+or different extraction settings read every page afresh. A rerun rewrites
+only files whose content changed. It removes the files of pages that are
+gone only after a complete crawl: every page reached, nothing truncated, and
+no failure that might pass. An incomplete crawl keeps them.
 
 The folder changes as a unit. Pages are staged while the crawl runs and
 committed together when it ends; a commit a crash interrupted is finished
@@ -144,8 +152,10 @@ docsnap at https://nextjs.org/docs/app/getting-started 3f2a9c1
 `--repo` says otherwise, under `<host>/<path>`. The archive is always a
 repository of its own, even inside another project's directory, so it never
 commits into someone else's history. It commits only when something
-changed, and a run that reads no page fails without a commit. `history` lists a page's versions, newest first, and `at`
-prints a page as it was at a date or commit. The repository is plain git, so
+changed, and a run that reads no page fails without a commit. Like a
+crawl folder, it asks servers what changed since the last run instead of
+reading every page again. `history` lists a page's versions, newest first,
+and `at` prints a page as it was at a date or commit. The repository is plain git, so
 `git log` and `git diff` work on it too. Commits need no git identity,
 signing, or hooks. Concurrent runs into one repository take turns.
 

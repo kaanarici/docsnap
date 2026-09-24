@@ -10,11 +10,11 @@ export async function runArchive(
 ): Promise<void> {
 	const result = await archive(url, { ...flags, signal });
 	if (result.crawl.pages === 0) return readNothing(url, result.crawl);
-	const { added, modified, deleted } = result.changes;
+	const { added, changed, removed } = result.folder;
 	succeed(
 		{
 			message: result.commit
-				? `Archived ${result.crawl.pages} pages: ${added} added, ${modified} changed, ${deleted} removed.`
+				? `Archived ${result.crawl.pages} pages: ${added.length} added, ${changed.length} changed, ${removed.length} removed.`
 				: `Archived ${result.crawl.pages} pages; nothing changed.`,
 			next: "Run docsnap history <url> to see a page's versions.",
 			warnings: crawlWarnings(result.crawl),

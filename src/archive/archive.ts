@@ -120,7 +120,7 @@ export async function archive(
 				"--quiet",
 				"--no-verify",
 				"-m",
-				commitMessage(seed, changes, summary),
+				commitMessage(seed, folder, summary),
 				"--",
 				path,
 				...ignore,
@@ -271,15 +271,38 @@ function countChanges(nameStatus: string) {
 	return changes;
 }
 
+// The subject counts pages; the body names them, so git log shows what
+// changed without a diff.
 function commitMessage(
 	seed: string,
-	changes: ArchiveResult["changes"],
+	folder: FolderSummary,
 	summary: CrawlSummary,
 ) {
-	const counts = `+${changes.added} ~${changes.modified} -${changes.deleted}`;
-	const note = summary.complete ? "" : " (incomplete crawl; nothing removed)";
-	return `${new URL(seed).host}: ${counts} files from ${summary.pages} pages${note}\n\n${seed}`;
+	const { added, changed, removed } = folder;
+	const note = summary.complete ? "" : "; incomplete crawl, nothing removed";
+	const subject = `${new URL(seed).host}: ${added.length} added, ${changed.length} changed, ${removed.length} removed of ${summary.pages} pages${note}`;
+	const lists = (
+		[
+			["Added", added],
+			["Changed", changed],
+			["Removed", removed],
+		] as const
+	)
+		.filter(([, paths]) => paths.length)
+		.map(([label, paths]) =>
+			[
+				`${label}:`,
+				...paths.slice(0, listedPaths).map((path) => `  ${path}`),
+				...(paths.length > listedPaths
+					? [`  and ${paths.length - listedPaths} more`]
+					: []),
+			].join("\n"),
+		);
+	return [subject, seed, ...lists].join("\n\n");
 }
+
+// Pages a commit message names, per list.
+const listedPaths = 50;
 
 const runLog = (repo: string) => join(repo, ".docsnap", "runs.jsonl");
 

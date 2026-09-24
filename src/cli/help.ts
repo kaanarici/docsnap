@@ -32,7 +32,8 @@ ${fetchHelp}`,
   docsnap crawl <url> [flags]
 
 Reads every page under the URL's path: its llms.txt, sitemaps, and every link it finds.
-Without -o, prints one JSON page per line as pages arrive.
+Without -o, prints one JSON page per line as pages arrive. With -o, a rerun into
+the same folder asks each page's server whether it changed and reuses what did not.
 
 Flags:
   -o, --out <dir>               write a folder: one file per page and docsnap.json

@@ -95,6 +95,15 @@ describe("archive", () => {
 		expect(second.commit).toBeUndefined();
 		expect(second.changes).toEqual({ added: 0, modified: 0, deleted: 0 });
 		expect(await commits(repoDir)).toHaveLength(1);
+		// The commit counts pages in its subject and names them in its body.
+		const message = await git(repoDir, ["log", "-1", "--format=%B"]);
+		expect(message.stdout.trim()).toBe(
+			[
+				`127.0.0.1:${new URL(origin).port}: 3 added, 0 changed, 0 removed of 3 pages`,
+				`${origin}/docs/`,
+				"Added:\n  a\n  b\n  index",
+			].join("\n\n"),
+		);
 	});
 
 	test("commits a changed page and, after a complete crawl, a removed one", async () => {
