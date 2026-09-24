@@ -71,8 +71,9 @@ const macros = new Map([
 ]);
 
 export function calendarFor(when: ScheduleWhen): CalendarEntry[] {
-	const given = scheduleKinds.filter(
-		(kind) => (when as Record<string, unknown>)[kind] !== undefined,
+	// JavaScript callers can pass several, or none.
+	const given = Object.entries(when).filter(
+		([kind, value]) => scheduleKinds.includes(kind) && value !== undefined,
 	);
 	if (given.length !== 1)
 		throw new InputError(

@@ -1,10 +1,10 @@
 import { describe, expect, onTestFinished, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { CrawlOptions } from "../src/core/settings.ts";
 import type { ReadResult } from "../src/core/types.ts";
-import { type CrawlRun, crawl } from "../src/crawl.ts";
+import { type CrawlRun, crawl } from "../src/crawl/crawl.ts";
 import { map } from "../src/index.ts";
+import type { CrawlOptions } from "../src/settings.ts";
 import { type FolderSummary, writeFolder } from "../src/write/folder.ts";
 import { documentFixtures } from "./document-binaries.ts";
 import {

@@ -1,12 +1,7 @@
-import { InputError } from "./core/errors.ts";
-import { hashContent } from "./core/hash.ts";
-import { maxLinksPerPage } from "./core/limits.ts";
-import { markdownImages } from "./core/markdown.ts";
-import {
-	type FetchOptions,
-	publicUrl,
-	resolveSettings,
-} from "./core/settings.ts";
+import { InputError } from "../core/errors.ts";
+import { hashContent } from "../core/hash.ts";
+import { maxLinksPerPage } from "../core/limits.ts";
+import { markdownImages } from "../core/markdown.ts";
 import type {
 	CrawlSettings,
 	DiscoveredUrl,
@@ -16,21 +11,22 @@ import type {
 	PageRecord,
 	ReadResult,
 	Settings,
-} from "./core/types.ts";
-import type { PageResources } from "./discover/nav.ts";
-import { normalizeUrl, pathAllowed } from "./discover/url.ts";
-import { isMarkdownLike } from "./extract/content.ts";
-import { sectionMarkdown, sectionsOf } from "./extract/headings.ts";
-import { type ExtractionOptions, extractPage } from "./extract/html.ts";
-import { markdownPublicLinks, publicHrefs } from "./extract/page-record.ts";
-import { fetchCandidate } from "./fetch/candidate.ts";
+} from "../core/types.ts";
+import { normalizeUrl } from "../core/url.ts";
+import { pathAllowed } from "../discover/scope.ts";
+import { sectionMarkdown, sectionsOf } from "../extract/headings.ts";
+import { type ExtractionOptions, extractPage } from "../extract/html.ts";
+import type { PageResources } from "../extract/links.ts";
+import { markdownPublicLinks, publicHrefs } from "../extract/page-record.ts";
+import { isMarkdownLike } from "../fetch/body.ts";
+import { fetchCandidate } from "../fetch/candidate.ts";
 import {
 	type FetchUrlGate,
 	fetchText,
 	pluginContext,
-} from "./fetch/fetcher.ts";
-import { failed, filteredNonPageResult } from "./fetch/result.ts";
-import type { CaptureRequest, RenderCapture } from "./render/chromium.ts";
+} from "../fetch/fetcher.ts";
+import { failed, filteredNonPageResult } from "../fetch/result.ts";
+import type { CaptureRequest, RenderCapture } from "../render/chromium.ts";
 import {
 	type ChromeSession,
 	chromeStopped,
@@ -40,7 +36,8 @@ import {
 	readChromeBudgetMs,
 	renderChromePage,
 	skipChrome,
-} from "./render/session.ts";
+} from "../render/session.ts";
+import { type FetchOptions, publicUrl, resolveSettings } from "../settings.ts";
 
 export type ReadOptions = FetchOptions & {
 	// Return one heading and its subsections; IDs appear in sections.

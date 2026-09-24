@@ -1,0 +1,119 @@
+import { InputError } from "../../core/errors.ts";
+import { type CrawlSummary, crawl } from "../../crawl/crawl.ts";
+import { map } from "../../crawl/map.ts";
+import { type FolderSummary, writeFolder } from "../../write/folder.ts";
+import { pageJson } from "../../write/formats.ts";
+import type { CrawlFlags, CrawlOutputFlags } from "../args.ts";
+import { fail, pageFailure, succeed } from "../respond.ts";
+
+// Without -o, a crawl prints one JSON page per line as pages arrive and its
+// summary on stderr; with -o, it writes a folder.
+export async function runCrawl(
+	url: string,
+	flags: CrawlOutputFlags,
+	signal: AbortSignal,
+): Promise<void> {
+	const { formats, out, ...options } = flags;
+	if (!out && formats?.length)
+		throw new InputError(
+			"--format needs -o <dir>",
+			"Without -o, crawl prints JSON lines.",
+		);
+	const run = crawl(url, { ...options, signal });
+	if (!out) {
+		for await (const page of run)
+			process.stdout.write(`${JSON.stringify(pageJson(page))}\n`);
+		const summary = await run.summary;
+		process.stderr.write(`${JSON.stringify(summary)}\n`);
+		if (summary.pages === 0) process.exitCode ||= 1;
+		return;
+	}
+	const { seed, scope } = await run.discovery;
+	const folder = await writeFolder(out, run, {
+		seedUrl: seed,
+		scope,
+		...(formats ? { formats } : {}),
+		complete: async () => (await run.summary).complete,
+	});
+	const summary = await run.summary;
+	if (folder.pages === 0) return readNothing(url, summary);
+	succeed(
+		{
+			message: `Read ${folder.pages} pages into ${folder.dir}: ${folderChanges(folder)}.`,
+			next: summary.complete
+				? "Read or grep the folder; docsnap.json maps files to URLs."
+				: "The crawl was incomplete; pages from earlier runs were kept. Rerun to fill gaps.",
+			warnings: crawlWarnings(summary),
+		},
+		{ folder, crawl: summary },
+	);
+}
+
+export async function runMap(
+	url: string,
+	flags: CrawlFlags,
+	signal: AbortSignal,
+): Promise<void> {
+	const result = await map(url, { ...flags, signal });
+	succeed(
+		{
+			message: `Found ${result.urls.length} URLs under ${result.scope}.`,
+			next: "Run docsnap crawl to read them, or docsnap <url> for one page.",
+		},
+		result,
+	);
+}
+
+function folderChanges(folder: FolderSummary) {
+	const parts = [
+		`${folder.written} files written`,
+		`${folder.unchanged} unchanged`,
+	];
+	if (folder.removed) parts.push(`${folder.removed} pages removed`);
+	if (folder.kept) parts.push(`${folder.kept} earlier pages kept`);
+	return parts.join(", ");
+}
+
+// A crawl or archive that read no page failed, whatever else it did; it
+// changed nothing on disk.
+export function readNothing(url: string, summary: CrawlSummary): void {
+	const seed = summary.seedFailure;
+	const outcome = {
+		message: `Read no pages from ${url}${seed ? `: ${seed.error}` : "."}`,
+		next:
+			seed?.failureKind === "app_shell"
+				? "Retry with --render to let local Chrome load the pages."
+				: seed
+					? "Run docsnap <url> to see the failure in full."
+					: "Check the URL and the --include and --exclude filters.",
+		warnings: crawlWarnings(summary),
+	};
+	fail(
+		outcome,
+		seed
+			? pageFailure(seed, summary)
+			: { code: "EMPTY", retryable: false, details: summary },
+	);
+}
+
+export function crawlWarnings(summary: CrawlSummary): string[] {
+	const warnings: string[] = [];
+	if (summary.failed) warnings.push(`${summary.failed} pages failed.`);
+	if (summary.maxReached)
+		warnings.push("Stopped at the page limit; raise --max for more.");
+	else if (summary.discoveryTruncated)
+		warnings.push(
+			"Some listed pages were not tried: an index (llms.txt, a sitemap) could not be read, or it listed more URLs than a crawl follows.",
+		);
+	if (summary.stopReason === "rate_limited")
+		warnings.push(
+			`The site rate-limited the crawl${summary.retryAt ? ` until ${summary.retryAt}` : ""}.`,
+		);
+	if (summary.robots)
+		warnings.push(
+			`robots.txt at ${summary.robots.origin} could not be read (${summary.robots.unavailable}), so no discovered page was tried. Retry, or raise --timeout.`,
+		);
+	if (summary.render?.unavailable)
+		warnings.push(`Chrome was unavailable: ${summary.render.unavailable}`);
+	return warnings;
+}

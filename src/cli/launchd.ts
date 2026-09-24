@@ -2,25 +2,30 @@ import { realpathSync } from "node:fs";
 import { mkdir, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import { cliEntry, parseArgs } from "../cli.ts";
-import { errorMessage, InputError, isNotFound } from "../core/errors.ts";
-import { shortHash } from "../core/hash.ts";
-import { parseWith } from "../core/json.ts";
-import { publicUrl, resolveCrawlSettings } from "../core/settings.ts";
-import { isFormat } from "../write/formats.ts";
 import {
 	type ArchiveOptions,
 	type ArchiveRun,
 	defaultArchive,
 	lastRun,
-} from "./archive.ts";
+} from "../archive/archive.ts";
+import { errorMessage, InputError, isNotFound } from "../core/errors.ts";
+import { shortHash } from "../core/hash.ts";
+import { parseWith } from "../core/json.ts";
+import { publicUrl, resolveCrawlSettings } from "../settings.ts";
+import { isFormat } from "../write/formats.ts";
+import { parseArgs } from "./args.ts";
 import {
 	type CalendarEntry,
 	calendarFor,
 	cronFor,
 	type ScheduleWhen,
 } from "./calendar.ts";
+
+// The script bun runs for the CLI, from source or from dist; a job starts
+// it by path. Scheduling installs the CLI, so it lives beside it.
+const cliEntry = fileURLToPath(new URL("./entry.ts", import.meta.url));
 
 // Labels and plist names of DocSnap jobs: dev.docsnap.<id>.
 const labelPrefix = "dev.docsnap.";
@@ -443,15 +448,15 @@ async function readJob(id: string, plist: string): Promise<ScheduledArchive> {
 	const args = parseArgs(job.ProgramArguments.slice(2));
 	if (args.command !== "archive")
 		throw new Error("It does not run docsnap archive.");
-	const repo = args.options["repo"];
+	const { repo } = args.options;
 	const calendar = [job.StartCalendarInterval].flat();
 	const cron = cronFor(calendar);
 	return {
 		id,
 		label: job.Label,
-		url: args.positionals[0]!,
+		url: args.url,
 		// launchd runs jobs in /.
-		repo: typeof repo === "string" ? resolve("/", repo) : defaultArchive,
+		repo: repo === undefined ? defaultArchive : resolve("/", repo),
 		...(cron ? { cron } : {}),
 		calendar,
 		command: job.ProgramArguments,

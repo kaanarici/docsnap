@@ -1,67 +1,12 @@
-import { markdownLinkHrefs } from "../core/markdown.ts";
 import {
 	type CrawlSettings,
 	type DiscoveredUrl,
 	type DiscoverySource,
 	discoverySourceScore,
 } from "../core/types.ts";
-import { canonicalUrlSearch } from "../core/url.ts";
-import { hasSensitiveQuery, maxPublicUrlChars } from "../security/url.ts";
+import { isIgnoredAssetPath } from "../core/url.ts";
 
-// Links a crawl does not follow: media, archives, and page assets. Images
-// read on request; a crawl lists them per page instead of reading each one.
-const ignoredExtension =
-	/\.(png|jpe?g|gif|svg|webp|ico|zip|tar|tgz|gz|bz2|xz|zst|7z|rar|mp4|mp3|wav|woff2?|ttf|eot|css|js|mjs|map|rss|atom)$/i;
-const trackingParam =
-	/^(?:_ga|dclid|fbclid|gclid|mc_(?:cid|eid)|msclkid|utm(?:_.+)?)$/i;
-const unsafePagePath = /%3c|%3e|[<>]|%7b|%7d|[{}]/i;
-const nonPagePath =
-	/(?:^|\/)(?:%3a|:)[^/]+|(?:^|\/)search\/?$|(?:^|\/)(?:genindex|search|py-modindex)\.html$|\/(?:_sources|\+\+theme\+\+[^/]+)\/|(?:^|\/)(?:create-account|try)\/?$|(?:^|\/)cgi-bin\/|\/\.well-known\/captcha\/|\/cdn-cgi\/|(?:^|\/)(?:login|sign-?in|sign-?up|signup|register)(?:\/|$)|(?:^|\/)(?:managewatches|mydocs)(?:\/|$)|(?:^|\/)contributors\.txt$|(?:^|\/)(?:copyright|copying(?:_[a-z]+)?)\.html$|(?:^|\/)page\/index\.md$|\.x?html?\.md$|(?:^|\/)api\/(?:article|search)(?:\/|$)|(?:^|\/)(?:rss|feed|atom)\.xml$|(?:^|\/)(?:rss|feed|atom)\/?$|(?:^|\/)(?:playground|repl)\/?$|\/chunked\/.*\.json$|(?:^|\/)(?:robots\.txt|sitemap[^/]*\.xml)$/i;
-const loginReturnParam = /^(?:post_)?login_(?:redirect|return)(?:_url)?$/i;
 const pathGlobs = new Map<string, Bun.Glob>();
-
-export function normalizeUrl(
-	raw: string,
-	base?: string | URL,
-): string | undefined {
-	const url = normalizedHttpUrl(raw, base);
-	if (!url) return;
-	if (hasSensitiveQuery(url)) return;
-	if (url.search) {
-		const searchParamNames = Array.from(url.searchParams.keys());
-		for (const name of searchParamNames) {
-			if (trackingParam.test(name)) url.searchParams.delete(name);
-		}
-		url.search = canonicalUrlSearch(url);
-	}
-	collapseRepeatedBasePath(url, base);
-	if (isNonPageUrl(url)) return;
-	return url.href.length <= maxPublicUrlChars ? url.href : undefined;
-}
-
-export function normalizeDiscoveryResourceUrl(
-	raw: string,
-	base?: string | URL,
-): string | undefined {
-	const url = normalizedHttpUrl(raw, base);
-	if (!url) return;
-	if (hasSensitiveQuery(url)) return;
-	if (ignoredExtension.test(url.pathname)) return;
-	return url.href.length <= maxPublicUrlChars ? url.href : undefined;
-}
-
-function normalizedHttpUrl(raw: string, base?: string | URL) {
-	try {
-		const url = new URL(raw, base);
-		if (url.protocol !== "http:" && url.protocol !== "https:") return;
-		if (url.username || url.password) return;
-		url.hash = "";
-		url.pathname = url.pathname.replace(/\/{2,}/g, "/") || "/";
-		return url;
-	} catch {
-		return;
-	}
-}
 
 export function scopeFromSeed(seed: string): string {
 	const url = new URL(seed);
@@ -79,7 +24,7 @@ export function inScope(raw: string, seed: string, scope: string): boolean {
 	return (
 		url.origin === base.origin &&
 		pathInScope(url.pathname, scope) &&
-		!ignoredExtension.test(url.pathname)
+		!isIgnoredAssetPath(url.pathname)
 	);
 }
 
@@ -193,62 +138,6 @@ export function addDiscovered(
 	if (source === "seed") discovered.wasSeed = true;
 	if (fetched) discovered.fetched = fetched;
 	out.push(discovered);
-}
-
-export function sameScopeLinks(
-	markdown: string,
-	base: string,
-	limit?: number,
-): string[] {
-	const links = new Set<string>();
-	if (limit !== undefined && limit <= 0) return [];
-	for (const href of markdownLinkHrefs(markdown, limit)) {
-		const url = normalizeUrl(href, base);
-		if (url) links.add(url);
-		if (limit !== undefined && links.size >= limit) return [...links];
-	}
-	for (const match of markdown.matchAll(/https?:\/\/[^\s<>"'`)]+/g)) {
-		const url = normalizeUrl(cleanTextLink(match[0]), base);
-		if (url) links.add(url);
-		if (limit !== undefined && links.size >= limit) return [...links];
-	}
-	for (const match of markdown.matchAll(/(^|\s)(\/[a-z0-9][^\s<>"'`)]+)/gi)) {
-		const url = normalizeUrl(cleanTextLink(match[2]!), base);
-		if (url) links.add(url);
-		if (limit !== undefined && links.size >= limit) return [...links];
-	}
-	return [...links];
-}
-
-function cleanTextLink(value: string) {
-	return value.replace(/[.,;:!?\]]+$/g, "");
-}
-
-function collapseRepeatedBasePath(url: URL, base?: string | URL) {
-	if (!base || !url.pathname.endsWith(".md")) return;
-	const baseUrl = new URL(base);
-	if (url.origin !== baseUrl.origin) return;
-	const dir = baseUrl.pathname
-		.replace(/\/[^/]*$/, "/")
-		.split("/")
-		.filter(Boolean);
-	if (dir.length === 0) return;
-	const parts = url.pathname.split("/").filter(Boolean);
-	if (!dir.every((part, index) => parts[index] === part)) return;
-	if (!dir.every((part, index) => parts[index + dir.length] === part)) return;
-	url.pathname = `/${parts.slice(dir.length).join("/")}`;
-}
-
-function isNonPageUrl(url: URL) {
-	return (
-		/(?:%e2%80%a6|…)/i.test(url.href) ||
-		(Boolean(url.search) &&
-			[...url.searchParams.keys()].some((name) =>
-				loginReturnParam.test(name),
-			)) ||
-		unsafePagePath.test(url.pathname) ||
-		nonPagePath.test(url.pathname)
-	);
 }
 
 function mergeDiscovered(

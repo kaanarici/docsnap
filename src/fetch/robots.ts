@@ -1,6 +1,6 @@
 import { awaitWithSignal } from "../core/parallel.ts";
 import type { Settings } from "../core/types.ts";
-import { fetchText } from "../fetch/fetcher.ts";
+import { fetchText } from "./fetcher.ts";
 
 export const maxRobotsBytes = 512 * 1024;
 const MAX_ROBOTS_LINES = 100_000;

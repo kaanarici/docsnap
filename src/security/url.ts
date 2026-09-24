@@ -1,12 +1,11 @@
 import { lookup } from "node:dns/promises";
 import { BlockList, isIP } from "node:net";
+import { maxPublicUrlChars } from "../core/limits.ts";
 import { awaitWithSignal } from "../core/parallel.ts";
+import { hasSensitiveQuery } from "../core/url.ts";
 
 const blockedHostname = /(^|\.)localhost$/i;
 const addressCacheTtlMs = 60_000;
-export const maxPublicUrlChars = 16_384;
-const sensitiveQueryName =
-	/^(?:api[-_]?(?:key|token)|access[-_]?(?:key|token)|auth(?:entication|orization)?(?:[-_]?token)?|client[-_]?secret|credential|jwt|key|password|secret(?:[-_]?key)?|session(?:[-_]?id)?|sig(?:nature)?|token|x-(?:amz|goog)-(?:credential|security-token|signature))$/i;
 let testOrigins: readonly string[] = [];
 const addressCache = new Map<
 	string,
@@ -155,13 +154,6 @@ export function setTestOriginForTests(
 		);
 	}
 	testOrigins = typeof origins === "string" ? [origins] : (origins ?? []);
-}
-
-// Query names that usually carry a credential or a signature.
-export function hasSensitiveQuery(url: URL): boolean {
-	return [...url.searchParams.keys()].some((name) =>
-		sensitiveQueryName.test(name),
-	);
 }
 
 // Public means globally routable: any IPv4 address or IPv6 global unicast

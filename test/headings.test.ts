@@ -7,7 +7,7 @@ import {
 	markdownReferenceDefinitions,
 } from "../src/core/markdown.ts";
 import type { Page } from "../src/core/types.ts";
-import { crawl } from "../src/crawl.ts";
+import { crawl } from "../src/crawl/crawl.ts";
 import {
 	annotateHeadings,
 	estimateTokens,

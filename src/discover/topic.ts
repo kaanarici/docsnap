@@ -1,5 +1,5 @@
 import { isLlmsResourcePath } from "../core/url.ts";
-import { pathInScope } from "./url.ts";
+import { pathInScope } from "./scope.ts";
 
 export function orderByTopic(items: string[], seed: string, scope: string) {
 	return items

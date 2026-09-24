@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import * as anydoc from "@firecrawl/anydoc";
 import type { FetchedUrl } from "../src/core/types.ts";
-import { crawl } from "../src/crawl.ts";
+import { crawl } from "../src/crawl/crawl.ts";
 import { extractDocument } from "../src/extract/document.ts";
 import { documentPayload } from "../src/fetch/body.ts";
 import { writeFolder } from "../src/write/folder.ts";

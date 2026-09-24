@@ -1,12 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { crawl } from "../src/crawl.ts";
+import { crawl } from "../src/crawl/crawl.ts";
 import { startDiscovery } from "../src/discover/index.ts";
 import {
 	loadRobots,
 	maxRobotsBytes,
 	robotsFromFetch,
-} from "../src/discover/robots.ts";
-import { read } from "../src/read.ts";
+} from "../src/fetch/robots.ts";
+import { read } from "../src/read/read.ts";
 import {
 	allowTestOrigin,
 	collect,

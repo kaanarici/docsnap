@@ -1,5 +1,5 @@
 import { looksBinary, mediaType, sniffMediaType } from "../core/media.ts";
-import type { HttpResponse } from "../core/types.ts";
+import type { FetchResult, HttpResponse } from "../core/types.ts";
 import { isDocumentPath } from "../core/url.ts";
 
 const documentType =
@@ -92,4 +92,31 @@ function cleanCharset(value: string | undefined): string | undefined {
 		.trim()
 		.replace(/^["']|["']$/g, "")
 		.toLowerCase();
+}
+
+// Whether a text response reads as Markdown or as source code, from its
+// type, its path, and whether it carries HTML markup.
+const markdownContent = /markdown|mdx|text\/plain/i;
+const codeTextContent =
+	/(?:javascript|typescript|ecmascript|css|shellscript|x-sh|python|x-python|x-sql|sql)/i;
+const codeTextPath =
+	/\.(?:bash|c|cjs|cpp|css|fish|go|h|hpp|java|js|jsx|kt|kts|mjs|php|py|rb|rs|sh|sql|swift|ts|tsx|zsh)$/i;
+
+export function isMarkdownLike(result: FetchResult): boolean {
+	return (
+		(!isCodeTextAsset(result) && !hasHtmlMarkup(result.body)) ||
+		markdownContent.test(result.contentType)
+	);
+}
+
+export function isCodeTextAsset(result: FetchResult): boolean {
+	return (
+		codeTextContent.test(result.contentType) ||
+		(!/html/i.test(result.contentType) &&
+			codeTextPath.test(new URL(result.finalUrl).pathname))
+	);
+}
+
+function hasHtmlMarkup(body: string) {
+	return /<\/?[a-z][\w:-]*(?:\s|>|\/>)/i.test(body);
 }

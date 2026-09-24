@@ -3,7 +3,6 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { hashContent } from "../src/core/hash.ts";
-import { resolveSettings } from "../src/core/settings.ts";
 import type {
 	CrawlSettings,
 	FetchResult,
@@ -14,6 +13,7 @@ import type {
 } from "../src/core/types.ts";
 import { sectionsOf } from "../src/extract/headings.ts";
 import { setTestOriginForTests } from "../src/security/url.ts";
+import { resolveSettings } from "../src/settings.ts";
 
 export async function tempDir(label: string): Promise<string> {
 	const root = await mkdtemp(join(tmpdir(), `docsnap-${label}-`));

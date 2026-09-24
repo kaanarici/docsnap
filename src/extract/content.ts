@@ -1,5 +1,6 @@
 import { mediaType } from "../core/media.ts";
 import type { FetchResult } from "../core/types.ts";
+import { isCodeTextAsset, isMarkdownLike } from "../fetch/body.ts";
 
 // How DocSnap reads a decoded text response. Data formats, feeds,
 // notebooks, and SVG images have their own readers; code is fenced as is.
@@ -124,27 +125,6 @@ function isJsonText(body: string) {
 	}
 }
 
-const markdownContent = /markdown|mdx|text\/plain/i;
-const codeTextContent =
-	/(?:javascript|typescript|ecmascript|css|shellscript|x-sh|python|x-python|x-sql|sql)/i;
-const codeTextPath =
-	/\.(?:bash|c|cjs|cpp|css|fish|go|h|hpp|java|js|jsx|kt|kts|mjs|php|py|rb|rs|sh|sql|swift|ts|tsx|zsh)$/i;
-
-export function isMarkdownLike(result: FetchResult): boolean {
-	return (
-		(!isCodeTextAsset(result) && !hasHtmlMarkup(result.body)) ||
-		markdownContent.test(result.contentType)
-	);
-}
-
-export function isCodeTextAsset(result: FetchResult): boolean {
-	return (
-		codeTextContent.test(result.contentType) ||
-		(!/html/i.test(result.contentType) &&
-			codeTextPath.test(new URL(result.finalUrl).pathname))
-	);
-}
-
 // Code fence languages by file extension.
 const extensionLanguages = new Map<string, string>([
 	...["bash", "fish", "sh", "zsh"].map((ext) => [ext, "bash"] as const),
@@ -179,8 +159,4 @@ export function languageFromContentType(contentType: string): string {
 	if (/python|x-python/.test(type)) return "python";
 	if (/sql/.test(type)) return "sql";
 	return "";
-}
-
-function hasHtmlMarkup(body: string) {
-	return /<\/?[a-z][\w:-]*(?:\s|>|\/>)/i.test(body);
 }

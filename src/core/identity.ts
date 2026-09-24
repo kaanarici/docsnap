@@ -1,5 +1,4 @@
-import { hasSensitiveQuery } from "../security/url.ts";
-import { canonicalUrlSearch } from "./url.ts";
+import { canonicalUrlSearch, hasSensitiveQuery } from "./url.ts";
 
 type IdentityInput = {
 	url?: string;

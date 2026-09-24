@@ -1,9 +1,8 @@
 import { awaitWithSignal } from "../core/parallel.ts";
 import { hasMarkdownBody } from "../core/text.ts";
 import type { DiscoveredUrl, FetchResult, Settings } from "../core/types.ts";
-import { isDocumentPath } from "../core/url.ts";
-import { normalizeUrl } from "../discover/url.ts";
-import { isMarkdownLike } from "../extract/content.ts";
+import { isDocumentPath, normalizeUrl } from "../core/url.ts";
+import { isMarkdownLike } from "./body.ts";
 import {
 	type FetchUrlGate,
 	fetchText,

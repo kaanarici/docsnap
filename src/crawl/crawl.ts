@@ -1,21 +1,21 @@
-import { candidateKey, identityKeys } from "./core/identity.ts";
-import { type CrawlOptions, resolveCrawlSettings } from "./core/settings.ts";
+import { candidateKey, identityKeys } from "../core/identity.ts";
 import type {
 	CrawlSettings,
 	DiscoveredUrl,
 	FailureKind,
 	ReadResult,
-} from "./core/types.ts";
-import { type DiscoverySession, startDiscovery } from "./discover/index.ts";
-import { loadedRobots, resourceAllowed } from "./discover/robots.ts";
-import { type Inspection, inspect, toPage } from "./read.ts";
+} from "../core/types.ts";
+import { type DiscoverySession, startDiscovery } from "../discover/index.ts";
+import { loadedRobots, resourceAllowed } from "../fetch/robots.ts";
+import { type Inspection, inspect, toPage } from "../read/read.ts";
 import {
 	type ChromeSummary,
 	chromeSummary,
 	closeChromeSession,
 	crawlChromeBudgetMs,
 	createChromeSession,
-} from "./render/session.ts";
+} from "../render/session.ts";
+import { type CrawlOptions, resolveCrawlSettings } from "../settings.ts";
 
 export type CrawlSummary = {
 	seedUrl: string;

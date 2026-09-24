@@ -12,12 +12,12 @@ import {
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "../src/cli/args.ts";
 import {
 	calendarFor,
 	cronFor,
 	maxCalendarEntries,
-} from "../src/archive/calendar.ts";
-import { parseArgs } from "../src/cli.ts";
+} from "../src/cli/calendar.ts";
 import {
 	addSchedule,
 	type CommandResult,
@@ -31,7 +31,7 @@ import {
 } from "../src/index.ts";
 
 const macOS = process.platform === "darwin";
-const entry = fileURLToPath(new URL("../src/entry.ts", import.meta.url));
+const entry = fileURLToPath(new URL("../src/cli/entry.ts", import.meta.url));
 const url = "https://docs.example.com/guide";
 const domain = `gui/${process.getuid?.()}`;
 
@@ -319,10 +319,10 @@ test.skipIf(!macOS)(
 		// The job's command line gives the archive the options it was added with.
 		expect(parseArgs(args.slice(1))).toEqual({
 			command: "archive",
-			positionals: [url],
+			url,
 			options: {
 				repo,
-				format: ["markdown", "html"],
+				formats: ["markdown", "html"],
 				max: 50,
 				include: ["/guide/**"],
 				render: "never",
@@ -576,32 +576,38 @@ test("parses schedule actions, their arguments, and the add flags", () => {
 		parseArgs(["schedule", "add", url, "--daily", "09:00", "-m", "50"]),
 	).toEqual({
 		command: "schedule",
-		positionals: ["add", url],
-		options: { daily: "09:00", max: 50 },
+		action: "add",
+		url,
+		when: { daily: "09:00" },
+		dryRun: false,
+		options: { max: 50 },
 	});
 	expect(parseArgs(["schedule", "add", "--hourly", url])).toMatchObject({
-		positionals: ["add", url],
-		options: { hourly: "0" },
+		url,
+		when: { hourly: 0 },
 	});
 	expect(
 		parseArgs(["schedule", "add", url, "--hourly", "30", "--dry-run"]),
-	).toMatchObject({ options: { hourly: "30", dryRun: true } });
+	).toMatchObject({ when: { hourly: 30 }, dryRun: true });
 	expect(
 		parseArgs(["schedule", "add", url, "--weekly", "mon", "09:00"]),
-	).toMatchObject({ options: { weekly: "mon 09:00" } });
+	).toMatchObject({ when: { weekly: "mon 09:00" } });
 	expect(
 		parseArgs(["schedule", "add", url, "--cron", "0 9 * * 1-5", "--name", "x"]),
-	).toMatchObject({ options: { cron: "0 9 * * 1-5", name: "x" } });
+	).toMatchObject({ when: { cron: "0 9 * * 1-5" }, options: { name: "x" } });
 	expect(parseArgs(["schedule", "list"])).toEqual({
 		command: "schedule",
-		positionals: ["list"],
-		options: {},
+		action: "list",
 	});
-	expect(parseArgs(["schedule", "remove", "docs"])).toMatchObject({
-		positionals: ["remove", "docs"],
+	expect(parseArgs(["schedule", "remove", "docs"])).toEqual({
+		command: "schedule",
+		action: "remove",
+		id: "docs",
 	});
-	expect(parseArgs(["schedule", "run", "docs"])).toMatchObject({
-		positionals: ["run", "docs"],
+	expect(parseArgs(["schedule", "run", "docs"])).toEqual({
+		command: "schedule",
+		action: "run",
+		id: "docs",
 	});
 	expect(parseArgs(["schedule"])).toEqual({
 		command: "help",
@@ -633,6 +639,12 @@ test("rejects schedule arguments that do not fit the action", () => {
 	expect(() => parseArgs(["schedule", "add", url, "--weekly", "mon"])).toThrow(
 		"--weekly requires 2 values",
 	);
+	expect(() => parseArgs(["schedule", "add", url])).toThrow(
+		"Choose one schedule",
+	);
+	expect(() =>
+		parseArgs(["schedule", "add", url, "--daily", "09:00", "--hourly"]),
+	).toThrow("Choose one schedule");
 });
 
 test("the CLI rejects an unknown schedule action", async () => {

@@ -15,10 +15,6 @@ import type {
 } from "../core/types.ts";
 import { urlWithoutFragment } from "../core/url.ts";
 import {
-	discoverFetchedResources,
-	type PageResources,
-} from "../discover/nav.ts";
-import {
 	blockedAccessError,
 	isLanguageSelector,
 	isRecoverableAppShell,
@@ -29,6 +25,7 @@ import { extractDocument } from "./document.ts";
 import { entryLinks, parseFeed, readFeed } from "./feed.ts";
 import { extractFragment } from "./fragment.ts";
 import { headingIdMap, stripPermalinks } from "./headings.ts";
+import { discoverFetchedResources, type PageResources } from "./links.ts";
 import { readNotebook } from "./notebook.ts";
 import {
 	type ExtractedBody,

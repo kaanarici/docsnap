@@ -1,8 +1,9 @@
 import { maxLinksPerPage } from "../core/limits.ts";
 import { decodeEntities, escapeRegExp } from "../core/text.ts";
 import type { CrawlSettings } from "../core/types.ts";
+import { normalizeUrl } from "../core/url.ts";
 import { type FetchUrlGate, fetchText } from "../fetch/fetcher.ts";
-import { normalizeUrl, pathInScope } from "./url.ts";
+import { pathInScope } from "./scope.ts";
 
 type SitemapOptions = {
 	limit?: number;

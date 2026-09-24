@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { readdir } from "node:fs/promises";
-import { parseArgs } from "../src/cli.ts";
+import { parseArgs } from "../src/cli/args.ts";
 import { hashContent } from "../src/core/hash.ts";
 import { InputError, read } from "../src/index.ts";
 import { mixedTextImagePdf, scannedPdf } from "./document-binaries.ts";
@@ -317,7 +317,7 @@ test("read CLI prints content on stdout and source metadata on stderr", async ()
 				process.execPath,
 				"--preload",
 				new URL("./allow-local.ts", import.meta.url).pathname,
-				new URL("../src/entry.ts", import.meta.url).pathname,
+				new URL("../src/cli/entry.ts", import.meta.url).pathname,
 				"read",
 				`${origin}/guide.md`,
 				...extra,

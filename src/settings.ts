@@ -1,8 +1,13 @@
-import { writerside } from "../plugins/writerside.ts";
-import { validatePublicHttpUrl } from "../security/url.ts";
-import { InputError } from "./errors.ts";
-import { defaultCrawlMax, maxCrawlPages } from "./limits.ts";
-import type { CrawlSettings, Plugin, RenderMode, Settings } from "./types.ts";
+import { InputError } from "./core/errors.ts";
+import { defaultCrawlMax, maxCrawlPages } from "./core/limits.ts";
+import type {
+	CrawlSettings,
+	Plugin,
+	RenderMode,
+	Settings,
+} from "./core/types.ts";
+import { writerside } from "./plugins/writerside.ts";
+import { validatePublicHttpUrl } from "./security/url.ts";
 
 export const defaultPlugins: readonly Plugin[] = [writerside];
 

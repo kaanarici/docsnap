@@ -5,14 +5,15 @@ import {
 	markdownLinkHrefs,
 	replaceMarkdownLinks,
 } from "../src/core/markdown.ts";
+import { normalizeUrl } from "../src/core/url.ts";
+import { blockedAccessError } from "../src/extract/app-shell.ts";
+import { markdownTextLinks } from "../src/extract/links.ts";
+import { validatePublicHttpUrl } from "../src/security/url.ts";
 import {
 	publicUrl,
 	resolveCrawlSettings,
 	resolveSettings,
-} from "../src/core/settings.ts";
-import { normalizeUrl, sameScopeLinks } from "../src/discover/url.ts";
-import { blockedAccessError } from "../src/extract/app-shell.ts";
-import { validatePublicHttpUrl } from "../src/security/url.ts";
+} from "../src/settings.ts";
 import { pageBasePath } from "../src/write/paths.ts";
 
 describe("public URL syntax", () => {
@@ -124,7 +125,7 @@ test("bounds Markdown discovery before materializing every link", () => {
 		"/docs/2",
 	]);
 	expect(
-		sameScopeLinks(markdown, "https://docs.example.com/docs/", 3),
+		markdownTextLinks(markdown, "https://docs.example.com/docs/", 3),
 	).toHaveLength(3);
 });
 

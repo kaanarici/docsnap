@@ -1,14 +1,14 @@
 import { describe, expect, onTestFinished, test } from "bun:test";
 import { parseHTML } from "linkedom";
 import { defaultCrawlMax } from "../src/core/limits.ts";
-import { resolveCrawlSettings } from "../src/core/settings.ts";
-import { crawl } from "../src/crawl.ts";
+import { crawl } from "../src/crawl/crawl.ts";
 import { startDiscovery } from "../src/discover/index.ts";
 import { discoverLlms } from "../src/discover/llms.ts";
 import {
 	discoverFetchedResources,
 	discoverPageResources,
-} from "../src/discover/nav.ts";
+} from "../src/extract/links.ts";
+import { resolveCrawlSettings } from "../src/settings.ts";
 import {
 	allowTestOrigin,
 	collect,

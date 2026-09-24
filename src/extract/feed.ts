@@ -2,7 +2,7 @@ import { parseHTML } from "linkedom";
 import { maxLinksPerPage } from "../core/limits.ts";
 import { safeMarkdownDestination } from "../core/markdown.ts";
 import type { FetchResult, FetchSuccess } from "../core/types.ts";
-import { normalizeUrl } from "../discover/url.ts";
+import { normalizeUrl } from "../core/url.ts";
 import { validatePublicHttpUrl } from "../security/url.ts";
 import { sourceFormat } from "./content.ts";
 import { fileTitle } from "./data.ts";

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { FetchResult, Plugin } from "../src/core/types.ts";
-import { crawl } from "../src/crawl.ts";
+import { crawl } from "../src/crawl/crawl.ts";
 import { defaultPlugins, read } from "../src/index.ts";
 import { writerside } from "../src/plugins/writerside.ts";
 import { collect, htmlResponse, serve } from "./fixtures.ts";

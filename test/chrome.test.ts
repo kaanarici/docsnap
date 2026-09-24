@@ -1,7 +1,7 @@
 import { describe, expect, onTestFinished, test } from "bun:test";
-import { resolveSettings } from "../src/core/settings.ts";
 import { read } from "../src/index.ts";
 import { openChromiumRenderer } from "../src/render/chromium.ts";
+import { resolveSettings } from "../src/settings.ts";
 import { allowTestOrigin } from "./fixtures.ts";
 
 // Real Chrome, where this machine has it, against local pages: the

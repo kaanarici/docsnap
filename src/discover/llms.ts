@@ -5,18 +5,17 @@ import type {
 	DiscoveredUrl,
 	FetchResult,
 } from "../core/types.ts";
-import { isLlmsResourcePath } from "../core/url.ts";
+import { isLlmsResourcePath, normalizeUrl } from "../core/url.ts";
+import { markdownTextLinks } from "../extract/links.ts";
 import { fetchText, preferredMarkdownAccept } from "../fetch/fetcher.ts";
-import { resourceAllowed } from "./robots.ts";
-import { orderByTopic } from "./topic.ts";
+import { resourceAllowed } from "../fetch/robots.ts";
 import {
 	addDiscovered,
-	normalizeUrl,
 	pathAllowed,
 	pathInScope,
-	sameScopeLinks,
 	scopeFromSeed,
-} from "./url.ts";
+} from "./scope.ts";
+import { orderByTopic } from "./topic.ts";
 
 const CORPUS_INDEX_LIMIT = 256;
 export type LlmsDiscoveryOptions = {
@@ -198,7 +197,7 @@ function corpusEntryLinks(body: string, base: string, limit: number) {
 			const url = normalizeUrl(first, base);
 			if (url) links.add(url);
 		} else {
-			for (const url of sameScopeLinks(line, base, limit - links.size)) {
+			for (const url of markdownTextLinks(line, base, limit - links.size)) {
 				links.add(url);
 			}
 		}

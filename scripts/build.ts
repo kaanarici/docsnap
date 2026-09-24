@@ -7,7 +7,7 @@ const { dependencies } = await Bun.file(join(root, "package.json")).json();
 
 await rm(outdir, { force: true, recursive: true });
 const result = await Bun.build({
-	entrypoints: [join(root, "src/entry.ts"), join(root, "src/index.ts")],
+	entrypoints: [join(root, "src/cli/entry.ts"), join(root, "src/index.ts")],
 	minify: true,
 	naming: { chunk: "chunk-[hash].js", entry: "[name].ts" },
 	outdir,

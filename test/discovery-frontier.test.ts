@@ -1,7 +1,7 @@
 import { describe, expect, onTestFinished, test } from "bun:test";
 import { createDiscoveryFrontier } from "../src/discover/frontier.ts";
-import { parseRobots } from "../src/discover/robots.ts";
 import { discoverSitemaps } from "../src/discover/sitemap.ts";
+import { parseRobots } from "../src/fetch/robots.ts";
 import { allowTestOrigin, okFetch, testCrawlSettings } from "./fixtures.ts";
 
 const origin = "https://docs.example.com";

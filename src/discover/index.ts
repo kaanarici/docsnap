@@ -5,11 +5,21 @@ import type {
 	DiscoveryResourceSeed,
 	FetchResult,
 } from "../core/types.ts";
-import { classifyDiscoveryResource } from "../core/url.ts";
+import {
+	classifyDiscoveryResource,
+	normalizeResourceUrl,
+	normalizeUrl,
+} from "../core/url.ts";
 import { isLanguageSelector } from "../extract/app-shell.ts";
+import {
+	discoverFetchedResources,
+	discoverPageResources,
+	isHtmlResponse,
+} from "../extract/links.ts";
 import { fetchCandidate } from "../fetch/candidate.ts";
 import { fetchText, preferredMarkdownAccept } from "../fetch/fetcher.ts";
 import { emptyResourceResult } from "../fetch/result.ts";
+import { loadRobots, type Robots, resourceAllowed } from "../fetch/robots.ts";
 import {
 	createDiscoveryFrontier,
 	type DiscoveryFrontier,
@@ -17,22 +27,14 @@ import {
 } from "./frontier.ts";
 import { discoverLlmsCorpus, type LlmsDiscoveryOptions } from "./llms.ts";
 import {
-	discoverFetchedResources,
-	discoverPageResources,
-	isHtmlResponse,
-} from "./nav.ts";
-import { loadRobots, type Robots, resourceAllowed } from "./robots.ts";
-import { discoverSitemaps } from "./sitemap.ts";
-import { orderByTopic } from "./topic.ts";
-import {
 	addDiscovered,
 	chooseScope,
 	inScope,
-	normalizeDiscoveryResourceUrl,
-	normalizeUrl,
 	pathAllowed,
 	scopeFromSeed,
-} from "./url.ts";
+} from "./scope.ts";
+import { discoverSitemaps } from "./sitemap.ts";
+import { orderByTopic } from "./topic.ts";
 
 export type DiscoverySession = {
 	frontier: DiscoveryFrontier;
@@ -83,7 +85,7 @@ export async function startDiscovery(
 			frontier: staticDiscoveryFrontier(listed),
 			seedResource: {
 				url: inputSeed,
-				finalUrl: normalizeDiscoveryResourceUrl(response.finalUrl) ?? inputSeed,
+				finalUrl: normalizeResourceUrl(response.finalUrl) ?? inputSeed,
 				source: "llms",
 			},
 		};
@@ -229,7 +231,7 @@ function seedEntry(
 export function seedInputUrl(raw: string) {
 	const resource = classifyDiscoveryResource(raw);
 	if (resource) return resource.url;
-	const normalized = normalizeUrl(raw) ?? normalizeDiscoveryResourceUrl(raw);
+	const normalized = normalizeUrl(raw) ?? normalizeResourceUrl(raw);
 	return normalized ? withRequestedSearch(raw, normalized) : raw;
 }
 

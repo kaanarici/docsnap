@@ -2,7 +2,7 @@ import { describe, expect, onTestFinished, test } from "bun:test";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { crawl } from "../src/crawl.ts";
+import { crawl } from "../src/crawl/crawl.ts";
 import {
 	type Cookie,
 	cookieHeader,
@@ -10,7 +10,7 @@ import {
 } from "../src/fetch/cookies.ts";
 import { fetchText } from "../src/fetch/fetcher.ts";
 import { requestPublicHttp } from "../src/fetch/transport.ts";
-import { inspect } from "../src/read.ts";
+import { inspect } from "../src/read/read.ts";
 import { createChromeSession } from "../src/render/session.ts";
 import { allowTestOrigin, collect, okFetch, testSettings } from "./fixtures.ts";
 

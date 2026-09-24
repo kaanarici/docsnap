@@ -1,11 +1,11 @@
 import { expect, test } from "bun:test";
 import { readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { parseArgs } from "../src/cli.ts";
+import { parseArgs } from "../src/cli/args.ts";
 import { documentFixtures } from "./document-binaries.ts";
 import { tempDir } from "./fixtures.ts";
 
-const entry = new URL("../src/entry.ts", import.meta.url).pathname;
+const entry = new URL("../src/cli/entry.ts", import.meta.url).pathname;
 const allowLocal = new URL("./allow-local.ts", import.meta.url).pathname;
 
 function cliArgv(args: string[], env: Record<string, string | undefined>) {
@@ -62,13 +62,13 @@ const docsPage = (title: string, links = "") =>
 test("reads by default and parses commands, formats, and filters", () => {
 	expect(parseArgs(["https://docs.example.com"])).toMatchObject({
 		command: "read",
-		positionals: ["https://docs.example.com"],
+		url: "https://docs.example.com",
 	});
 	expect(
 		parseArgs(["https://docs.example.com", "-f", "text,json", "-f", "csv"]),
 	).toMatchObject({
 		command: "read",
-		options: { format: ["text", "json", "csv"] },
+		options: { formats: ["text", "json", "csv"] },
 	});
 	expect(
 		parseArgs([
@@ -96,7 +96,8 @@ test("reads by default and parses commands, formats, and filters", () => {
 		parseArgs(["at", "https://docs.example.com/a", "2026-09-01"]),
 	).toMatchObject({
 		command: "at",
-		positionals: ["https://docs.example.com/a", "2026-09-01"],
+		url: "https://docs.example.com/a",
+		when: "2026-09-01",
 	});
 });
 
@@ -116,7 +117,7 @@ test("Chrome is opt-in: --render alone means app shells, or takes a mode", () =>
 	);
 	expect(parseArgs(["--render", "https://docs.example.com"])).toMatchObject({
 		options: { render: "auto" },
-		positionals: ["https://docs.example.com"],
+		url: "https://docs.example.com",
 	});
 	expect(
 		parseArgs(["https://docs.example.com", "--render", "always"]),

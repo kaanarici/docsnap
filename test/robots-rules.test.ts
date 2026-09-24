@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { parseRobots } from "../src/discover/robots.ts";
+import { parseRobots } from "../src/fetch/robots.ts";
 
 const origin = "https://docs.example.com";
 

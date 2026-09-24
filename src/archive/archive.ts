@@ -12,8 +12,8 @@ import { InputError, isNotFound } from "../core/errors.ts";
 import { identityKeys } from "../core/identity.ts";
 import { parseWith } from "../core/json.ts";
 import { acquireLock } from "../core/lock.ts";
-import type { CrawlOptions } from "../core/settings.ts";
-import { type CrawlSummary, crawl } from "../crawl.ts";
+import { type CrawlSummary, crawl } from "../crawl/crawl.ts";
+import type { CrawlOptions } from "../settings.ts";
 import {
 	type FolderSummary,
 	folderIndexName,

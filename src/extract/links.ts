@@ -1,12 +1,9 @@
 import { parseHTML } from "linkedom";
 import { maxLinksPerPage } from "../core/limits.ts";
+import { markdownLinkHrefs } from "../core/markdown.ts";
 import type { FetchResult } from "../core/types.ts";
-import { feedLinks, isFeedResponse } from "../extract/feed.ts";
-import {
-	normalizeDiscoveryResourceUrl,
-	normalizeUrl,
-	sameScopeLinks,
-} from "./url.ts";
+import { normalizeResourceUrl, normalizeUrl } from "../core/url.ts";
+import { feedLinks, isFeedResponse } from "./feed.ts";
 
 const selectors = [
 	"nav a[href]",
@@ -46,7 +43,7 @@ export function discoverPageResources(
 	for (const link of document.querySelectorAll("link[rel][href]")) {
 		const href = link.getAttribute("href");
 		if (!href || !relTokens(link).includes("next")) continue;
-		next = normalizeDiscoveryResourceUrl(href, base);
+		next = normalizeResourceUrl(href, base);
 		if (next) break;
 	}
 	const resources: PageResources = { links: [...links] };
@@ -75,7 +72,7 @@ export function discoverFetchedResources(
 			/\.mdx?$/i.test(new URL(result.finalUrl).pathname))
 	) {
 		return {
-			links: sameScopeLinks(result.body, result.finalUrl, maxLinksPerPage),
+			links: markdownTextLinks(result.body, result.finalUrl, maxLinksPerPage),
 		};
 	}
 	return { links: [] };
@@ -123,4 +120,35 @@ function isControlLink(link: Pick<Element, "getAttribute" | "hasAttribute">) {
 		link.getAttribute("role") === "button" &&
 		link.hasAttribute("aria-expanded")
 	);
+}
+
+// Links a Markdown or text page names: Markdown links, bare URLs, and
+// root-relative paths.
+export function markdownTextLinks(
+	markdown: string,
+	base: string,
+	limit?: number,
+): string[] {
+	const links = new Set<string>();
+	if (limit !== undefined && limit <= 0) return [];
+	for (const href of markdownLinkHrefs(markdown, limit)) {
+		const url = normalizeUrl(href, base);
+		if (url) links.add(url);
+		if (limit !== undefined && links.size >= limit) return [...links];
+	}
+	for (const match of markdown.matchAll(/https?:\/\/[^\s<>"'`)]+/g)) {
+		const url = normalizeUrl(cleanTextLink(match[0]), base);
+		if (url) links.add(url);
+		if (limit !== undefined && links.size >= limit) return [...links];
+	}
+	for (const match of markdown.matchAll(/(^|\s)(\/[a-z0-9][^\s<>"'`)]+)/gi)) {
+		const url = normalizeUrl(cleanTextLink(match[2]!), base);
+		if (url) links.add(url);
+		if (limit !== undefined && links.size >= limit) return [...links];
+	}
+	return [...links];
+}
+
+function cleanTextLink(value: string) {
+	return value.replace(/[.,;:!?\]]+$/g, "");
 }

@@ -4,15 +4,16 @@ import type {
 	DiscoverySource,
 	FetchResult,
 } from "../core/types.ts";
-import { filteredNonPageResult } from "../fetch/result.ts";
+import { normalizeUrl } from "../core/url.ts";
 import {
 	discoverFetchedResources,
 	isHtmlResponse,
 	type PageResources,
-} from "./nav.ts";
-import type { Robots } from "./robots.ts";
+} from "../extract/links.ts";
+import { filteredNonPageResult } from "../fetch/result.ts";
+import type { Robots } from "../fetch/robots.ts";
+import { addDiscovered, inScope, pathAllowed } from "./scope.ts";
 import { orderByTopic } from "./topic.ts";
-import { addDiscovered, inScope, normalizeUrl, pathAllowed } from "./url.ts";
 
 export type DiscoveryFrontierInput = {
 	config: CrawlSettings;

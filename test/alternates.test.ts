@@ -1,12 +1,12 @@
 import { expect, onTestFinished, test } from "bun:test";
-import type { CrawlOptions } from "../src/core/settings.ts";
 import type { ReadResult } from "../src/core/types.ts";
-import { crawl } from "../src/crawl.ts";
+import { crawl } from "../src/crawl/crawl.ts";
 import {
 	fetchCandidate,
 	markdownAlternateUrl,
 } from "../src/fetch/candidate.ts";
-import { read } from "../src/read.ts";
+import { read } from "../src/read/read.ts";
+import type { CrawlOptions } from "../src/settings.ts";
 import { allowTestOrigin, collect, testSettings } from "./fixtures.ts";
 
 const htmlPage = (title: string, links = "") =>

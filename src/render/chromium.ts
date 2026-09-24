@@ -11,11 +11,11 @@ import {
 import { awaitWithSignal } from "../core/parallel.ts";
 import { setOf } from "../core/text.ts";
 import type { FetchResult, HeaderMap, Settings } from "../core/types.ts";
-import { loadRobots, maxRobotsBytes, type Robots } from "../discover/robots.ts";
 import { declaredCharset } from "../fetch/body.ts";
 import { ResponseTooLargeError } from "../fetch/errors.ts";
 import { responseHeadersFor } from "../fetch/fetcher.ts";
 import { failureKind } from "../fetch/result.ts";
+import { loadRobots, maxRobotsBytes, type Robots } from "../fetch/robots.ts";
 import { type BytePool, requestPublicHttp } from "../fetch/transport.ts";
 import { validatePublicHttpUrl } from "../security/url.ts";
 import {

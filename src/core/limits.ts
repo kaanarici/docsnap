@@ -1,3 +1,5 @@
+// The longest URL DocSnap fetches or follows.
+export const maxPublicUrlChars = 16_384;
 // Links and images kept per page, and the most URLs one index may list.
 export const maxLinksPerPage = 2_000;
 export const defaultCrawlMax = 10_000;

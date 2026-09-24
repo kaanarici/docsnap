@@ -4,7 +4,8 @@ import {
 	candidateKey,
 	identityKeys,
 } from "../src/core/identity.ts";
-import { normalizeUrl, pathAllowed, pathInScope } from "../src/discover/url.ts";
+import { normalizeUrl } from "../src/core/url.ts";
+import { pathAllowed, pathInScope } from "../src/discover/scope.ts";
 import {
 	validatePublicHttpUrl,
 	validateResolvedAddresses,
