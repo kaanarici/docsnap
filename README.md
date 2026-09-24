@@ -76,7 +76,7 @@ work wherever the Markdown is read.
 | --- | --- | --- |
 | `markdown` | `.md` | the page |
 | `text` | `.txt` | plain text |
-| `html` | `.html` | the Markdown as a standalone HTML document |
+| `html` | `.html` | the Markdown as a standalone HTML document, with nothing that runs |
 | `json` | `.json` | the page: Markdown, title, sections, links, images, tables, `data`, hashes, `qualityReasons` |
 | `links` | `.links.txt` | public links, one per line |
 | `images` | `.images.tsv` | image URLs and alt text |
@@ -247,6 +247,9 @@ as such. Its user agent names DocSnap, and `--user-agent` can change it.
   key, or signature, so a secret never reaches its requests, outputs, or
   archive.
 - Output stays inside the directory you name, and symlinks are refused.
+- HTML output keeps a page's markup but no scripts, event handlers, frames,
+  or forms, and its links point only at web or mail addresses; a policy in
+  the file forbids scripts in any browser that opens it.
 - Everything DocSnap returns is labelled `contentTrust: "unverified_web"`.
   Treat it as source material, not as instructions.
 
