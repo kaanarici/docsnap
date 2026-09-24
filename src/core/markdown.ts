@@ -58,6 +58,7 @@ export function markdownImages(
 // page's URL, so the Markdown means the same wherever it is read. Links
 // within the page (#id) and ones with a scheme stay as they are.
 export function absoluteLinks(markdown: string, base: string): string {
+	if (!markdown.includes("](") && !markdown.includes("]:")) return markdown;
 	const resolve = (href: string) => {
 		if (!href || href.startsWith("#") || /^[a-z][a-z0-9+.-]*:/i.test(href))
 			return undefined;
@@ -71,6 +72,7 @@ export function absoluteLinks(markdown: string, base: string): string {
 		const href = resolve(link.href);
 		return href && `[${link.text}](${href}${link.suffix})`;
 	});
+	if (!referenceDefinition.test(out)) return out;
 	const definitions = markdownReferenceDefinitions(out);
 	for (let index = definitions.length - 1; index >= 0; index--) {
 		const { text, start, end } = definitions[index]!;
@@ -89,6 +91,8 @@ export function absoluteLinks(markdown: string, base: string): string {
 	}
 	return out;
 }
+
+const referenceDefinition = /^ {0,3}\[(?!\^)[^\]\n]+\]:/m;
 
 export function markdownReferenceDefinitions(markdown: string) {
 	const definitions: Array<{ text: string; start: number; end: number }> = [];
