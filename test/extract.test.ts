@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { parseHTML } from "linkedom";
-import { extractPage } from "../src/extract/html.ts";
 import { cleanMarkdown } from "../src/extract/markdown.ts";
+import { extractPage } from "../src/extract/page.ts";
 import { qualityReasons } from "../src/extract/quality.ts";
 import { structuredFallback } from "../src/extract/structured-fallback.ts";
 import { okFetch } from "./fixtures.ts";

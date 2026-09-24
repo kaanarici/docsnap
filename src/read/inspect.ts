@@ -11,7 +11,7 @@ import {
 } from "../core/types.ts";
 import { normalizeUrl } from "../core/url.ts";
 import { pathAllowed } from "../discover/scope.ts";
-import { type ExtractionOptions, extractPage } from "../extract/html.ts";
+import { type ExtractionOptions, extractPage } from "../extract/page.ts";
 import { isMarkdownLike } from "../fetch/body.ts";
 import { fetchCandidate } from "../fetch/candidate.ts";
 import {

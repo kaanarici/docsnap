@@ -1,0 +1,269 @@
+import { errorMessage } from "../core/errors.ts";
+import type { JsonValue } from "../core/json.ts";
+import { maxLinksPerPage } from "../core/limits.ts";
+import type {
+	FetchedUrl,
+	FetchSuccess,
+	PageRecord,
+	PageResources,
+	Plugin,
+	PluginContext,
+	PluginPage,
+} from "../core/types.ts";
+import { type SourceFormat, sourceFormat } from "./content.ts";
+import { type DataFormat, readData } from "./data.ts";
+import { extractDocument } from "./document.ts";
+import { entryLinks, parseFeed, readFeed } from "./feed.ts";
+import { documentTitle, parseDocument, readHtml, readJsonLd } from "./html.ts";
+import type { OcrOptions } from "./image.ts";
+import { discoverFetchedResources } from "./links.ts";
+import { readNotebook } from "./notebook.ts";
+import {
+	type ExtractedBody,
+	failedRecord,
+	recordFromExtracted,
+} from "./page-record.ts";
+import { readSvg } from "./svg.ts";
+import { readCode, readMarkdown } from "./text.ts";
+
+export type ExtractionOptions = OcrOptions & {
+	// Why the page is read. A read takes whatever the URL holds, such as a
+	// partial PDF with a warning. A crawl keeps only whole content pages.
+	// Extraction without a purpose behaves as for a crawl.
+	purpose?: "read" | "crawl";
+	fragment?: string;
+	plugins?: { list: readonly Plugin[]; context: PluginContext };
+};
+
+// Reads a response as a page, and tells observe what else the page leads
+// to: its navigation, its rel=next page, a feed's entries.
+export async function extractPage(
+	input: FetchedUrl,
+	observe?: (resources: PageResources) => void,
+	options: ExtractionOptions = {},
+): Promise<PageRecord> {
+	const { result, source, wasSeed } = input;
+	if (!result.ok)
+		return failedRecord(
+			result,
+			source,
+			result.error,
+			result.failureKind,
+			wasSeed,
+		);
+	try {
+		if (result.document) {
+			if (options.fragment !== undefined)
+				throw new Error("Fragment selection requires source HTML");
+			return await extractDocument(input, {
+				partial: options.purpose === "read",
+				ocr: options.ocr,
+				signal: options.signal,
+			});
+		}
+		return await readText({ input, result, options }, observe);
+	} catch (error) {
+		return failedRecord(
+			result,
+			source,
+			errorMessage(error),
+			"extract",
+			wasSeed,
+		);
+	}
+}
+
+// A decoded text response on its way to a page.
+type TextSource = {
+	input: FetchedUrl;
+	result: FetchSuccess;
+	options: ExtractionOptions;
+};
+
+// A text response parsed in its format. Plugins see it first, then
+// discovery; reading comes last, since it may change the HTML document.
+type ParsedSource = {
+	document?: Document;
+	jsonLd?: JsonValue[];
+	resources(): PageResources;
+	read(): PageRecord | Promise<PageRecord>;
+};
+
+async function readText(
+	source: TextSource,
+	observe?: (resources: PageResources) => void,
+): Promise<PageRecord> {
+	const { result, options } = source;
+	const format = sourceFormat(result);
+	if (options.fragment !== undefined && format !== "html")
+		throw new Error(
+			"Fragment selection requires source HTML; Markdown heading IDs are not source fragments",
+		);
+	const parsed = parseSource(source, format);
+	const plugged = await pluginExtract(result, parsed.document, options.plugins);
+	// A fragment is read alone, and leads nowhere else.
+	const resources =
+		options.fragment === undefined ? parsed.resources() : { links: [] };
+	observe?.(resources);
+	const record = plugged
+		? pluginRecord(source, plugged, parsed)
+		: await parsed.read();
+	return withLinks(record, resources);
+}
+
+// The reader for each format. Adding a format adds its reader here.
+function parseSource(source: TextSource, format: SourceFormat): ParsedSource {
+	switch (format) {
+		case "html":
+			return htmlSource(source);
+		case "feed":
+			return feedSource(source);
+		case "markdown":
+			return textSource(source, markdownPage);
+		case "code":
+			return textSource(source, codePage);
+		case "notebook":
+			return textSource(source, notebookPage);
+		case "svg":
+			return textSource(source, svgPage);
+		case "json":
+		case "jsonl":
+		case "yaml":
+		case "toml":
+		case "xml":
+			return textSource(source, dataPage(format));
+	}
+}
+
+// An HTML page parses once. Plugins and discovery read the document before
+// extraction removes its scripts and hidden elements.
+function htmlSource({ input, result, options }: TextSource): ParsedSource {
+	const document = parseDocument(result.body);
+	const jsonLd = readJsonLd(document);
+	return {
+		document,
+		jsonLd,
+		resources: () => discoverFetchedResources(result, document),
+		read: () => readHtml(input, document, jsonLd, options.fragment),
+	};
+}
+
+// A feed parses once, for its entry links and its page. A crawl follows
+// the entries; only a read keeps the feed itself as a page.
+function feedSource(source: TextSource): ParsedSource {
+	const { input, result, options } = source;
+	const feed = parseFeed(result);
+	// A feed that does not parse as one is still XML or JSON.
+	if (!feed)
+		return textSource(
+			source,
+			dataPage(/^\s*</.test(result.body) ? "xml" : "json"),
+		);
+	return {
+		resources: () => ({ links: entryLinks(feed) }),
+		read: () =>
+			options.purpose === "read"
+				? recordFromExtracted(input, readFeed(feed, result), "feed")
+				: failedRecord(
+						result,
+						input.source,
+						"feed resource, not a content page",
+						"empty",
+						input.wasSeed,
+					),
+	};
+}
+
+type PageReader = (source: TextSource) => PageRecord;
+
+// A source read straight from its text, with no parsed form to share.
+function textSource(source: TextSource, read: PageReader): ParsedSource {
+	return {
+		resources: () => discoverFetchedResources(source.result),
+		read: () => read(source),
+	};
+}
+
+const markdownPage: PageReader = ({ input, result }) =>
+	recordFromExtracted(input, readMarkdown(result), "markdown");
+
+const codePage: PageReader = ({ input, result }) =>
+	recordFromExtracted(input, readCode(result), "markdown");
+
+const dataPage =
+	(format: DataFormat): PageReader =>
+	({ input, result }) =>
+		recordFromExtracted(input, readData(format, result), "data");
+
+// A notebook or SVG that does not parse as one is still JSON or XML.
+const notebookPage: PageReader = (source) => {
+	const notebook = readNotebook(source.result);
+	return notebook
+		? recordFromExtracted(source.input, notebook, "markdown")
+		: dataPage("json")(source);
+};
+
+const svgPage: PageReader = (source) => {
+	const svg = readSvg(source.result);
+	return svg
+		? recordFromExtracted(source.input, svg, "image")
+		: dataPage("xml")(source);
+};
+
+type PluginExtraction = { name: string; page: PluginPage };
+
+// The first plugin that recognizes the response extracts it.
+async function pluginExtract(
+	result: FetchSuccess,
+	document: Document | undefined,
+	plugins: ExtractionOptions["plugins"],
+): Promise<PluginExtraction | undefined> {
+	if (!plugins) return undefined;
+	const { list, context } = plugins;
+	for (const plugin of list) {
+		if (!plugin.extract) continue;
+		context.settings.signal?.throwIfAborted();
+		try {
+			const page = await plugin.extract(
+				document ? { result, document } : { result },
+				context,
+			);
+			if (page) return { name: plugin.name, page };
+		} catch {}
+	}
+	return undefined;
+}
+
+// A plugin's page, titled by the source page when the plugin names none.
+function pluginRecord(
+	{ input }: TextSource,
+	{ name, page }: PluginExtraction,
+	{ document, jsonLd = [] }: ParsedSource,
+): PageRecord {
+	const extracted: ExtractedBody = {
+		origin: "plugin",
+		markdown: page.markdown,
+		plugin: name,
+		jsonLd,
+	};
+	const title = page.title ?? (document && documentTitle(document));
+	if (title) extracted.title = title;
+	if (page.data !== undefined) extracted.data = page.data;
+	return recordFromExtracted(
+		input,
+		extracted,
+		document ? "article-html" : "markdown",
+	);
+}
+
+// A page links to what its Markdown links to, then to what discovery found
+// beyond it, up to the manifest bound.
+function withLinks(record: PageRecord, resources: PageResources): PageRecord {
+	if (record.ok) {
+		const merged = [...new Set([...record.links, ...resources.links])];
+		if (resources.truncated || merged.length > maxLinksPerPage)
+			record.linksTruncated = true;
+		record.links = merged.slice(0, maxLinksPerPage);
+	}
+	return record;
+}

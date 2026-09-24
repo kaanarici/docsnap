@@ -3,11 +3,7 @@ import { isRecord } from "../core/json.ts";
 import { maxDataChars, maxDataValues } from "../core/limits.ts";
 import { beforeFirst, safeDecode } from "../core/text.ts";
 import type { FetchSuccess } from "../core/types.ts";
-import {
-	languageForPath,
-	languageFromContentType,
-	type SourceFormat,
-} from "./content.ts";
+import type { SourceFormat } from "./content.ts";
 import type { ExtractedBody } from "./page-record.ts";
 import {
 	maxBacktickRun,
@@ -88,22 +84,6 @@ function expandsBeyond(value: unknown, max: number): boolean {
 		}
 	}
 	return false;
-}
-
-// Source code reads as one fenced block in its language.
-export function readCode(result: FetchSuccess): ExtractedBody {
-	const title = fileTitle(result.finalUrl);
-	const language =
-		languageForPath(new URL(result.finalUrl).pathname) ||
-		languageFromContentType(result.contentType);
-	const body = fenced(result.body, language);
-	const extracted: ExtractedBody = {
-		origin: "code",
-		markdown: `# ${sanitizeText(title)}\n\n${body.markdown}`,
-		title,
-	};
-	if (body.truncated) extracted.truncated = true;
-	return extracted;
 }
 
 // The file a URL names, or its host for a bare origin.
