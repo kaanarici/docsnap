@@ -346,7 +346,7 @@ test("renders documentation tables as Markdown", async () => {
 	expect(wrapped.markdown).not.toContain("| Example |");
 });
 
-test("runs Defuddle once for article HTML without swapping console", async () => {
+test("reads an article, broken JSON-LD and all, without touching console or stderr", async () => {
 	const error = console.error;
 	const warn = console.warn;
 	const stderr = process.stderr.write;

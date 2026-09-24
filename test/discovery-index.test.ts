@@ -321,7 +321,7 @@ describe("discovery takes the union of every source", () => {
 	});
 });
 
-test("reuses a full parsed document for oversized HTML discovery", () => {
+test("discovers links at the end of a large page from the document it was parsed into", () => {
 	const tail = '<a href="/after-limit">After limit</a>';
 	const html = `<main>${"x".repeat(1_000_100)}${tail}</main>`;
 	const document = parseHTML(html).document;
@@ -336,7 +336,7 @@ test("reuses a full parsed document for oversized HTML discovery", () => {
 	expect(resources.truncated).toBeUndefined();
 });
 
-test("discovers links past the former large HTML parse limit", async () => {
+test("discovers links anywhere in a megabyte-long HTML page", async () => {
 	const before = '<a href="/before-limit">Before</a>';
 	const tail = '<a href="/after-limit">After</a>';
 	const html = `<main>${before}${"x".repeat(1_000_100)}${tail}</main>`;

@@ -192,7 +192,7 @@ test("selected visible reference links and chrome-like prose are preserved", asy
 	]);
 });
 
-test("fragment refuses incomplete wrapper headings and legacy serializer limits", async () => {
+test("refuses a fragment whose section runs past its container or past the extraction limits", async () => {
 	const cases = [
 		`<main><section id="x"><div>${"important prose ".repeat(1200)}FINAL EXCEPTION</div></section></main>`,
 		'<main><div><h2 id="x">Scope</h2><p>First qualifier.</p></div><p>Second qualifier still in scope.</p><h2>Other</h2></main>',
