@@ -123,6 +123,8 @@ test("stops probing alternates after the first miss on an origin", async () => {
 
 test("keeps alternate support deterministic when concurrent probes finish out of order", async () => {
 	const requests: string[] = [];
+	// b's alternate answers only after a's has failed.
+	const aFailed = Promise.withResolvers<void>();
 	const server = Bun.serve({
 		hostname: "127.0.0.1",
 		port: 0,
@@ -131,11 +133,11 @@ test("keeps alternate support deterministic when concurrent probes finish out of
 			requests.push(path);
 			if (path === "/docs/index.md") return markdownPage("Docs");
 			if (path === "/docs/a.md") {
-				await Bun.sleep(5);
+				aFailed.resolve();
 				return new Response("missing", { status: 404 });
 			}
 			if (path === "/docs/b.md") {
-				await Bun.sleep(25);
+				await aFailed.promise;
 				return markdownPage("Beta");
 			}
 			if (path === "/docs/c.md") return markdownPage("Gamma");
