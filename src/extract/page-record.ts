@@ -275,10 +275,8 @@ export function markdownPublicLinks(markdown: string, base: string) {
 export function publicHrefs(hrefs: string[], base: string, limit: number) {
 	const links = new Set<string>();
 	for (const href of hrefs) {
-		try {
-			const url = new URL(href, base);
-			if (!validatePublicHttpUrl(url.href)) links.add(url.href);
-		} catch {}
+		const url = URL.parse(href, base)?.href;
+		if (url && !validatePublicHttpUrl(url)) links.add(url);
 		if (links.size >= limit) break;
 	}
 	return [...links];

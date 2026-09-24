@@ -13,27 +13,25 @@ export function orderByTopic(items: string[], seed: string, scope: string) {
 }
 
 function topicScore(raw: string, seed: string, scope: string) {
-	try {
-		const url = new URL(raw);
-		const base = new URL(seed);
-		const penalty =
-			(isLlmsResourcePath(url.pathname) ? 40 : 0) +
-			(lowValuePath(url.pathname) ? 20 : 0);
-		if (url.href === base.href) return -1_000 + penalty;
-		const commonBonus = commonSegments(url.pathname, base.pathname) * 4;
-		const topic = topicPrefix(base.pathname);
-		const topicBonus = sharedTopicTokenCount(url.pathname, base.pathname) * 4;
-		if (url.origin !== base.origin) return 200 - commonBonus + penalty;
-		if (pathInScope(url.pathname, topic))
-			return 10 - commonBonus + penalty - topicBonus;
-		if (pathInScope(url.pathname, parentScope(base.pathname)))
-			return 20 - commonBonus + penalty - topicBonus;
-		if (pathInScope(url.pathname, scope))
-			return 60 - commonBonus + penalty - topicBonus;
-		return 100 - commonBonus + penalty - topicBonus;
-	} catch {
-		return 1_000;
-	}
+	const url = URL.parse(raw);
+	const base = URL.parse(seed);
+	// A URL that does not parse goes last.
+	if (!url || !base) return 1_000;
+	const penalty =
+		(isLlmsResourcePath(url.pathname) ? 40 : 0) +
+		(lowValuePath(url.pathname) ? 20 : 0);
+	if (url.href === base.href) return -1_000 + penalty;
+	const commonBonus = commonSegments(url.pathname, base.pathname) * 4;
+	const topic = topicPrefix(base.pathname);
+	const topicBonus = sharedTopicTokenCount(url.pathname, base.pathname) * 4;
+	if (url.origin !== base.origin) return 200 - commonBonus + penalty;
+	if (pathInScope(url.pathname, topic))
+		return 10 - commonBonus + penalty - topicBonus;
+	if (pathInScope(url.pathname, parentScope(base.pathname)))
+		return 20 - commonBonus + penalty - topicBonus;
+	if (pathInScope(url.pathname, scope))
+		return 60 - commonBonus + penalty - topicBonus;
+	return 100 - commonBonus + penalty - topicBonus;
 }
 
 function topicPrefix(pathname: string) {

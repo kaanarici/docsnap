@@ -28,12 +28,8 @@ export type PublicAddress = {
 
 export function validatePublicHttpUrl(raw: string): string | undefined {
 	if (raw.length > maxPublicUrlChars) return "URL is too long";
-	let url: URL;
-	try {
-		url = new URL(raw);
-	} catch {
-		return "invalid URL";
-	}
+	const url = URL.parse(raw);
+	if (!url) return "invalid URL";
 	if (url.href.length > maxPublicUrlChars) return "URL is too long";
 	if (url.protocol !== "http:" && url.protocol !== "https:") {
 		return "URL must use http or https";
@@ -126,13 +122,9 @@ function normalizedHostname(url: URL): string {
 
 function allowsExactTestOrigin(url: URL): boolean {
 	return testOrigins.some((allowed) => {
-		let allowedUrl: URL;
-		try {
-			allowedUrl = new URL(allowed);
-		} catch {
-			return false;
-		}
+		const allowedUrl = URL.parse(allowed);
 		return (
+			allowedUrl !== null &&
 			allowed === allowedUrl.origin &&
 			allowedUrl.protocol === "http:" &&
 			allowedUrl.hostname === "127.0.0.1" &&

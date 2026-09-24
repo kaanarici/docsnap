@@ -56,17 +56,14 @@ export function candidateKey(raw: string) {
 }
 
 export function artifactUrl(raw: string): string | undefined {
-	try {
-		const url = new URL(raw);
-		if (url.protocol !== "http:" && url.protocol !== "https:") return undefined;
-		if (hasSensitiveQuery(url)) return undefined;
-		url.username = "";
-		url.password = "";
-		url.hash = "";
-		return url.href;
-	} catch {
+	const url = URL.parse(raw);
+	if (!url || (url.protocol !== "http:" && url.protocol !== "https:"))
 		return undefined;
-	}
+	if (hasSensitiveQuery(url)) return undefined;
+	url.username = "";
+	url.password = "";
+	url.hash = "";
+	return url.href;
 }
 
 function urlKey(raw: string) {
@@ -90,13 +87,9 @@ function routeKey(raw: string) {
 }
 
 function cleanUrl(raw: string) {
-	try {
-		const url = new URL(raw);
-		url.hash = "";
-		return url;
-	} catch {
-		return undefined;
-	}
+	const url = URL.parse(raw);
+	if (url) url.hash = "";
+	return url ?? undefined;
 }
 
 function credibleCanonical(

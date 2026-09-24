@@ -32,12 +32,10 @@ export async function linkStaged(
 		if (target === undefined) {
 			target = null;
 			if (origins.has(url.slice(0, url.indexOf("/", 8))))
-				try {
-					for (const key of identityKeys({ url })) {
-						target = targets.get(key) ?? null;
-						if (target) break;
-					}
-				} catch {}
+				for (const key of identityKeys({ url })) {
+					target = targets.get(key) ?? null;
+					if (target) break;
+				}
 			found.set(url, target);
 		}
 		return target ?? undefined;

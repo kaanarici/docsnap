@@ -2,7 +2,7 @@ import {
 	isJsonObject,
 	type JsonObject,
 	type JsonValue,
-	parseJsonValue,
+	jsonValue,
 } from "../core/json.ts";
 import type { FetchSuccess } from "../core/types.ts";
 import { fenced, fileTitle } from "./data.ts";
@@ -16,12 +16,7 @@ import { titleFromMarkdown } from "./title.ts";
 // format is Jupyter's nbformat 4, or the worksheets and inputs of nbformat
 // 3; the JSON is the page's own, so each field is checked where it is read.
 export function readNotebook(result: FetchSuccess): ExtractedBody | undefined {
-	let notebook: JsonValue;
-	try {
-		notebook = parseJsonValue(result.body);
-	} catch {
-		return undefined;
-	}
+	const notebook = jsonValue(result.body);
 	if (!isJsonObject(notebook)) return undefined;
 	const cells = notebook["cells"] ?? worksheetCells(notebook["worksheets"]);
 	if (!Array.isArray(cells)) return undefined;

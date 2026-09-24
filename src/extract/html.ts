@@ -1,5 +1,5 @@
 import { parseHTML } from "linkedom";
-import { type JsonValue, parseJsonValue } from "../core/json.ts";
+import { type JsonValue, jsonValue } from "../core/json.ts";
 import { markdownLinkHrefs } from "../core/markdown.ts";
 import { wordCount } from "../core/text.ts";
 import type {
@@ -406,9 +406,9 @@ export function readJsonLd(document: Document): JsonValue[] {
 		if (blocks.length >= maxJsonLdBlocks) break;
 		const text = script.textContent?.trim();
 		if (!text || text.length > maxJsonLdChars) continue;
-		try {
-			blocks.push(parseJsonValue(text));
-		} catch {}
+		// A block that is not JSON is the page's mistake, and left out.
+		const value = jsonValue(text);
+		if (value !== undefined) blocks.push(value);
 	}
 	return blocks;
 }

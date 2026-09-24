@@ -1,3 +1,4 @@
+import { jsonValue } from "../core/json.ts";
 import { decodeEntities } from "../core/text.ts";
 import { isLanguageName } from "./content.ts";
 import {
@@ -286,12 +287,10 @@ function inlineCode(value: string, budget: VisitBudget) {
 
 function inlineCodeBlock(value: string, budget: VisitBudget) {
 	if (/^(?:\{|\[)\s/.test(value)) {
-		try {
-			const json = JSON.stringify(JSON.parse(value), null, 2);
-			return codeBlockFromText(json, "json", budget);
-		} catch {
-			return "";
-		}
+		const json = jsonValue(value);
+		return json === undefined
+			? ""
+			: codeBlockFromText(JSON.stringify(json, null, 2), "json", budget);
 	}
 	if (!/^(?:curl|gh|npm|yarn|pnpm|bun)\b/.test(value)) return "";
 	const code = value.replace(/ \\ (?=\S)/g, " \\\n  ");

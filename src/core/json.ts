@@ -14,6 +14,15 @@ export function parseJsonValue(text: string): JsonValue {
 	return JSON.parse(text);
 }
 
+// The value text holds, or undefined when it is not JSON.
+export function jsonValue(text: string): JsonValue | undefined {
+	try {
+		return JSON.parse(text);
+	} catch {
+		return undefined;
+	}
+}
+
 // The value, when the schema accepts it. Under exactOptionalPropertyTypes,
 // a key that may be absent but never undefined takes exactOptional() in the
 // schema, not optional().

@@ -19,7 +19,7 @@ import {
 	realPathIsInside,
 	resolveSafeRelativePath,
 } from "../core/fs-safety.ts";
-import { parseWith } from "../core/json.ts";
+import { jsonValue, parseWith } from "../core/json.ts";
 import { cacheIndex, cacheIndexFile } from "./cache.ts";
 import {
 	folderIndex,
@@ -78,11 +78,7 @@ export async function replayCommit(root: string): Promise<void> {
 		throw new InputError(errorMessage(error), recover);
 	}
 	if (!bytes) return;
-	let parsed: unknown;
-	try {
-		parsed = JSON.parse(bytes.toString("utf8"));
-	} catch {}
-	const plan = parseWith(journal, parsed);
+	const plan = parseWith(journal, jsonValue(bytes.toString("utf8")));
 	if (!plan)
 		throw new InputError(
 			`${path} is damaged, so the commit it records cannot be finished`,

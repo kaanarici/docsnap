@@ -1,5 +1,5 @@
 import { parseHTML } from "linkedom";
-import { isRecord } from "../core/json.ts";
+import { isRecord, jsonValue } from "../core/json.ts";
 import { maxLinksPerPage } from "../core/limits.ts";
 import { safeMarkdownDestination } from "../core/markdown.ts";
 import type { FetchResult, FetchSuccess } from "../core/types.ts";
@@ -299,14 +299,6 @@ type JsonFeedItem = {
 	attachments?: unknown;
 };
 
-function jsonValue(text: string): unknown {
-	try {
-		return JSON.parse(text);
-	} catch {
-		return undefined;
-	}
-}
-
 function jsonFeed(value: unknown): Feed | undefined {
 	if (
 		!isRecord(value) ||
@@ -471,12 +463,8 @@ function enclosureOf(url: string, element: XmlValue) {
 }
 
 function publicUrl(raw: string, base: string) {
-	try {
-		const url = new URL(raw.trim(), base).href;
-		return validatePublicHttpUrl(url) ? undefined : url;
-	} catch {
-		return undefined;
-	}
+	const url = URL.parse(raw.trim(), base)?.href;
+	return url && !validatePublicHttpUrl(url) ? url : undefined;
 }
 
 // Sets a field only when it has a value, as exactOptionalPropertyTypes asks.

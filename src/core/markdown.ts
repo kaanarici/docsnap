@@ -67,11 +67,8 @@ export function absoluteLinks(markdown: string, base: string): string {
 	const resolve = (href: string) => {
 		if (!href || href.startsWith("#") || /^[a-z][a-z0-9+.-]*:/i.test(href))
 			return undefined;
-		try {
-			return safeMarkdownDestination(new URL(href, base).href);
-		} catch {
-			return undefined;
-		}
+		const url = URL.parse(href, base);
+		return url ? safeMarkdownDestination(url.href) : undefined;
 	};
 	let out = replaceMarkdownLinks(markdown, (link) => {
 		const href = resolve(link.href);

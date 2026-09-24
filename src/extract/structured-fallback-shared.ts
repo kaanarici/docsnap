@@ -441,15 +441,11 @@ export function safeHref(value: string | null, baseUrl: string) {
 	if (!value) return undefined;
 	const stripped = value.trim().replace(stripControlPattern, "");
 	if (!stripped || unsafeHrefPattern.test(stripped)) return undefined;
-	try {
-		const resolved = new URL(stripped, baseUrl);
-		if (!allowedSchemes.has(resolved.protocol)) return undefined;
-		return safeMarkdownDestination(
-			stripped.startsWith("//") ? resolved.href : stripped,
-		);
-	} catch {
-		return undefined;
-	}
+	const resolved = URL.parse(stripped, baseUrl);
+	if (!resolved || !allowedSchemes.has(resolved.protocol)) return undefined;
+	return safeMarkdownDestination(
+		stripped.startsWith("//") ? resolved.href : stripped,
+	);
 }
 
 export function imageMarkdown(element: Element, baseUrl: string) {

@@ -21,17 +21,13 @@ export function llmsResourceUrl(
 	raw: string | URL,
 	base?: string | URL,
 ): string | undefined {
-	try {
-		const url = new URL(raw, base);
-		if (!["http:", "https:"].includes(url.protocol)) return undefined;
-		if (url.username || url.password) return undefined;
-		url.hash = "";
-		url.pathname = url.pathname.replace(/\/{2,}/g, "/");
-		if (!url.pathname) url.pathname = "/";
-		return isLlmsResourcePath(url.pathname) ? url.href : undefined;
-	} catch {
-		return undefined;
-	}
+	const url = URL.parse(raw, base);
+	if (!url || !["http:", "https:"].includes(url.protocol)) return undefined;
+	if (url.username || url.password) return undefined;
+	url.hash = "";
+	url.pathname = url.pathname.replace(/\/{2,}/g, "/");
+	if (!url.pathname) url.pathname = "/";
+	return isLlmsResourcePath(url.pathname) ? url.href : undefined;
 }
 
 export function isDocumentPath(path: string) {
@@ -102,16 +98,12 @@ export function normalizeResourceUrl(
 }
 
 function normalizedHttpUrl(raw: string, base?: string | URL) {
-	try {
-		const url = new URL(raw, base);
-		if (url.protocol !== "http:" && url.protocol !== "https:") return;
-		if (url.username || url.password) return;
-		url.hash = "";
-		url.pathname = url.pathname.replace(/\/{2,}/g, "/") || "/";
-		return url;
-	} catch {
-		return;
-	}
+	const url = URL.parse(raw, base);
+	if (!url || (url.protocol !== "http:" && url.protocol !== "https:")) return;
+	if (url.username || url.password) return;
+	url.hash = "";
+	url.pathname = url.pathname.replace(/\/{2,}/g, "/") || "/";
+	return url;
 }
 
 function collapseRepeatedBasePath(url: URL, base?: string | URL) {

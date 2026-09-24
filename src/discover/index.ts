@@ -241,13 +241,9 @@ export function seedInputUrl(raw: string) {
 }
 
 export function withRequestedSearch(raw: string, normalized: string) {
-	try {
-		const requested = new URL(raw);
-		if (!requested.search) return normalized;
-		const seed = new URL(normalized);
-		seed.search = requested.search;
-		return seed.href;
-	} catch {
-		return normalized;
-	}
+	const search = URL.parse(raw)?.search;
+	const seed = URL.parse(normalized);
+	if (!search || !seed) return normalized;
+	seed.search = search;
+	return seed.href;
 }

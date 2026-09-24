@@ -1,3 +1,4 @@
+import { jsonValue } from "../core/json.ts";
 import { mediaType } from "../core/media.ts";
 import type { FetchResult } from "../core/types.ts";
 import { isCodeTextAsset, isMarkdownLike } from "../fetch/body.ts";
@@ -126,11 +127,8 @@ function isJsonFeed(body: string) {
 function jsonText(body: string): { value: unknown } | undefined {
 	const start = body.trimStart()[0];
 	if (start !== "{" && start !== "[") return undefined;
-	try {
-		return { value: JSON.parse(body) };
-	} catch {
-		return undefined;
-	}
+	const value = jsonValue(body);
+	return value === undefined ? undefined : { value };
 }
 
 // Code fence languages by file extension.

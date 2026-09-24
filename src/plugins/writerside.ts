@@ -58,14 +58,10 @@ function writersideTopicUrl(html: string, base: string): string | undefined {
 		/\bdata-topic\s*=\s*["']([^"']{1,300}\.json(?:\?[^"']*)?)["']/i,
 	)?.[1];
 	if (!topic) return undefined;
-	try {
-		const url = new URL(decodeEntities(topic), base);
-		if (url.origin !== new URL(base).origin) return undefined;
-		url.hash = "";
-		return url.href;
-	} catch {
-		return undefined;
-	}
+	const url = URL.parse(decodeEntities(topic), base);
+	if (!url || url.origin !== URL.parse(base)?.origin) return undefined;
+	url.hash = "";
+	return url.href;
 }
 
 function topicHtml(json: JsonValue, base: string): string | undefined {

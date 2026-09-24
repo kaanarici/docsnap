@@ -239,15 +239,11 @@ function isXmlUrl(raw: string) {
 }
 
 function absoluteHttpUrl(raw: string, base: string) {
-	try {
-		const url = new URL(raw, base);
-		if (url.protocol !== "http:" && url.protocol !== "https:") return;
-		if (url.username || url.password) return;
-		url.hash = "";
-		return url.href;
-	} catch {
-		return;
-	}
+	const url = URL.parse(raw, base);
+	if (!url || (url.protocol !== "http:" && url.protocol !== "https:")) return;
+	if (url.username || url.password) return;
+	url.hash = "";
+	return url.href;
 }
 
 function seedScope(raw: string) {
