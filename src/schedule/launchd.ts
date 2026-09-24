@@ -15,6 +15,7 @@ import { errorMessage, InputError, isNotFound } from "../core/errors.ts";
 import { exists } from "../core/fs-safety.ts";
 import { shortHash } from "../core/hash.ts";
 import { parseWith } from "../core/json.ts";
+import { type CommandResult, runCommand } from "../core/process.ts";
 import { publicUrl, resolveCrawlSettings } from "../settings.ts";
 import { isFormat } from "../write/formats.ts";
 import { type CalendarEntry, calendarFor, cronFor } from "./calendar.ts";
@@ -37,7 +38,7 @@ function cliEntry() {
 // Labels and plist names of DocSnap jobs: dev.docsnap.<id>.
 const labelPrefix = "dev.docsnap.";
 
-export type CommandResult = { code: number; stdout: string; stderr: string };
+export type { CommandResult };
 export type Launchctl = (args: string[]) => Promise<CommandResult>;
 
 // Where jobs live and how launchd is reached. Tests pass temporary
@@ -289,7 +290,7 @@ function launchd(options: LaunchdOptions) {
 		logDir: options.logDir ?? join(homedir(), "Library", "Logs", "docsnap"),
 		launchctl:
 			options.launchctl ??
-			((args: string[]) => spawnText(["/bin/launchctl", ...args])),
+			((args: string[]) => runCommand(["/bin/launchctl", ...args])),
 	};
 }
 
@@ -428,7 +429,7 @@ const jobFile = z.object({
 
 // A job's plist, read through plutil, which parses every plist format.
 async function readJob(id: string, plist: string): Promise<ScheduledArchive> {
-	const converted = await spawnText([
+	const converted = await runCommand([
 		"/usr/bin/plutil",
 		"-convert",
 		"json",
@@ -484,17 +485,3 @@ async function succeed(launchctl: Launchctl, args: string[]) {
 
 const output = (result: CommandResult) =>
 	result.stderr.trim() || result.stdout.trim() || `exit ${result.code}`;
-
-async function spawnText(argv: string[]): Promise<CommandResult> {
-	const child = Bun.spawn(argv, {
-		stdin: "ignore",
-		stdout: "pipe",
-		stderr: "pipe",
-	});
-	const [stdout, stderr, code] = await Promise.all([
-		new Response(child.stdout).text(),
-		new Response(child.stderr).text(),
-		child.exited,
-	]);
-	return { code, stdout, stderr };
-}

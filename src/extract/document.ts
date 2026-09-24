@@ -14,10 +14,17 @@ export type DocumentOptions = OcrOptions & {
 	partial?: boolean;
 };
 
-// The declarations of the native bindings DocSnap loads. anydoc's package
-// entry adds a JavaScript wrapper around its binding, which DocSnap skips.
-type Anydoc = typeof import("@firecrawl/anydoc/index.js");
-type PdfInspector = typeof import("@firecrawl/pdf-inspector");
+// The parts of the native bindings DocSnap calls, as their declarations
+// type them; loading checks that each is there. anydoc's package entry adds
+// a JavaScript wrapper around its binding, which DocSnap skips.
+type Anydoc = Pick<
+	typeof import("@firecrawl/anydoc/index.js"),
+	"Format" | "formatFromBytes" | "formatFromPath" | "toMarkdownBytes"
+>;
+type PdfInspector = Pick<
+	typeof import("@firecrawl/pdf-inspector"),
+	"processPdfAsync" | "extractPagesMarkdownAsync"
+>;
 
 // Converts document bytes (PDF, Office, OpenDocument, RTF, EPUB, CSV, TSV)
 // and images to Markdown. Bytes that are none of these fail as unsupported,
@@ -203,7 +210,7 @@ function loadNative<Binding>(
 }
 
 // A compiled addon carries no types. A binding with the exports DocSnap
-// calls is taken as the declarations it was generated with.
+// calls is taken as those exports' declarations.
 function isAnydoc(binding: unknown): binding is Anydoc {
 	return (
 		exportsFunctions(binding, [

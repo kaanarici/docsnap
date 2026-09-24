@@ -48,59 +48,64 @@ export const cacheIndex = z.object({
 	// By the URL each page was read from.
 	pages: z.record(z.string(), cacheEntry),
 });
+// Every field a cached page keeps, with its schema. The satisfies clause
+// holds this list to CachedPage: a field added to pages, and not left out
+// of the cache on purpose, fails to compile here until records keep it.
+const cachedPageFields = {
+	ok: z.literal(true),
+	url: z.string(),
+	finalUrl: z.string(),
+	status: z.number(),
+	redirects: z.array(
+		z.object({
+			from: z.string(),
+			to: z.string(),
+			type: z.enum(["http", "refresh", "client"]),
+			status: z.number().exactOptional(),
+		}),
+	),
+	canonicalUrl: z.string().exactOptional(),
+	aliases: z.array(z.string()).exactOptional(),
+	title: z.string().exactOptional(),
+	markdown: z.string(),
+	links: z.array(z.string()),
+	linksTruncated: z.literal(true).exactOptional(),
+	sourceHash: z.string(),
+	contentHash: z.string(),
+	extractor: z.enum(pageExtractors),
+	extractorVersion: z.string(),
+	sourceUrl: z.string().exactOptional(),
+	kind: z.enum(pageKinds).exactOptional(),
+	byteSource: z.enum(byteSources).exactOptional(),
+	qualityReasons: z.array(z.enum(qualityReasonKinds)),
+	warnings: z.array(z.string()).exactOptional(),
+	jsonLd: z.array(z.unknown()).exactOptional(),
+	data: z.unknown().exactOptional(),
+	validators: validators.exactOptional(),
+	contentTrust: z.literal("unverified_web"),
+	sections: z.array(
+		z.object({
+			heading: z.string(),
+			id: z.string(),
+			level: z.number(),
+			tokens: z.number(),
+		}),
+	),
+	images: z.array(z.object({ url: z.string(), alt: z.string() })),
+	imagesTruncated: z.literal(true).exactOptional(),
+} satisfies { [Field in keyof CachedPage["page"]]-?: z.ZodType };
+
 // A cache record: the page as a crawl yielded it, less what belongs to that
 // run, and the resources and content type that come with it. Storing
 // parses through this schema, so a record holds exactly these fields.
 export const cachedPageSchema = z.object({
-	page: z.object({
-		ok: z.literal(true),
-		url: z.string(),
-		finalUrl: z.string(),
-		status: z.number(),
-		redirects: z.array(
-			z.object({
-				from: z.string(),
-				to: z.string(),
-				type: z.enum(["http", "refresh", "client"]),
-				status: z.number().exactOptional(),
-			}),
-		),
-		canonicalUrl: z.string().exactOptional(),
-		aliases: z.array(z.string()).exactOptional(),
-		title: z.string().exactOptional(),
-		markdown: z.string(),
-		links: z.array(z.string()),
-		linksTruncated: z.literal(true).exactOptional(),
-		sourceHash: z.string(),
-		contentHash: z.string(),
-		extractor: z.enum(pageExtractors),
-		extractorVersion: z.string(),
-		sourceUrl: z.string().exactOptional(),
-		kind: z.enum(pageKinds).exactOptional(),
-		byteSource: z.enum(byteSources).exactOptional(),
-		qualityReasons: z.array(z.enum(qualityReasonKinds)),
-		warnings: z.array(z.string()).exactOptional(),
-		jsonLd: z.array(z.unknown()).exactOptional(),
-		data: z.unknown().exactOptional(),
-		validators: validators.exactOptional(),
-		contentTrust: z.literal("unverified_web"),
-		sections: z.array(
-			z.object({
-				heading: z.string(),
-				id: z.string(),
-				level: z.number(),
-				tokens: z.number(),
-			}),
-		),
-		images: z.array(z.object({ url: z.string(), alt: z.string() })),
-		imagesTruncated: z.literal(true).exactOptional(),
-	}),
+	page: z.object(cachedPageFields),
 	resources: z.object({
 		next: z.string().exactOptional(),
 		truncated: z.boolean().exactOptional(),
 	}),
 	contentType: z.string(),
-});
+}) satisfies z.ZodType<CachedPage>;
 
 type CacheEntry = z.infer<typeof cacheEntry>;
 export type CacheIndex = z.infer<typeof cacheIndex>;

@@ -1,6 +1,5 @@
 import { InputError } from "../core/errors.ts";
-
-export type GitResult = { stdout: string; stderr: string; code: number };
+import { type CommandResult, runCommand } from "../core/process.ts";
 
 // Settings every call runs with. Archive commits happen unattended, often
 // from a scheduled job: no hook, file-system monitor, or signing program
@@ -22,20 +21,15 @@ export async function git(
 	repo: string,
 	args: string[],
 	options: { allowFailure?: boolean } = {},
-): Promise<GitResult> {
-	let child: Bun.Subprocess<"ignore", "pipe", "pipe">;
+): Promise<CommandResult> {
+	let result: CommandResult;
 	try {
-		child = Bun.spawn(["git", "-C", repo, ...unattended, ...args], {
-			stdin: "ignore",
-			stdout: "pipe",
-			stderr: "pipe",
-			env: {
-				...withoutGitVariables(process.env),
-				GIT_TERMINAL_PROMPT: "0",
-				GIT_PAGER: "cat",
-				GIT_EDITOR: "true",
-				LC_ALL: "C",
-			},
+		result = await runCommand(["git", "-C", repo, ...unattended, ...args], {
+			...withoutGitVariables(process.env),
+			GIT_TERMINAL_PROMPT: "0",
+			GIT_PAGER: "cat",
+			GIT_EDITOR: "true",
+			LC_ALL: "C",
 		});
 	} catch {
 		throw new InputError(
@@ -43,14 +37,10 @@ export async function git(
 			"Install git to use the archive.",
 		);
 	}
-	const [stdout, stderr, code] = await Promise.all([
-		new Response(child.stdout).text(),
-		new Response(child.stderr).text(),
-		child.exited,
-	]);
+	const { code, stdout, stderr } = result;
 	if (code !== 0 && !options.allowFailure)
 		throw new Error(`git ${args[0]} failed: ${stderr.trim() || stdout.trim()}`);
-	return { stdout, stderr, code };
+	return result;
 }
 
 const commitVariable = /^GIT_(?:AUTHOR|COMMITTER)_(?:NAME|EMAIL|DATE)$/;
