@@ -12,7 +12,7 @@ import {
 } from "node:fs/promises";
 import { dirname, join, sep } from "node:path";
 import { z } from "zod";
-import { isNotFound } from "../core/errors.ts";
+import { errorMessage, InputError, isNotFound } from "../core/errors.ts";
 import {
 	readStateFile,
 	realPathIsInside,
@@ -51,17 +51,31 @@ export async function commit(root: string, plan: CommitPlan): Promise<void> {
 	await unlink(journalPath(root));
 }
 
-// Finishes a commit a crash interrupted, from its journal.
+// Finishes a commit a crash interrupted, from its journal. A journal that
+// cannot be read whole stops the run instead: its staged files stay, and
+// nothing moves until someone decides what to do with them.
 export async function replayCommit(root: string): Promise<void> {
-	const bytes = await readStateFile(journalPath(root), maxJournalBytes);
+	const path = journalPath(root);
+	const recover = `Remove ${path} and ${stagingDir(root)} to abandon that commit, then run again to rewrite the folder.`;
+	let bytes: Buffer | undefined;
+	try {
+		bytes = await readStateFile(path, maxJournalBytes);
+	} catch (error) {
+		throw new InputError(errorMessage(error), recover);
+	}
 	if (!bytes) return;
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(bytes.toString("utf8"));
 	} catch {}
 	const plan = parseWith(journal, parsed);
-	if (plan) await applyCommit(root, plan);
-	await unlink(journalPath(root));
+	if (!plan)
+		throw new InputError(
+			`${path} is damaged, so the commit it records cannot be finished`,
+			recover,
+		);
+	await applyCommit(root, plan);
+	await unlink(path);
 }
 
 // A staged file already moved is gone, a removed file stays removed, and

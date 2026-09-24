@@ -494,6 +494,33 @@ describe("folder commits", () => {
 		).toEqual(["guide", "new"]);
 	});
 
+	test("a journal that cannot be read stops the next run, which keeps what was staged", async () => {
+		const dir = await folderDir("folder-damaged-journal");
+		await write(dir, [page("guide"), page("old")]);
+		const journal = join(dir, ".docsnap", "commit.json");
+		await mkdir(join(dir, ".docsnap", "staging"), { recursive: true });
+		await writeFile(join(dir, ".docsnap", "staging", "new.md"), "staged");
+		await writeFile(journal, '{"index": {"docsnap": 1, "seed": "https://');
+		const error = await write(dir, [page("guide")]).catch((caught) => caught);
+		expect(error).toBeInstanceOf(InputError);
+		expect(error.message).toBe(
+			`${journal} is damaged, so the commit it records cannot be finished`,
+		);
+		expect(error.next).toBe(
+			`Remove ${journal} and ${join(dir, ".docsnap", "staging")} to abandon that commit, then run again to rewrite the folder.`,
+		);
+		// Nothing moved and nothing was removed.
+		expect(await files(dir)).toEqual(
+			sorted(
+				".docsnap/commit.json",
+				".docsnap/staging/new.md",
+				folderIndexName,
+				"guide.md",
+				"old.md",
+			),
+		);
+	});
+
 	test("gives a page with a very long URL a short path", async () => {
 		const dir = await folderDir("folder-long-url");
 		const long = page(
