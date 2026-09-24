@@ -307,8 +307,16 @@ export const captureKinds = ["screenshot", "pdf"] as const;
 
 export type CaptureKind = (typeof captureKinds)[number];
 
+// Each kind of capture below also names, as never, the fields it cannot
+// have, so no value mixes them: a capture with an error, or a PDF cut short.
+
 // A capture a read asked for that could not be taken, and why.
-export type CaptureFailure = { ok: false; error: string };
+export type CaptureFailure = {
+	ok: false;
+	error: string;
+	bytes?: never;
+	truncated?: never;
+};
 
 // The whole rendered page as a PNG. A page taller than DocSnap captures is
 // shown from the top, and truncated gives the height shown and the page's,
@@ -318,11 +326,14 @@ export type ScreenshotCapture =
 			ok: true;
 			bytes: Uint8Array;
 			truncated?: { height: number; pageHeight: number };
+			error?: never;
 	  }
 	| CaptureFailure;
 
 // The rendered page, printed.
-export type PdfCapture = { ok: true; bytes: Uint8Array } | CaptureFailure;
+export type PdfCapture =
+	| { ok: true; bytes: Uint8Array; truncated?: never; error?: never }
+	| CaptureFailure;
 
 // The captures a read asked for, by kind.
 export type Captures = Pick<Page, CaptureKind>;

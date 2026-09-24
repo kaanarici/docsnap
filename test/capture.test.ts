@@ -159,17 +159,41 @@ test("a screenshot is a request for Chrome, whatever the render mode", async () 
 
 test("a capture Chrome answers without bytes is missing, and says so", async () => {
 	const { page } = await readGuide(
-		new FakeView(url, { ...tallPage, "Page.captureScreenshot": {} }),
+		new FakeView(url, {
+			...tallPage,
+			"Page.captureScreenshot": {},
+			"Page.printToPDF": { data: "" },
+		}),
 		{ screenshot: true, pdf: true },
 	);
 	expect(page.screenshot).toEqual({
 		ok: false,
 		error: "Chrome returned no image",
 	});
-	expect(page.pdf).toEqual(pdf);
+	expect(page.pdf).toEqual({ ok: false, error: "Chrome returned no PDF" });
 	expect(pageWarnings(page)).toEqual([
 		"Screenshot unavailable: Chrome returned no image",
+		"PDF unavailable: Chrome returned no PDF",
 	]);
+});
+
+test("a capture holds its bytes or why it is missing, never both", () => {
+	const cut = {
+		ok: true as const,
+		bytes: new Uint8Array(1),
+		truncated: { height: 1, pageHeight: 2 },
+	};
+	const failed = {
+		ok: false as const,
+		error: "Chrome unavailable",
+		bytes: new Uint8Array(1),
+	};
+	// The type checker holds this, for values as well as literals.
+	// @ts-expect-error A PDF is never cut short.
+	const printed: PdfCapture = cut;
+	// @ts-expect-error A capture that is missing has no bytes.
+	const shot: ScreenshotCapture = failed;
+	expect([printed, shot]).toHaveLength(2);
 });
 
 test("each capture a failed or impossible render cannot take says why", async () => {

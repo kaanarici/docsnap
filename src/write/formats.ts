@@ -120,6 +120,10 @@ export function pageJson(result: ReadResult): PageJson {
 	};
 }
 
+// A PDF is also a screenshot to the type checker, whose truncated it never
+// has, so the PDF's signature comes first.
+function sized(capture: PdfCapture): SizedCapture<PdfCapture>;
+function sized(capture: ScreenshotCapture): SizedCapture<ScreenshotCapture>;
 function sized(capture: ScreenshotCapture | PdfCapture) {
 	if (!capture.ok) return capture;
 	const { bytes, ...rest } = capture;

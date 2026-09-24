@@ -139,8 +139,10 @@ async function taken<Capture>(
 	}
 }
 
-// The base64 data a capture command answers with.
+// The bytes of the base64 data a capture command answers with, if any.
 function decoded(response: JsonObject) {
 	const data = response["data"];
-	return typeof data === "string" ? Buffer.from(data, "base64") : undefined;
+	if (typeof data !== "string") return undefined;
+	const bytes = Buffer.from(data, "base64");
+	return bytes.length ? bytes : undefined;
 }
