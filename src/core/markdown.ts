@@ -31,7 +31,9 @@ export function markdownLinkHrefs(markdown: string, limit?: number): string[] {
 
 export function markdownImages(markdown: string, limit?: number): Image[] {
 	const images: Image[] = [];
-	if (limit !== undefined && limit <= 0) return images;
+	// Every image, inline or by reference, opens with "![".
+	if ((limit !== undefined && limit <= 0) || !markdown.includes("!["))
+		return images;
 	const references = new Map<string, string>();
 	for (const { text: block } of markdownReferenceDefinitions(markdown)) {
 		const match = /^ {0,3}\[([^\]\n]+)\]:\s*([\s\S]*)$/.exec(block);
@@ -217,17 +219,21 @@ function* markdownLinkSpans(
 	}
 }
 
+// The first target from start that an odd run of backslashes (counted from
+// start) does not escape.
 function findUnescaped(markdown: string, target: "[" | "]", start: number) {
-	let backslashes = 0;
-	for (let index = start; index < markdown.length; index++) {
-		const char = markdown[index];
-		if (char === "\\") {
+	for (
+		let index = markdown.indexOf(target, start);
+		index !== -1;
+		index = markdown.indexOf(target, index + 1)
+	) {
+		let backslashes = 0;
+		while (
+			index - backslashes - 1 >= start &&
+			markdown.charCodeAt(index - backslashes - 1) === 92
+		)
 			backslashes++;
-			continue;
-		}
-		const escaped = backslashes % 2 === 1;
-		backslashes = 0;
-		if (char === target && !escaped) return index;
+		if (backslashes % 2 === 0) return index;
 	}
 	return -1;
 }

@@ -227,16 +227,44 @@ function sectionBlocks(markdown: string) {
 
 // A word-length heuristic: short words are one token, longer words split
 // about every five characters, and every punctuation mark counts as one.
+// A word is a token per five characters, and every other character that is
+// not a space is one. One pass: ASCII by character code, anything else by
+// the Unicode letter, number, and space classes, per code point.
 export function estimateTokens(text: string): number {
 	let tokens = 0;
-	for (const match of text.matchAll(/[\p{L}\p{N}_]+|[^\s\p{L}\p{N}_]/gu)) {
-		const token = match[0];
-		tokens += /^[\p{L}\p{N}_]/u.test(token)
-			? Math.max(1, Math.ceil(token.length / 5))
-			: 1;
+	let word = 0;
+	for (let index = 0; index < text.length; ) {
+		const code = text.charCodeAt(index);
+		let width = 1;
+		let isWord: boolean;
+		let isSpace: boolean;
+		if (code < 128) {
+			isWord =
+				(code >= 48 && code <= 57) ||
+				(code >= 65 && code <= 90) ||
+				(code >= 97 && code <= 122) ||
+				code === 95;
+			isSpace = code === 32 || (code >= 9 && code <= 13);
+		} else {
+			width = (text.codePointAt(index) ?? code) > 0xffff ? 2 : 1;
+			const char = text.slice(index, index + width);
+			isWord = wordCharacter.test(char);
+			isSpace = !isWord && spaceCharacter.test(char);
+		}
+		index += width;
+		if (isWord) {
+			word += width;
+			continue;
+		}
+		if (word) tokens += Math.ceil(word / 5);
+		word = 0;
+		if (!isSpace) tokens++;
 	}
-	return tokens;
+	return word ? tokens + Math.ceil(word / 5) : tokens;
 }
+
+const wordCharacter = /[\p{L}\p{N}_]/u;
+const spaceCharacter = /\s/u;
 
 function uniqueId(wanted: string, used: Map<string, number>) {
 	let id = wanted;
