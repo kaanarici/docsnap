@@ -1,4 +1,12 @@
-import type { Page, ReadFailure, ReadResult } from "../core/types.ts";
+import {
+	type CaptureKind,
+	captureKinds,
+	type Page,
+	type PdfCapture,
+	type ReadFailure,
+	type ReadResult,
+	type ScreenshotCapture,
+} from "../core/types.ts";
 
 // What a page can be written as. Screenshots and PDFs need local Chrome;
 // raw is the fetched source: text, or a document's or image's bytes.
@@ -32,17 +40,17 @@ export const formatExtensions: Record<Format, string> = {
 	pdf: ".pdf",
 };
 
-export const binaryFormats: ReadonlySet<Format> = new Set([
-	"screenshot",
-	"pdf",
-]);
-
 export function isFormat(value: string): value is Format {
 	return formats.some((format) => format === value);
 }
 
+// The formats local Chrome captures of the rendered page, as bytes.
+export function isCaptureFormat(format: Format): format is CaptureKind {
+	return captureKinds.some((kind) => kind === format);
+}
+
 // A page in one format, or undefined when the page lacks it (no tables,
-// no screenshot requested).
+// no screenshot taken).
 export function formatPage(
 	page: Page,
 	format: Format,
@@ -71,9 +79,10 @@ export function formatPage(
 		case "raw":
 			return page.raw;
 		case "screenshot":
-			return page.screenshot;
-		case "pdf":
-			return page.pdf;
+		case "pdf": {
+			const capture = page[format];
+			return capture?.ok ? capture.bytes : undefined;
+		}
 	}
 }
 
@@ -81,13 +90,18 @@ export function formatPage(
 // whose sizes it gives instead, plus its tables.
 export type PageJson =
 	| ReadFailure
-	| (Omit<Page, "screenshot" | "pdf" | "raw"> & {
+	| (Omit<Page, "raw" | CaptureKind> & {
 			tables?: string[][][];
 			raw?: string;
 			rawBytes?: number;
-			screenshotBytes?: number;
-			pdfBytes?: number;
+			screenshot?: SizedCapture<ScreenshotCapture>;
+			pdf?: SizedCapture<PdfCapture>;
 	  });
+
+// A capture as JSON gives it: the number of its bytes in their place.
+type SizedCapture<Capture> = Capture extends { bytes: Uint8Array }
+	? Omit<Capture, "bytes"> & { bytes: number }
+	: Capture;
 
 export function pageJson(result: ReadResult): PageJson {
 	if (!result.ok) return { ...result };
@@ -101,9 +115,15 @@ export function pageJson(result: ReadResult): PageJson {
 			: raw
 				? { rawBytes: raw.byteLength }
 				: {}),
-		...(screenshot ? { screenshotBytes: screenshot.byteLength } : {}),
-		...(pdf ? { pdfBytes: pdf.byteLength } : {}),
+		...(screenshot ? { screenshot: sized(screenshot) } : {}),
+		...(pdf ? { pdf: sized(pdf) } : {}),
 	};
+}
+
+function sized(capture: ScreenshotCapture | PdfCapture) {
+	if (!capture.ok) return capture;
+	const { bytes, ...rest } = capture;
+	return { ...rest, bytes: bytes.byteLength };
 }
 
 // Every GFM table in the Markdown as rows of plain-text cells.

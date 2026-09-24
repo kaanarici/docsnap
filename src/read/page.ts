@@ -1,15 +1,17 @@
 import { maxLinksPerPage } from "../core/limits.ts";
 import { markdownImages } from "../core/markdown.ts";
-import type {
-	CaptureKind,
-	Page,
-	PageRecord,
-	PageResources,
-	ReadResult,
+import {
+	type CaptureFailure,
+	type CaptureKind,
+	type Captures,
+	captureKinds,
+	type Page,
+	type PageRecord,
+	type PageResources,
+	type ReadResult,
 } from "../core/types.ts";
 import { sectionsOf } from "../extract/headings.ts";
 import { publicHrefs } from "../extract/page-record.ts";
-import type { RenderCapture } from "../render/snapshot.ts";
 
 // What reading one URL found: the page or its failure, the links that lead
 // on from it, and what a read asked for besides.
@@ -17,9 +19,8 @@ export type Inspection = {
 	record: PageRecord;
 	resources: PageResources;
 	raw?: string | Uint8Array;
-	capture?: RenderCapture;
-	// Why each requested capture is missing.
-	captureErrors?: Partial<Record<CaptureKind, string>>;
+	// Each capture a read asked for: its bytes, or why it is missing.
+	captures?: Captures;
 	// The page, whole from the cache: its server said it had not changed,
 	// or sent the same bytes.
 	reused?: Page;
@@ -31,7 +32,7 @@ export type Inspection = {
 // public links its Markdown yields, and the captures a read asked for.
 export function toPage(
 	record: Extract<PageRecord, { ok: true }>,
-	inspection: Pick<Inspection, "raw" | "capture" | "captureErrors">,
+	inspection: Pick<Inspection, "raw" | "captures">,
 ): Page {
 	const found = markdownImages(record.markdown, maxLinksPerPage + 1);
 	const images = found.slice(0, maxLinksPerPage).flatMap((image) => {
@@ -49,13 +50,7 @@ export function toPage(
 	};
 	if (found.length > maxLinksPerPage) page.imagesTruncated = true;
 	if (inspection.raw !== undefined) page.raw = inspection.raw;
-	const { capture } = inspection;
-	if (capture?.screenshot) page.screenshot = capture.screenshot;
-	if (capture?.screenshotTruncated)
-		page.screenshotTruncated = capture.screenshotTruncated;
-	if (capture?.pdf) page.pdf = capture.pdf;
-	if (inspection.captureErrors) page.captureErrors = inspection.captureErrors;
-	return page;
+	return { ...page, ...inspection.captures };
 }
 
 // What a reader should know about how a page was read, beyond its quality:
@@ -70,8 +65,11 @@ export function pageWarnings(result: ReadResult): string[] {
 		),
 	];
 	if (!result.ok) return warnings;
-	warnings.push(...captureWarnings(result.captureErrors));
-	const cut = result.screenshotTruncated;
+	for (const kind of captureKinds) {
+		const capture = result[kind];
+		if (capture?.ok === false) warnings.push(captureUnavailable(kind, capture));
+	}
+	const cut = result.screenshot?.ok ? result.screenshot.truncated : undefined;
 	if (cut)
 		warnings.push(
 			`Screenshot shows the top ${cut.height} of ${cut.pageHeight} CSS pixels`,
@@ -84,12 +82,10 @@ const captureLabels: Record<CaptureKind, string> = {
 	pdf: "PDF",
 };
 
-// Each missing capture as a reader reads it: "PDF unavailable: why".
-export function captureWarnings(
-	errors: Partial<Record<CaptureKind, string>> | undefined,
-): string[] {
-	return (["screenshot", "pdf"] as const).flatMap((kind) => {
-		const reason = errors?.[kind];
-		return reason ? [`${captureLabels[kind]} unavailable: ${reason}`] : [];
-	});
+// A missing capture as a reader reads it: "PDF unavailable: why".
+export function captureUnavailable(
+	kind: CaptureKind,
+	{ error }: CaptureFailure,
+): string {
+	return `${captureLabels[kind]} unavailable: ${error}`;
 }

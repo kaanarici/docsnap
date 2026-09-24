@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { ReadFailure } from "../src/core/types.ts";
+import type { Page, ReadFailure } from "../src/core/types.ts";
 import {
 	formatExtensions,
 	formatPage,
@@ -228,27 +228,42 @@ describe("formats", () => {
 	});
 
 	test("raw and captures pass through the bytes read returned", () => {
-		const screenshot = new Uint8Array([137, 80, 78, 71]);
+		const png = new Uint8Array([137, 80, 78, 71]);
 		const pdf = new Uint8Array([37, 80, 68, 70]);
-		const captured = { ...page, raw: "<main>source</main>", screenshot, pdf };
+		const captured: Page = {
+			...page,
+			raw: "<main>source</main>",
+			screenshot: { ok: true, bytes: png },
+			pdf: { ok: true, bytes: pdf },
+		};
 		expect(formatPage(captured, "raw")).toBe("<main>source</main>");
-		expect(formatPage(captured, "screenshot")).toBe(screenshot);
+		expect(formatPage(captured, "screenshot")).toBe(png);
 		expect(formatPage(captured, "pdf")).toBe(pdf);
+		// A capture that could not be taken has no output.
+		const missing = { ok: false, error: "Chrome unavailable" } as const;
+		expect(
+			formatPage({ ...page, screenshot: missing }, "screenshot"),
+		).toBeUndefined();
 	});
 
-	test("json is the whole page with its tables but not its capture bytes", () => {
-		const screenshot = new Uint8Array(12);
-		const json = pageJson({ ...page, screenshot });
+	test("json is the whole page with its tables, and its captures' sizes for their bytes", () => {
+		const cut = { height: 16_384, pageHeight: 20_000 };
+		const json = pageJson({
+			...page,
+			screenshot: { ok: true, bytes: new Uint8Array(12), truncated: cut },
+			pdf: { ok: false, error: "Chrome unavailable" },
+		});
+		// Nothing in it is bytes, so it reads back as it was written.
+		expect(JSON.parse(JSON.stringify(json))).toEqual(json);
 		expect(json).toMatchObject({
 			ok: true,
 			url: page.url,
 			markdown,
 			contentTrust: "unverified_web",
 			tables: [expect.any(Array)],
-			screenshotBytes: 12,
+			screenshot: { ok: true, bytes: 12, truncated: cut },
+			pdf: { ok: false, error: "Chrome unavailable" },
 		});
-		expect(json).not.toHaveProperty("screenshot");
-		expect(json).not.toHaveProperty("pdfBytes");
 		expect(JSON.parse(String(formatPage(page, "json")))).toEqual(
 			JSON.parse(JSON.stringify(pageJson(page))),
 		);

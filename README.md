@@ -77,7 +77,7 @@ work wherever the Markdown is read.
 | `markdown` | `.md` | the page |
 | `text` | `.txt` | plain text |
 | `html` | `.html` | the Markdown as a standalone HTML document, with nothing that runs |
-| `json` | `.json` | the page: Markdown, title, sections, links, images, tables, `data`, hashes, `qualityReasons`, `warnings` |
+| `json` | `.json` | the page: Markdown, title, sections, links, images, tables, `data`, hashes, `qualityReasons`, `warnings`, and each capture's size in bytes or why it is missing |
 | `links` | `.links.txt` | public links, one per line |
 | `images` | `.images.tsv` | image URLs and alt text |
 | `tables` | `.tables.json` | every table, as rows |
@@ -201,6 +201,12 @@ options; `writeFolder` writes any stream of pages as a crawl folder. Invalid
 options throw `InputError`.
 `fetchUrl` is a raw fetch with every network check below, and `parseHTML`
 is linkedom's, for scrapers that want the bytes or a DOM.
+
+`read(url, { screenshot: true, pdf: true })` has local Chrome capture the
+page. Each capture is on the page as `{ ok: true, bytes }`, or as
+`{ ok: false, error }` saying why it could not be taken. A screenshot of a
+page taller than 16,384 CSS pixels shows its top, and its `truncated` gives
+both heights.
 
 Plugins shape what DocSnap reads. `afterFetch` can replace a fetched response
 (the built-in Writerside plugin swaps a topic page for its data), and

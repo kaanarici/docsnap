@@ -4,13 +4,13 @@ import { basename, dirname, extname, join } from "node:path";
 import type { ReadFlags } from "../../command/args.ts";
 import { InputError } from "../../core/errors.ts";
 import type { ReadFailure } from "../../core/types.ts";
-import { captureWarnings, pageWarnings } from "../../read/page.ts";
+import { captureUnavailable, pageWarnings } from "../../read/page.ts";
 import { read } from "../../read/read.ts";
 import {
-	binaryFormats,
 	type Format,
 	formatExtensions,
 	formatPage,
+	isCaptureFormat,
 	pageJson,
 } from "../../write/formats.ts";
 import { fail, pageFailure, succeed } from "../respond.ts";
@@ -46,15 +46,15 @@ export async function runRead(
 	}
 	// A screenshot or PDF that could not be captured fails the read, and
 	// says why.
-	const uncaptured = formats.filter(
-		(format) =>
-			binaryFormats.has(format) && formatPage(result, format) === undefined,
-	);
-	if (uncaptured.length)
-		throw new Error(
-			captureWarnings(result.captureErrors)[0] ??
-				`No ${uncaptured.join(" or ")} was captured`,
-		);
+	for (const format of formats.filter(isCaptureFormat)) {
+		const capture = result[format];
+		if (!capture?.ok)
+			throw new Error(
+				capture
+					? captureUnavailable(format, capture)
+					: `No ${format} was captured`,
+			);
+	}
 	process.stderr.write(
 		`${JSON.stringify({
 			contentTrust: result.contentTrust,
@@ -125,14 +125,15 @@ function checkOutput(
 	out: string | undefined,
 	render: ReadFlags["render"],
 ) {
-	const binary = formats.find((format) => binaryFormats.has(format));
+	const capture = formats.find(isCaptureFormat);
 	if (!out && formats.length > 1)
 		throw new InputError(
 			"Several formats need -o <dir>",
 			"Pass one format, or -o with a directory.",
 		);
-	if (!out && binary) throw new InputError(`${binary} output needs -o <file>`);
-	if (render === "never" && binary)
+	if (!out && capture)
+		throw new InputError(`${capture} output needs -o <file>`);
+	if (render === "never" && capture)
 		throw new InputError(
 			"Screenshots and PDFs need local Chrome; --render never forbids it",
 			"Drop --render never.",

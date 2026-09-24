@@ -178,77 +178,50 @@ async function renderAsked(
 	context: InspectContext,
 	extraction: ExtractionOptions,
 ): Promise<Inspection> {
-	const wantsCapture = Boolean(
-		context.capture?.screenshot || context.capture?.pdf,
-	);
+	const wantsChrome =
+		context.capture?.screenshot ||
+		context.capture?.pdf ||
+		settings.render === "always" ||
+		(settings.render === "auto" && needsChrome(inspection.record));
 	const renderable =
 		input.result.ok &&
 		!input.result.document &&
 		/html/i.test(input.result.contentType);
-	let rendered: Rendered = { inspection };
-	if (
-		renderable &&
-		(wantsCapture ||
-			settings.render === "always" ||
-			(settings.render === "auto" && needsChrome(inspection.record)))
-	)
-		rendered = await renderInChrome(
-			inspection,
-			input,
-			settings,
-			context,
-			extraction,
-		);
-	let result = rendered.inspection;
+	let result = !wantsChrome
+		? inspection
+		: renderable
+			? await renderInChrome(inspection, input, settings, context, extraction)
+			: uncaptured(inspection, context.capture, "the page is not HTML");
 	if (context.keepRaw && input.result.ok && result.raw === undefined)
 		result = { ...result, raw: input.result.document ?? input.result.body };
-	if (!wantsCapture) return result;
-	const reason =
-		rendered.captureFailure ??
-		(!renderable
-			? "the page is not HTML"
-			: context.chrome.unavailable
-				? `Chrome unavailable: ${context.chrome.unavailable}`
-				: "the Chrome render was skipped");
-	const missing = (["screenshot", "pdf"] as const).filter(
-		(kind) => context.capture?.[kind] && !result.capture?.[kind],
-	);
-	return missing.length
-		? {
-				...result,
-				captureErrors: Object.fromEntries(
-					missing.map((kind) => [kind, reason]),
-				),
-			}
-		: result;
+	return result;
 }
 
-// What a Chrome render made of a page, and why a capture failed if the
-// render did.
-type Rendered = { inspection: Inspection; captureFailure?: string };
-
 // The page as Chrome rendered it, when the render gives it something to
-// read; otherwise the page as it was, with what the render said.
+// read; otherwise the page as it was, with what the render said. Either
+// way, with each capture asked for, or why it is missing.
 async function renderInChrome(
 	inspection: Inspection,
 	input: FetchedUrl,
 	settings: Settings,
 	context: InspectContext,
 	extraction: ExtractionOptions,
-): Promise<Rendered> {
-	const { chrome } = context;
-	const rendered = await renderChromePage(
-		chrome,
-		input,
-		settings,
-		context.capture,
-	);
-	if (!rendered) return { inspection };
+): Promise<Inspection> {
+	const { chrome, capture } = context;
+	const rendered = await renderChromePage(chrome, input, settings, capture);
+	if (!rendered)
+		return uncaptured(
+			inspection,
+			capture,
+			chrome.unavailable
+				? `Chrome unavailable: ${chrome.unavailable}`
+				: "the Chrome render was skipped",
+		);
 	if (!rendered.ok) {
 		const error = rendered.error.slice(0, 300);
 		const { record } = inspection;
-		return {
-			inspection: record.ok
+		return uncaptured(
+			record.ok
 				? inspection
 				: {
 						...inspection,
@@ -260,13 +233,12 @@ async function renderInChrome(
 								: {}),
 						},
 					},
-			...(context.capture
-				? { captureFailure: `Chrome render failed: ${error}` }
-				: {}),
-		};
+			capture,
+			`Chrome render failed: ${error}`,
+		);
 	}
-	const captured = rendered.capture
-		? { ...inspection, capture: rendered.capture }
+	const captured = rendered.captures
+		? { ...inspection, captures: rendered.captures }
 		: inspection;
 	const page: FetchedUrl = {
 		...input,
@@ -275,12 +247,9 @@ async function renderInChrome(
 	const read = await extractInput(page, extraction);
 	renderRecovered(chrome, read.record.ok);
 	if (!read.record.ok)
-		return {
-			inspection:
-				!page.result.ok || extraction.fragment !== undefined
-					? { ...captured, record: read.record }
-					: captured,
-		};
+		return !page.result.ok || extraction.fragment !== undefined
+			? { ...captured, record: read.record }
+			: captured;
 	const links = [
 		...new Set([
 			...inspection.resources.links,
@@ -294,24 +263,39 @@ async function renderInChrome(
 		...(read.record.pluginFailures ?? []),
 	];
 	return {
-		inspection: {
-			...captured,
-			record: {
-				...read.record,
-				byteSource: "chrome",
-				...(pluginFailures.length ? { pluginFailures } : {}),
-			},
-			resources: {
-				...read.resources,
-				links: links.slice(0, maxLinksPerPage),
-				truncated:
-					inspection.resources.truncated ||
-					read.resources.truncated ||
-					links.length > maxLinksPerPage,
-			},
-			...(context.keepRaw && rendered.result.ok
-				? { raw: rendered.result.body }
-				: {}),
+		...captured,
+		record: {
+			...read.record,
+			byteSource: "chrome",
+			...(pluginFailures.length ? { pluginFailures } : {}),
+		},
+		resources: {
+			...read.resources,
+			links: links.slice(0, maxLinksPerPage),
+			truncated:
+				inspection.resources.truncated ||
+				read.resources.truncated ||
+				links.length > maxLinksPerPage,
+		},
+		...(context.keepRaw && rendered.result.ok
+			? { raw: rendered.result.body }
+			: {}),
+	};
+}
+
+// The inspection with each capture asked for missing, for the same reason.
+function uncaptured(
+	inspection: Inspection,
+	capture: CaptureRequest | undefined,
+	reason: string,
+): Inspection {
+	if (!capture?.screenshot && !capture?.pdf) return inspection;
+	const missing = { ok: false as const, error: reason };
+	return {
+		...inspection,
+		captures: {
+			...(capture.screenshot ? { screenshot: missing } : {}),
+			...(capture.pdf ? { pdf: missing } : {}),
 		},
 	};
 }
