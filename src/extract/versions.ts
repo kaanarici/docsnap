@@ -10,15 +10,18 @@ const engines: Record<ExtractionEngine, string> = {
 };
 
 // What decides the Markdown a source yields: the versions of DocSnap and
-// every extraction engine, OCR, and the plugins that may take a page over.
+// every extraction engine, OCR, the plugins that may take a page over, and
+// whether Chrome renders every page.
 export function extractionIdentity(
-	settings: Pick<Settings, "ocr" | "plugins">,
+	settings: Pick<Settings, "ocr" | "plugins" | "render">,
 ): string {
 	return [
 		extractorVersion(),
 		...Object.entries(engines).map(([name, version]) => `${name}@${version}`),
 		`ocr=${settings.ocr ? "on" : "off"}`,
 		`plugins=${settings.plugins.map((plugin) => plugin.name).join(",")}`,
+		// Rendering every page in Chrome replaces what HTTP alone read.
+		...(settings.render === "always" ? ["render=always"] : []),
 	].join(" ");
 }
 

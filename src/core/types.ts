@@ -305,7 +305,13 @@ export type CachedPage = {
 		| "section"
 	>;
 	resources: Pick<PageResources, "next" | "truncated">;
+	// The content type of the response the page was read from.
+	contentType: string;
 };
+
+// The bytes a page was read from, as its sourceHash and content type name
+// them.
+export type SourceIdentity = { sourceHash: string; contentType: string };
 
 // Pages an earlier crawl read, for one extraction setup. A crawl asks each
 // page's server whether it changed since, reuses the pages that did not,
@@ -313,7 +319,14 @@ export type CachedPage = {
 export type PageCache = {
 	// The validators of the response a cached page was read from.
 	validators(url: string): Validators | undefined;
-	recover(url: string): Promise<CachedPage | undefined>;
+	// The cached page read from url, whose server says it has not changed
+	// since the validators.
+	revalidated(url: string): Promise<CachedPage | undefined>;
+	// The cached page read from url, if it was read from these same bytes.
+	identical(
+		url: string,
+		source: SourceIdentity,
+	): Promise<CachedPage | undefined>;
 	store(page: CachedPage): Promise<void>;
 };
 

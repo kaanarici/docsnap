@@ -16,9 +16,11 @@ import {
 import { isValidatorValue } from "../fetch/fetcher.ts";
 
 // A folder keeps each page as the crawl read it, so the next crawl into the
-// folder can ask the page's server whether it changed instead of reading
-// it again. .docsnap/cache.json maps the URL each page was read from to the
-// validators its server sent and a gzipped record in .docsnap/cache/.
+// folder can ask the page's server whether it changed, and reuse the page
+// when it did not, or when it sends the same bytes again. cache.json maps
+// the URL each page was read from to what identifies its source: the
+// validators its server sent, and the hash and type of its bytes. Each page
+// is a gzipped record in .docsnap/cache/.
 export const cacheIndexFile = ".docsnap/cache.json";
 const cacheDir = ".docsnap/cache";
 // A record larger than any page DocSnap reads is not one it wrote.
@@ -33,7 +35,9 @@ const cacheEntry = z.object({
 	// The page's URL in the folder index.
 	page: z.string(),
 	file: z.string().regex(/^[0-9a-f]{16}\.json\.gz$/),
-	validators,
+	validators: validators.optional(),
+	sourceHash: z.string(),
+	contentType: z.string(),
 });
 export const cacheIndex = z.object({
 	docsnap: z.literal(1),
@@ -72,7 +76,7 @@ const cachedPage = z.object({
 		qualityReasons: z.array(z.string()),
 		jsonLd: z.array(z.unknown()).optional(),
 		data: z.unknown().optional(),
-		validators,
+		validators: validators.optional(),
 		contentTrust: z.literal("unverified_web"),
 		sections: z.array(
 			z.object({
@@ -89,6 +93,7 @@ const cachedPage = z.object({
 		next: z.string().optional(),
 		truncated: z.boolean().optional(),
 	}),
+	contentType: z.string(),
 });
 
 type CacheEntry = Parsed<z.infer<typeof cacheEntry>>;
@@ -119,29 +124,47 @@ export async function openFolderCache(
 	const prior = new Map(
 		previous?.extraction === extraction ? Object.entries(previous.pages) : [],
 	);
-	const recovered = new Set<string>();
+	const reused = new Set<string>();
 	const stored = new Map<string, CacheEntry>();
 	const staged: string[] = [];
 	const stagingDir = join(staging, cacheDir);
 	await mkdir(stagingDir, { recursive: true });
+	const recover = async (
+		url: string,
+		matches: (entry: CacheEntry, cached: CachedPage) => boolean,
+	) => {
+		const entry = prior.get(url);
+		const cached = entry && (await readRecord(root, url, entry));
+		if (!entry || !cached || !matches(entry, cached)) return undefined;
+		reused.add(url);
+		return cached;
+	};
 	return {
 		validators: (url) => prior.get(url)?.validators,
-		recover: async (url) => {
-			const entry = prior.get(url);
-			const page = entry && (await readRecord(root, url, entry));
-			if (page) recovered.add(url);
-			return page;
-		},
+		revalidated: (url) =>
+			recover(url, (entry, cached) =>
+				sameValidators(entry.validators, cached.page.validators),
+			),
+		identical: (url, source) =>
+			// The index answers most misses without reading the record.
+			prior.get(url)?.sourceHash === source.sourceHash
+				? recover(
+						url,
+						(entry, cached) =>
+							entry.contentType === source.contentType &&
+							cached.contentType === source.contentType &&
+							cached.page.sourceHash === source.sourceHash,
+					)
+				: Promise.resolve(undefined),
 		store: async (cached) => {
-			const { validators } = cached.page;
-			if (!validators) return;
-			const url = cached.page.sourceUrl ?? cached.page.finalUrl;
+			const { page, contentType } = cached;
+			const url = page.sourceUrl ?? page.finalUrl;
 			const kept = prior.get(url);
 			// A record this run reused, with the same validators, stays put.
 			if (
 				kept &&
-				recovered.has(url) &&
-				sameValidators(kept.validators, validators)
+				reused.has(url) &&
+				sameValidators(kept.validators, page.validators)
 			) {
 				stored.set(url, kept);
 				return;
@@ -153,7 +176,13 @@ export async function openFolderCache(
 				gzipSync(JSON.stringify(cached), { level: 1 }),
 			);
 			if (!stored.has(url)) staged.push(`${cacheDir}/${file}`);
-			stored.set(url, { page: cached.page.finalUrl, file, validators });
+			stored.set(url, {
+				page: page.finalUrl,
+				file,
+				...(page.validators ? { validators: page.validators } : {}),
+				sourceHash: page.sourceHash,
+				contentType,
+			});
 		},
 		plan: (pages) => {
 			const entries = new Map<string, CacheEntry>();
@@ -196,8 +225,8 @@ async function readCacheIndex(root: string): Promise<CacheIndex | undefined> {
 	}
 }
 
-// The record, if it is the one the entry's validators describe and its
-// Markdown is intact; anything else is read again in full.
+// The record, if it is the one the entry describes and its Markdown is
+// intact; anything else is read again in full.
 async function readRecord(
 	root: string,
 	url: string,
@@ -212,7 +241,7 @@ async function readRecord(
 		if (
 			!cached ||
 			(cached.page.sourceUrl ?? cached.page.finalUrl) !== url ||
-			!sameValidators(cached.page.validators, entry.validators) ||
+			cached.page.sourceHash !== entry.sourceHash ||
 			hashContent(cached.page.markdown) !== cached.page.contentHash
 		)
 			return undefined;
@@ -222,6 +251,6 @@ async function readRecord(
 	}
 }
 
-function sameValidators(a: Validators, b: Validators) {
-	return a.etag === b.etag && a.lastModified === b.lastModified;
+function sameValidators(a?: Validators, b?: Validators) {
+	return a?.etag === b?.etag && a?.lastModified === b?.lastModified;
 }

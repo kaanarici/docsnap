@@ -89,9 +89,10 @@ describe("revalidating a folder's pages", () => {
 		asked.length = 0;
 
 		const second = await crawlInto(dir, `${origin}/docs/`);
+		// Discovery reads the seed itself, and its bytes have not changed.
 		expect(second.summary).toMatchObject({
 			pages: 3,
-			reused: 2,
+			reused: 3,
 			complete: true,
 		});
 		expect(second.folder).toMatchObject({
@@ -99,8 +100,8 @@ describe("revalidating a folder's pages", () => {
 			changed: [],
 			unchanged: 3,
 		});
-		// Discovery reads the seed itself; every other page is a conditional
-		// request with the validators its server sent.
+		// Every other page is a conditional request with the validators its
+		// server sent.
 		expect(asked.filter((request) => request.path !== "/docs/")).toEqual([
 			{ path: "/docs/a", ifNoneMatch: '"a1"' },
 			{ path: "/docs/b", ifNoneMatch: 'W/"b1"' },
@@ -130,7 +131,7 @@ describe("revalidating a folder's pages", () => {
 			path: "/docs/a",
 			ifModified: "Wed, 01 Jan 2025 00:00:00 GMT",
 		});
-		expect(second.summary).toMatchObject({ pages: 3, reused: 1 });
+		expect(second.summary).toMatchObject({ pages: 3, reused: 2 });
 		expect(second.folder).toMatchObject({ changed: ["b"], unchanged: 2 });
 		expect(await readFile(join(dir, "b.md"), "utf8")).toContain(
 			"Beta, revised",
@@ -160,7 +161,7 @@ describe("revalidating a folder's pages", () => {
 		const second = await crawlInto(dir, `${origin}/docs/`);
 		expect(second.summary).toMatchObject({
 			pages: 3,
-			reused: 2,
+			reused: 3,
 			complete: true,
 		});
 		expect(second.folder).toMatchObject({ removed: [], unchanged: 3 });
@@ -193,7 +194,7 @@ describe("revalidating a folder's pages", () => {
 		]);
 	});
 
-	test("a removed page's record goes with it, and pages without validators leave no cache", async () => {
+	test("a removed page's record goes with it", async () => {
 		const site: Site = {
 			"/docs/": { html: doc("Docs", ["/docs/a", "/docs/b"]), etag: '"s"' },
 			"/docs/a": { html: doc("Alpha"), etag: '"a"' },
@@ -209,17 +210,27 @@ describe("revalidating a folder's pages", () => {
 		const second = await crawlInto(dir, `${origin}/docs/`);
 		expect(second.folder).toMatchObject({ removed: ["b"] });
 		expect(await readdir(cache)).toHaveLength(2);
+	});
 
-		const plain = conditionalServer({
-			"/docs/": { html: doc("Docs", ["/docs/a"]) },
+	test("a page without validators is reused when its server sends the same bytes", async () => {
+		const site: Site = {
+			"/docs/": { html: doc("Docs", ["/docs/a", "/docs/b"]) },
 			"/docs/a": { html: doc("Alpha") },
-		});
-		const bare = join(await tempDir("revalidate-bare"), "folder");
-		await crawlInto(bare, `${plain.origin}/docs/`);
-		expect((await readdir(bare)).sort()).toEqual([
-			"a.md",
-			"docsnap.json",
-			"index.md",
-		]);
+			"/docs/b": { html: doc("Beta") },
+		};
+		const { origin, asked } = conditionalServer(site);
+		const dir = join(await tempDir("revalidate-identical"), "folder");
+		const first = await crawlInto(dir, `${origin}/docs/`);
+		site["/docs/b"] = { html: doc("Beta, revised") };
+		const second = await crawlInto(dir, `${origin}/docs/`);
+		expect(asked.some((request) => request.ifNoneMatch)).toBe(false);
+		expect(second.summary).toMatchObject({ pages: 3, reused: 2 });
+		expect(second.folder).toMatchObject({ changed: ["b"], unchanged: 2 });
+		const byUrl = (pages: ReadResult[]) =>
+			pages
+				.filter((page) => !page.url.endsWith("/b"))
+				.map(stable)
+				.sort((a, b) => a.url.localeCompare(b.url));
+		expect(byUrl(second.pages)).toEqual(byUrl(first.pages));
 	});
 });

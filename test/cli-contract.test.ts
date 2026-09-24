@@ -381,7 +381,9 @@ test("crawl -o returns one structured result", async () => {
 			},
 			warnings: [],
 		});
+		// .docsnap keeps the pages as read, for the next crawl to reuse.
 		expect((await readdir(dir)).sort()).toEqual([
+			".docsnap",
 			"docsnap.json",
 			"guide.md",
 			"index.md",

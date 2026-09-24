@@ -8,7 +8,6 @@ import type {
 	Page,
 	PageCache,
 	PageResources,
-	PageSuccess,
 	ReadResult,
 } from "../core/types.ts";
 import { type DiscoverySession, startDiscovery } from "../discover/index.ts";
@@ -244,8 +243,8 @@ async function* run(
 			summary.pages++;
 			if (inspection.reused) summary.reused++;
 			const page = inspection.reused ?? toPage(record, inspection);
-			if (cache && revalidatable(page))
-				await cache.store(cachedPage(page, resources));
+			if (cache && inspection.contentType && cacheable(page))
+				await cache.store(cachedPage(page, resources, inspection.contentType));
 			yield page;
 		}
 	} finally {
@@ -274,18 +273,18 @@ async function* run(
 	return summary;
 }
 
-// A page one response made can be revalidated with that response's
-// validators; a Chrome render or a plugin's page drew on other requests.
-function revalidatable(record: PageSuccess) {
-	return (
-		record.validators !== undefined &&
-		record.byteSource !== "chrome" &&
-		record.plugin === undefined
-	);
+// A page one response made can be reused while that response is unchanged;
+// a Chrome render or a plugin's page drew on other requests.
+function cacheable(page: Page) {
+	return page.byteSource !== "chrome" && page.plugin === undefined;
 }
 
 // The page without what belongs to this run, or to a read's captures.
-function cachedPage(page: Page, resources: PageResources): CachedPage {
+function cachedPage(
+	page: Page,
+	resources: PageResources,
+	contentType: string,
+): CachedPage {
 	const {
 		source: _,
 		wasSeed: __,
@@ -303,5 +302,6 @@ function cachedPage(page: Page, resources: PageResources): CachedPage {
 			...(next ? { next } : {}),
 			...(truncated ? { truncated } : {}),
 		},
+		contentType,
 	};
 }
