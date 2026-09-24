@@ -1,5 +1,12 @@
 import { expect, test } from "bun:test";
-import { readdir, readFile, symlink, writeFile } from "node:fs/promises";
+import {
+	chmod,
+	mkdir,
+	readdir,
+	readFile,
+	symlink,
+	writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
 import { parseArgs } from "../src/command/args.ts";
 import { documentFixtures } from "./document-binaries.ts";
@@ -14,9 +21,10 @@ function cliArgv(args: string[], env: Record<string, string | undefined>) {
 		: [process.execPath, entry, ...args];
 }
 
-async function runCli(args: string[], env = process.env) {
+async function runCli(args: string[], env = process.env, cwd?: string) {
 	const child = Bun.spawn(cliArgv(args, env), {
 		env,
+		...(cwd ? { cwd } : {}),
 		stdin: "ignore",
 		stdout: "pipe",
 		stderr: "pipe",
@@ -58,6 +66,16 @@ const docsPage = (title: string, links = "") =>
 		`<main><h1>${title}</h1><p>${`${title} documentation content for a coding agent. `.repeat(12)}</p>${links}</main>`,
 		{ headers: { "content-type": "text/html" } },
 	);
+
+// A site with one guide page, which lists every page it served.
+function guideSite() {
+	const served: string[] = [];
+	const site = docsServer((path) => {
+		served.push(path);
+		return path === "/docs/guide" ? docsPage("Guide") : undefined;
+	});
+	return { ...site, guide: `${site.origin}/docs/guide`, served };
+}
 
 test("reads by default and parses commands, formats, and filters", () => {
 	expect(parseArgs(["https://docs.example.com"])).toMatchObject({
@@ -321,36 +339,132 @@ test("writes a binary source's own bytes with -f raw, to a file or a pipe", asyn
 });
 
 test("read -o refuses to write through a symlink", async () => {
-	const site = docsServer((path) =>
-		path === "/docs/guide" ? docsPage("Guide") : undefined,
-	);
+	const site = guideSite();
 	try {
 		const root = await tempDir("read-symlink");
 		const outside = join(await tempDir("read-symlink-outside"), "notes.md");
 		await writeFile(outside, "keep");
 		const file = join(root, "guide.md");
 		await symlink(outside, file);
-		const single = await runCli(
-			[`${site.origin}/docs/guide`, "-o", file],
-			site.env,
-		);
+		const single = await runCli([site.guide, "-o", file], site.env);
 		expect(single.exitCode).toBe(2);
-		// The page's source line comes first; the refusal ends stderr.
-		expect(
-			JSON.parse(single.stderr.trim().split("\n").at(-1) ?? ""),
-		).toMatchObject({
+		expect(JSON.parse(single.stderr)).toMatchObject({
 			ok: false,
 			message: `Refusing to write through the symlink ${file}`,
 			error: { code: "INVALID_ARGUMENT" },
 		});
+		// A named file is refused before anything is fetched.
+		expect(site.served).toEqual([]);
 		// Several formats into a directory: none is written.
 		const several = await runCli(
-			[`${site.origin}/docs/guide`, "-f", "json,markdown", "-o", root],
+			[site.guide, "-f", "json,markdown", "-o", root],
 			site.env,
 		);
 		expect(several.exitCode).toBe(2);
+		// The page's source line comes first; the refusal ends stderr.
+		expect(
+			JSON.parse(several.stderr.trim().split("\n").at(-1) ?? ""),
+		).toMatchObject({
+			message: `Refusing to write through the symlink ${file}`,
+		});
 		expect(await readdir(root)).toEqual(["guide.md"]);
 		expect(await readFile(outside, "utf8")).toBe("keep");
+	} finally {
+		site.stop();
+	}
+});
+
+test("read -o stays inside the current directory unless the path is absolute", async () => {
+	const site = guideSite();
+	try {
+		const root = await tempDir("read-relative");
+		const cwd = join(root, "work");
+		await mkdir(join(root, "elsewhere"), { recursive: true });
+		await mkdir(cwd);
+		await symlink(join(root, "elsewhere"), join(cwd, "linked"));
+		for (const args of [
+			["-o", "../escape.md"],
+			["-o", "linked/guide.md"],
+			["-f", "text,json", "-o", "../out"],
+		]) {
+			const refused = await runCli([site.guide, ...args], site.env, cwd);
+			expect(refused.exitCode).toBe(2);
+			expect(JSON.parse(refused.stderr)).toMatchObject({
+				message: `Refusing to write outside the current directory: ${args.at(-1)}`,
+				error: { code: "INVALID_ARGUMENT" },
+			});
+		}
+		// Refused before anything is fetched, and nothing is written.
+		expect(site.served).toEqual([]);
+		expect((await readdir(root)).sort()).toEqual(["elsewhere", "work"]);
+		expect(await readdir(join(root, "elsewhere"))).toEqual([]);
+		// Inside it, a file's missing directories are made.
+		const written = await runCli(
+			[site.guide, "-o", "notes/guide.md"],
+			site.env,
+			cwd,
+		);
+		expect(written.exitCode).toBe(0);
+		expect(await readFile(join(cwd, "notes", "guide.md"), "utf8")).toContain(
+			"Guide documentation content",
+		);
+	} finally {
+		site.stop();
+	}
+});
+
+test("read -o refuses a directory other users can write", async () => {
+	const site = guideSite();
+	try {
+		const shared = join(await tempDir("read-shared"), "shared");
+		await mkdir(shared);
+		await chmod(shared, 0o777);
+		const file = join(shared, "guide.md");
+		const single = await runCli([site.guide, "-o", file], site.env);
+		expect(single.exitCode).toBe(2);
+		expect(JSON.parse(single.stderr)).toMatchObject({
+			message: `Refusing to write ${file} (untrusted directory: ${shared})`,
+			error: { code: "INVALID_ARGUMENT" },
+		});
+		const folder = join(shared, "out");
+		const several = await runCli(
+			[site.guide, "-f", "text,json", "-o", folder],
+			site.env,
+		);
+		expect(several.exitCode).toBe(2);
+		expect(JSON.parse(several.stderr).message).toBe(
+			`Refusing untrusted folder: ${folder} (untrusted directory: ${shared})`,
+		);
+		expect(site.served).toEqual([]);
+		expect(await readdir(shared)).toEqual([]);
+	} finally {
+		site.stop();
+	}
+});
+
+test("read -o writes a file into the home directory but never makes it the folder", async () => {
+	const site = guideSite();
+	try {
+		const home = await tempDir("read-home");
+		const env = { ...site.env, HOME: home };
+		const refused = await runCli(
+			[site.guide, "-f", "text,json", "-o", home],
+			env,
+		);
+		expect(refused.exitCode).toBe(2);
+		expect(JSON.parse(refused.stderr)).toMatchObject({
+			message: `Refusing to write into ${home}`,
+			error: { code: "INVALID_ARGUMENT" },
+		});
+		expect(site.served).toEqual([]);
+		const file = join(home, "guide.md");
+		const written = await runCli([site.guide, "-o", file], env);
+		expect(written.exitCode).toBe(0);
+		expect(JSON.parse(written.stdout).data.files).toEqual([file]);
+		// Only the file named was written there.
+		expect(
+			(await readdir(home)).filter((name) => name.startsWith("guide")),
+		).toEqual(["guide.md"]);
 	} finally {
 		site.stop();
 	}

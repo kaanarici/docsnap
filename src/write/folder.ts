@@ -1,20 +1,10 @@
-import {
-	mkdir,
-	readdir,
-	realpath,
-	rm,
-	rmdir,
-	stat,
-	writeFile,
-} from "node:fs/promises";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { mkdir, readdir, rm, rmdir, writeFile } from "node:fs/promises";
+import { basename, dirname, join, resolve } from "node:path";
 import type { OpenPageCache } from "../core/cache.ts";
 import { InputError, isNotFound } from "../core/errors.ts";
 import {
-	assertSafeRoot,
-	assertTrustedMutationPath,
+	assertOutputFolder,
 	exists,
-	realPathIsInside,
 	resolveSafeRelativePath,
 } from "../core/fs-safety.ts";
 import { shortHash } from "../core/hash.ts";
@@ -104,27 +94,10 @@ export async function writeFolder(
 	}
 }
 
-// The folder must be one DocSnap may write: inside the current directory
-// unless named absolutely, a directory, owned by a trusted user, and empty
-// or DocSnap's own.
+// The folder must be one DocSnap may write output into, and empty or
+// DocSnap's own.
 async function checkFolder(dir: string, root: string) {
-	assertSafeRoot(root, `Refusing to write into ${dir}`);
-	// A relative folder is meant to be here; one that climbs out of the
-	// current directory is a mistake. Absolute paths are explicit.
-	if (
-		!isAbsolute(dir) &&
-		!(await realPathIsInside(await realpath(process.cwd()), root))
-	)
-		throw new InputError(
-			`Refusing to write outside the current directory: ${dir}`,
-			"Pass an absolute path to write the folder elsewhere.",
-		);
-	if (!(await isDirectoryOrMissing(root)))
-		throw new InputError(
-			`Output path is not a directory: ${dir}`,
-			"Choose a directory path with -o.",
-		);
-	await assertTrustedMutationPath(root, `Refusing untrusted folder: ${dir}`);
+	await assertOutputFolder(dir);
 	// A first run's interrupted commit leaves pages before its index; its
 	// journal still makes the folder DocSnap's.
 	if (
@@ -411,15 +384,6 @@ async function writeStaged(
 	if (!target) throw new Error(`Refusing to write outside the folder: ${file}`);
 	await mkdir(dirname(target), { recursive: true });
 	await writeFile(target, content);
-}
-
-async function isDirectoryOrMissing(root: string) {
-	try {
-		return (await stat(root)).isDirectory();
-	} catch (error) {
-		if (isNotFound(error)) return true;
-		throw error;
-	}
 }
 
 // Anything but DocSnap's own state and Finder's metadata.

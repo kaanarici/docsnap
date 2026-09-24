@@ -1,9 +1,14 @@
 import { randomUUID } from "node:crypto";
-import { lstat, mkdir, rename, unlink, writeFile } from "node:fs/promises";
+import { mkdir, rename, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join } from "node:path";
 import type { ReadFlags } from "../../command/args.ts";
 import { InputError } from "../../core/errors.ts";
-import type { ReadFailure } from "../../core/types.ts";
+import {
+	assertOutputFile,
+	assertOutputFolder,
+	assertReplaceableFile,
+} from "../../core/fs-safety.ts";
+import type { Page, ReadFailure } from "../../core/types.ts";
 import { captureUnavailable, pageWarnings } from "../../read/page.ts";
 import { read } from "../../read/read.ts";
 import {
@@ -26,7 +31,7 @@ export async function runRead(
 	const formats: [Format, ...Format[]] = hasItems(wanted)
 		? wanted
 		: ["markdown"];
-	checkOutput(formats, out, options.render);
+	const output = await checkOutput(formats, out, options.render);
 	const result = await read(url, {
 		...options,
 		signal,
@@ -37,7 +42,7 @@ export async function runRead(
 	signal.throwIfAborted();
 	if (!result.ok) {
 		// Asked for JSON on stdout, the failure is the output.
-		if (!out && formats.length === 1 && formats[0] === "json") {
+		if (!output && formats.length === 1 && formats[0] === "json") {
 			process.stdout.write(`${JSON.stringify(pageJson(result))}\n`);
 			process.exitCode = 1;
 			return;
@@ -64,7 +69,7 @@ export async function runRead(
 			...(result.selection ? { selection: result.selection } : {}),
 		})}\n`,
 	);
-	if (!out) {
+	if (!output) {
 		const [format] = formats;
 		const content = formatPage(result, format);
 		if (content === undefined)
@@ -78,25 +83,7 @@ export async function runRead(
 		process.stdout.write(content);
 		return;
 	}
-	const single = formats.length === 1 && extname(out) !== "";
-	if (!single) await mkdir(out, { recursive: true });
-	const outputs = formats.flatMap((format) => {
-		const content = formatPage(result, format);
-		if (content === undefined) return [];
-		const file = single
-			? out
-			: join(out, `${pageName(result.finalUrl)}${formatExtensions[format]}`);
-		return [{ file, content }];
-	});
-	// Every path is checked before any is written.
-	for (const { file } of outputs)
-		if ((await lstat(file).catch(() => undefined))?.isSymbolicLink())
-			throw new InputError(
-				`Refusing to write through the symlink ${file}`,
-				"Pass -o a path that is not a symlink.",
-			);
-	for (const { file, content } of outputs) await replaceFile(file, content);
-	const written = outputs.map(({ file }) => file);
+	const written = await writeOutput(output, result, formats);
 	succeed(
 		{
 			message: `Wrote ${written.length} file${written.length === 1 ? "" : "s"}.`,
@@ -104,6 +91,31 @@ export async function runRead(
 		},
 		{ url: result.finalUrl, files: written },
 	);
+}
+
+// Where -o writes: into dir, as the one file -o names, or as a file per
+// format named after the page.
+type Output = { dir: string; file?: string };
+
+// Writes each format the page has. Every file is checked before any is
+// written. Returns the files written.
+async function writeOutput(
+	output: Output,
+	page: Page,
+	formats: readonly Format[],
+): Promise<string[]> {
+	const files = formats.flatMap((format) => {
+		const content = formatPage(page, format);
+		if (content === undefined) return [];
+		const file =
+			output.file ??
+			join(output.dir, `${pageName(page.finalUrl)}${formatExtensions[format]}`);
+		return [{ file, content }];
+	});
+	for (const { file } of files) await assertReplaceableFile(file);
+	if (files.length) await mkdir(output.dir, { recursive: true });
+	for (const { file, content } of files) await replaceFile(file, content);
+	return files.map(({ file }) => file);
 }
 
 // Writes a file through a temporary one beside it, renamed into place, so
@@ -119,12 +131,15 @@ async function replaceFile(file: string, content: string | Uint8Array) {
 	}
 }
 
-// Output a read cannot produce fails before anything is fetched.
-function checkOutput(
+// Output a read cannot produce, or a path it may not write, fails before
+// anything is fetched. One format and a path with an extension name a
+// file; anything else names a directory, held to a crawl folder's rules.
+// Returns where -o writes.
+async function checkOutput(
 	formats: readonly Format[],
 	out: string | undefined,
 	render: ReadFlags["render"],
-) {
+): Promise<Output | undefined> {
 	const capture = formats.find(isCaptureFormat);
 	if (!out && formats.length > 1)
 		throw new InputError(
@@ -138,6 +153,13 @@ function checkOutput(
 			"Screenshots and PDFs need local Chrome; --render never forbids it",
 			"Drop --render never.",
 		);
+	if (!out) return undefined;
+	if (formats.length === 1 && extname(out) !== "") {
+		await assertOutputFile(out);
+		return { dir: dirname(out), file: out };
+	}
+	await assertOutputFolder(out);
+	return { dir: out };
 }
 
 function failRead(result: ReadFailure, flags: ReadFlags) {

@@ -10,7 +10,7 @@ import {
 	relative,
 	resolve,
 } from "node:path";
-import { errorCode, isNotFound } from "./errors.ts";
+import { errorCode, InputError, isNotFound } from "./errors.ts";
 
 const protectedHomeDirs = new Set([
 	"Applications",
@@ -192,6 +192,81 @@ function throwIfLink(error: unknown, refusal: string) {
 		throw new Error(`${refusal}: it is a symlink`);
 }
 
+// A folder DocSnap writes output into, as the user named it: not the file
+// system root, the home directory or a standard folder in it, or a
+// temporary root; inside the current directory unless named absolutely; a
+// directory, if anything is there; and one no other user can change, below
+// directories no other user can change.
+export async function assertOutputFolder(dir: string): Promise<void> {
+	const root = resolve(dir);
+	assertSafeRoot(root, `Refusing to write into ${dir}`);
+	await assertInsideCurrentDirectory(dir, root);
+	if (!(await isDirectoryOrMissing(root)))
+		throw new InputError(
+			`Output path is not a directory: ${dir}`,
+			"Choose a directory path with -o.",
+		);
+	await assertTrustedMutationPath(root, `Refusing untrusted folder: ${dir}`);
+}
+
+// A file DocSnap writes output to, as the user named it: inside the current
+// directory unless named absolutely, one it may replace, and in a
+// directory that passes the folder's trust check. The folder's rules for
+// roots do not apply: a file named in the home directory is meant to be
+// there.
+export async function assertOutputFile(file: string): Promise<void> {
+	const dir = dirname(resolve(file));
+	await assertInsideCurrentDirectory(file, dir);
+	await assertReplaceableFile(file);
+	await assertTrustedMutationPath(dir, `Refusing to write ${file}`);
+}
+
+// What an output file may replace: nothing, or a file. A symlink is never
+// written through or replaced, nor is a directory or a device.
+export async function assertReplaceableFile(file: string): Promise<void> {
+	const found = await lstat(file).catch((error: unknown) => {
+		if (isNotFound(error)) return undefined;
+		throw error;
+	});
+	if (found?.isSymbolicLink())
+		throw new InputError(
+			`Refusing to write through the symlink ${file}`,
+			"Pass -o a path that is not a symlink.",
+		);
+	if (found && !found.isFile())
+		throw new InputError(
+			`Output path is not a file: ${file}`,
+			"Pass -o a file path.",
+		);
+}
+
+// A relative output path is meant to be here: one that climbs out of the
+// current directory, by .. or through a symlink, is a mistake. Absolute
+// paths are explicit.
+async function assertInsideCurrentDirectory(path: string, resolved: string) {
+	if (
+		isAbsolute(path) ||
+		(await realPathIsInside(await realpath(process.cwd()), resolved))
+	)
+		return;
+	throw new InputError(
+		`Refusing to write outside the current directory: ${path}`,
+		"Pass an absolute path to write elsewhere.",
+	);
+}
+
+async function isDirectoryOrMissing(path: string) {
+	try {
+		return (await stat(path)).isDirectory();
+	} catch (error) {
+		if (isNotFound(error)) return true;
+		throw error;
+	}
+}
+
+const untrustedNext =
+	"Pass -o a path in a directory you own that no one else can write, such as one under your home directory.";
+
 export async function assertTrustedMutationPath(
 	dir: string,
 	message: string,
@@ -220,7 +295,10 @@ async function assertTrustedAncestors(
 		(ownsRoot && (root.uid !== uid || (root.mode & 0o022) !== 0)) ||
 		(!ownsRoot && (root.mode & 0o022) !== 0 && (root.mode & 0o1000) === 0)
 	) {
-		throw new Error(`${message} (untrusted directory: ${path})`);
+		throw new InputError(
+			`${message} (untrusted directory: ${path})`,
+			untrustedNext,
+		);
 	}
 	let child = resolve(path);
 	for (
@@ -230,13 +308,17 @@ async function assertTrustedAncestors(
 	) {
 		const info = await stat(parent);
 		if (!info.isDirectory() || (info.uid !== uid && info.uid !== 0)) {
-			throw new Error(`${message} (untrusted directory: ${parent})`);
+			throw new InputError(
+				`${message} (untrusted directory: ${parent})`,
+				untrustedNext,
+			);
 		}
 		if ((info.mode & 0o022) !== 0) {
 			const entry = await lstat(child);
 			if ((info.mode & 0o1000) === 0 || entry.uid !== uid) {
-				throw new Error(
+				throw new InputError(
 					`${message} (group- or world-writable directory: ${parent})`,
+					untrustedNext,
 				);
 			}
 		}
@@ -262,7 +344,10 @@ function isWindowsAbsolute(path: string): boolean {
 export function assertSafeRoot(dir: string, message: string): void {
 	const resolved = resolve(dir);
 	if (isUnsafeRoot(resolved) || isUnsafeRoot(realRoot(resolved))) {
-		throw new Error(message);
+		throw new InputError(
+			message,
+			"Pass -o a directory of its own, such as a new one in the current directory.",
+		);
 	}
 }
 
