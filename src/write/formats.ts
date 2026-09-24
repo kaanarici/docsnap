@@ -1,4 +1,12 @@
-import type { Page, ReadFailure, ReadResult } from "../core/types.ts";
+import {
+	type CaptureKind,
+	captureKinds,
+	type Page,
+	type PdfCapture,
+	type ReadFailure,
+	type ReadResult,
+	type ScreenshotCapture,
+} from "../core/types.ts";
 
 // What a page can be written as. Screenshots and PDFs need local Chrome;
 // raw is the fetched source: text, or a document's or image's bytes.
@@ -32,17 +40,17 @@ export const formatExtensions: Record<Format, string> = {
 	pdf: ".pdf",
 };
 
-export const binaryFormats: ReadonlySet<Format> = new Set([
-	"screenshot",
-	"pdf",
-]);
-
 export function isFormat(value: string): value is Format {
 	return formats.some((format) => format === value);
 }
 
+// The formats local Chrome captures of the rendered page, as bytes.
+export function isCaptureFormat(format: Format): format is CaptureKind {
+	return captureKinds.some((kind) => kind === format);
+}
+
 // A page in one format, or undefined when the page lacks it (no tables,
-// no screenshot requested).
+// no screenshot taken).
 export function formatPage(
 	page: Page,
 	format: Format,
@@ -71,9 +79,10 @@ export function formatPage(
 		case "raw":
 			return page.raw;
 		case "screenshot":
-			return page.screenshot;
-		case "pdf":
-			return page.pdf;
+		case "pdf": {
+			const capture = page[format];
+			return capture?.ok ? capture.bytes : undefined;
+		}
 	}
 }
 
@@ -81,13 +90,18 @@ export function formatPage(
 // whose sizes it gives instead, plus its tables.
 export type PageJson =
 	| ReadFailure
-	| (Omit<Page, "screenshot" | "pdf" | "raw"> & {
+	| (Omit<Page, "raw" | CaptureKind> & {
 			tables?: string[][][];
 			raw?: string;
 			rawBytes?: number;
-			screenshotBytes?: number;
-			pdfBytes?: number;
+			screenshot?: SizedCapture<ScreenshotCapture>;
+			pdf?: SizedCapture<PdfCapture>;
 	  });
+
+// A capture as JSON gives it: the number of its bytes in their place.
+type SizedCapture<Capture> = Capture extends { bytes: Uint8Array }
+	? Omit<Capture, "bytes"> & { bytes: number }
+	: Capture;
 
 export function pageJson(result: ReadResult): PageJson {
 	if (!result.ok) return { ...result };
@@ -101,9 +115,19 @@ export function pageJson(result: ReadResult): PageJson {
 			: raw
 				? { rawBytes: raw.byteLength }
 				: {}),
-		...(screenshot ? { screenshotBytes: screenshot.byteLength } : {}),
-		...(pdf ? { pdfBytes: pdf.byteLength } : {}),
+		...(screenshot ? { screenshot: sized(screenshot) } : {}),
+		...(pdf ? { pdf: sized(pdf) } : {}),
 	};
+}
+
+// A PDF is also a screenshot to the type checker, whose truncated it never
+// has, so the PDF's signature comes first.
+function sized(capture: PdfCapture): SizedCapture<PdfCapture>;
+function sized(capture: ScreenshotCapture): SizedCapture<ScreenshotCapture>;
+function sized(capture: ScreenshotCapture | PdfCapture) {
+	if (!capture.ok) return capture;
+	const { bytes, ...rest } = capture;
+	return { ...rest, bytes: bytes.byteLength };
 }
 
 // Every GFM table in the Markdown as rows of plain-text cells.
@@ -245,13 +269,29 @@ function lines(values: readonly string[]) {
 
 function csv(rows: string[][]): string {
 	return rows
-		.map((row) =>
-			row
-				.map((value) =>
-					/[",\n\r]/.test(value) ? `"${value.replaceAll('"', '""')}"` : value,
-				)
-				.join(","),
-		)
+		.map((row) => row.map(csvCell).join(","))
 		.join("\n")
 		.concat("\n");
 }
+
+// A cell a spreadsheet would run as a formula gets a leading ', which makes
+// it text.
+function csvCell(value: string) {
+	const cell = isFormula(value) ? `'${value}` : value;
+	return /[",\n\r]/.test(cell) ? `"${cell.replaceAll('"', '""')}"` : cell;
+}
+
+// After OWASP's advice on CSV injection: a cell that starts with = or @
+// (or their full-width forms), a tab, a carriage return, or a line feed is
+// a formula, and so is one that starts with a sign, unless the whole cell
+// is a number or a phone number, or the sign alone. A sign and a digit are
+// not enough: -1+HYPERLINK(...) is a formula too.
+function isFormula(cell: string) {
+	return (
+		/^[=@\t\r\n＝＠]/.test(cell) ||
+		(/^[+\-＋－][\s\S]/.test(cell) && !signedNumber.test(cell))
+	);
+}
+
+// -5, -0.5, -.5, -1,234.5, -1 234,5, -2.5e-3, -5%, +1 (555) 010-0199.
+const signedNumber = /^[+-]\.?\d[\d .,()\u00a0\u202f-]*(?:e[+-]?\d+)?%?$/i;

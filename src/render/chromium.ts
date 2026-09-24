@@ -2,7 +2,12 @@ import { errorMessage } from "../core/errors.ts";
 import { hashContent } from "../core/hash.ts";
 import { artifactUrl } from "../core/identity.ts";
 import { awaitWithSignal } from "../core/parallel.ts";
-import type { FetchResult, FetchSuccess, Settings } from "../core/types.ts";
+import type {
+	Captures,
+	FetchResult,
+	FetchSuccess,
+	Settings,
+} from "../core/types.ts";
 import { failureKind } from "../fetch/result.ts";
 import { validatePublicHttpUrl } from "../security/url.ts";
 import {
@@ -22,12 +27,7 @@ import {
 	systemClock,
 } from "./run.ts";
 import { reveal, settle } from "./settle.ts";
-import {
-	type CaptureRequest,
-	capture,
-	type RenderCapture,
-	serialize,
-} from "./snapshot.ts";
+import { type CaptureRequest, capture, serialize } from "./snapshot.ts";
 
 export type ChromiumRenderMetrics = { renderMs: number } & RenderReport;
 
@@ -35,7 +35,7 @@ export type ChromiumRenderResult =
 	| {
 			ok: true;
 			result: FetchResult;
-			capture?: RenderCapture;
+			captures?: Captures;
 			metrics: ChromiumRenderMetrics;
 	  }
 	| {
@@ -210,7 +210,7 @@ async function readLoadedPage(
 	run: Run,
 	options: RenderOptions,
 	config: Settings,
-): Promise<{ result: FetchResult; capture?: RenderCapture }> {
+): Promise<{ result: FetchResult; captures?: Captures }> {
 	const closedHosts = await settle(tab, run, config.timeoutMs);
 	await reveal(tab, run);
 	const page = await serialize(tab, run, closedHosts, config.maxBytes);
@@ -233,7 +233,7 @@ async function readLoadedPage(
 		run.relay.document,
 	);
 	if (!options.capture) return { result };
-	return { result, capture: await capture(tab, options.capture, run.signal) };
+	return { result, captures: await capture(tab, options.capture, run.signal) };
 }
 
 // The shell as Chrome rendered it: its HTML, where it ended, and the

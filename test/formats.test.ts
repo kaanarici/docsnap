@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { ReadFailure } from "../src/core/types.ts";
+import type { Page, ReadFailure } from "../src/core/types.ts";
 import {
 	formatExtensions,
 	formatPage,
@@ -174,6 +174,46 @@ describe("formats", () => {
 		expect(formatPage(two, "csv")).toBe("A\n1\n\nB,C\n2,3\n");
 	});
 
+	test("csv gives a spreadsheet no formula to run, but keeps numbers as numbers", () => {
+		const cells: Array<[markdown: string, csv: string]> = [
+			["=1+2", "'=1+2"],
+			["@SUM(A1)", "'@SUM(A1)"],
+			["+cmd", "'+cmd"],
+			["-cmd", "'-cmd"],
+			["--timeout", "'--timeout"],
+			// A sign and a digit can still open a formula.
+			["-2+3+cmd\\|' /C calc'!A0", "'-2+3+cmd|' /C calc'!A0"],
+			[
+				'-1+HYPERLINK("https://evil.example/", "x")',
+				`"'-1+HYPERLINK(""https://evil.example/"", ""x"")"`,
+			],
+			// Full-width forms, which some locales run too.
+			["＝1+1", "'＝1+1"],
+			["＠SUM(A1)", "'＠SUM(A1)"],
+			["－cmd", "'－cmd"],
+			["-5", "-5"],
+			["-0.5", "-0.5"],
+			["-.5", "-.5"],
+			["-1,234.5", '"-1,234.5"'],
+			["-1\u00a0234,5", '"-1\u00a0234,5"'],
+			["-2.5e-3", "-2.5e-3"],
+			["-5%", "-5%"],
+			["+1 555 010 0199", "+1 555 010 0199"],
+			["+1 (555) 010-0199", "+1 (555) 010-0199"],
+			["-", "-"],
+			["Plain text", "Plain text"],
+		];
+		const table = testPage(
+			undefined,
+			["| Cell |", "| --- |", ...cells.map(([cell]) => `| ${cell} |`)].join(
+				"\n",
+			),
+		);
+		expect(formatPage(table, "csv")).toBe(
+			["Cell", ...cells.map(([, csv]) => csv), ""].join("\n"),
+		);
+	});
+
 	test("a page without tables, raw source, or captures has no such output", () => {
 		const bare = testPage();
 		for (const format of ["tables", "csv", "raw", "screenshot", "pdf"] as const)
@@ -193,27 +233,42 @@ describe("formats", () => {
 	});
 
 	test("raw and captures pass through the bytes read returned", () => {
-		const screenshot = new Uint8Array([137, 80, 78, 71]);
+		const png = new Uint8Array([137, 80, 78, 71]);
 		const pdf = new Uint8Array([37, 80, 68, 70]);
-		const captured = { ...page, raw: "<main>source</main>", screenshot, pdf };
+		const captured: Page = {
+			...page,
+			raw: "<main>source</main>",
+			screenshot: { ok: true, bytes: png },
+			pdf: { ok: true, bytes: pdf },
+		};
 		expect(formatPage(captured, "raw")).toBe("<main>source</main>");
-		expect(formatPage(captured, "screenshot")).toBe(screenshot);
+		expect(formatPage(captured, "screenshot")).toBe(png);
 		expect(formatPage(captured, "pdf")).toBe(pdf);
+		// A capture that could not be taken has no output.
+		const missing = { ok: false, error: "Chrome unavailable" } as const;
+		expect(
+			formatPage({ ...page, screenshot: missing }, "screenshot"),
+		).toBeUndefined();
 	});
 
-	test("json is the whole page with its tables but not its capture bytes", () => {
-		const screenshot = new Uint8Array(12);
-		const json = pageJson({ ...page, screenshot });
+	test("json is the whole page with its tables, and its captures' sizes for their bytes", () => {
+		const cut = { height: 16_384, pageHeight: 20_000 };
+		const json = pageJson({
+			...page,
+			screenshot: { ok: true, bytes: new Uint8Array(12), truncated: cut },
+			pdf: { ok: false, error: "Chrome unavailable" },
+		});
+		// Nothing in it is bytes, so it reads back as it was written.
+		expect(JSON.parse(JSON.stringify(json))).toEqual(json);
 		expect(json).toMatchObject({
 			ok: true,
 			url: page.url,
 			markdown,
 			contentTrust: "unverified_web",
 			tables: [expect.any(Array)],
-			screenshotBytes: 12,
+			screenshot: { ok: true, bytes: 12, truncated: cut },
+			pdf: { ok: false, error: "Chrome unavailable" },
 		});
-		expect(json).not.toHaveProperty("screenshot");
-		expect(json).not.toHaveProperty("pdfBytes");
 		expect(JSON.parse(String(formatPage(page, "json")))).toEqual(
 			JSON.parse(JSON.stringify(pageJson(page))),
 		);

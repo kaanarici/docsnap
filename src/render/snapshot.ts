@@ -1,5 +1,13 @@
 import { z } from "zod";
+import { errorMessage } from "../core/errors.ts";
 import { type JsonObject, parseWith } from "../core/json.ts";
+import type {
+	CaptureFailure,
+	CaptureKind,
+	Captures,
+	PdfCapture,
+	ScreenshotCapture,
+} from "../core/types.ts";
 import { type Tab, viewport } from "./browser.ts";
 import { attachEmbedded } from "./embedded.ts";
 import { renderedPageExpression, renderedPageSchema } from "./page.ts";
@@ -14,15 +22,8 @@ const layoutResult = z.object({
 	cssContentSize: z.object({ width: z.number(), height: z.number() }),
 });
 
-export type CaptureRequest = { screenshot?: boolean; pdf?: boolean };
-
-// PNG and PDF bytes of the rendered page, and what limited them.
-export type RenderCapture = {
-	screenshot?: Uint8Array;
-	// Set when the screenshot stops at the height cap.
-	screenshotTruncated?: { height: number; pageHeight: number };
-	pdf?: Uint8Array;
-};
+// The captures a render is asked for.
+export type CaptureRequest = Partial<Record<CaptureKind, boolean>>;
 
 // The page's HTML. What the page's own world cannot reach (cross-origin
 // frames, closed shadow roots) is attached in an isolated world first;
@@ -59,59 +60,89 @@ export async function serialize(
 	return parseWith(renderedPageSchema, await tab.evaluate(expression, signal));
 }
 
+// Each capture asked for: its bytes, or why Chrome gave none. One capture
+// failing leaves the others, and the render, as they are.
 export async function capture(
 	tab: Tab,
 	wanted: CaptureRequest,
 	signal: AbortSignal,
-): Promise<RenderCapture> {
-	const capture: RenderCapture = {};
-	if (wanted.screenshot) {
-		const size = parseWith(
-			layoutResult,
-			await tab.send("Page.getLayoutMetrics", {}, signal),
-		)?.cssContentSize;
-		// The whole page at the viewport's width; wider content keeps its
-		// width, up to the cap.
-		const width = Math.min(
-			maxCaptureWidth,
-			Math.max(viewport.width, Math.ceil(size?.width ?? 0)),
-		);
-		const pageHeight = Math.ceil(size?.height || viewport.height);
-		const height = Math.min(maxCaptureHeight, pageHeight);
-		const shot = decoded(
-			await tab.send(
-				"Page.captureScreenshot",
-				{
-					format: "png",
-					captureBeyondViewport: true,
-					clip: { x: 0, y: 0, width, height, scale: 1 },
-				},
-				signal,
-			),
-		);
-		if (shot) capture.screenshot = shot;
-		if (pageHeight > height)
-			capture.screenshotTruncated = { height, pageHeight };
-	}
-	if (wanted.pdf) {
-		const pdf = decoded(
-			await tab.send(
-				"Page.printToPDF",
-				{
-					printBackground: true,
-					generateTaggedPDF: true,
-					generateDocumentOutline: true,
-				},
-				signal,
-			),
-		);
-		if (pdf) capture.pdf = pdf;
-	}
-	return capture;
+): Promise<Captures> {
+	const captures: Captures = {};
+	if (wanted.screenshot)
+		captures.screenshot = await taken(signal, () => screenshot(tab, signal));
+	if (wanted.pdf)
+		captures.pdf = await taken(signal, () => printed(tab, signal));
+	return captures;
 }
 
-// The base64 data a capture command answers with.
+// The whole page at the viewport's width; wider content keeps its width,
+// and a taller page its top, up to the cap.
+async function screenshot(
+	tab: Tab,
+	signal: AbortSignal,
+): Promise<ScreenshotCapture> {
+	const size = parseWith(
+		layoutResult,
+		await tab.send("Page.getLayoutMetrics", {}, signal),
+	)?.cssContentSize;
+	const width = Math.min(
+		maxCaptureWidth,
+		Math.max(viewport.width, Math.ceil(size?.width ?? 0)),
+	);
+	const pageHeight = Math.ceil(size?.height || viewport.height);
+	const height = Math.min(maxCaptureHeight, pageHeight);
+	const bytes = decoded(
+		await tab.send(
+			"Page.captureScreenshot",
+			{
+				format: "png",
+				captureBeyondViewport: true,
+				clip: { x: 0, y: 0, width, height, scale: 1 },
+			},
+			signal,
+		),
+	);
+	if (!bytes) return { ok: false, error: "Chrome returned no image" };
+	return pageHeight > height
+		? { ok: true, bytes, truncated: { height, pageHeight } }
+		: { ok: true, bytes };
+}
+
+async function printed(tab: Tab, signal: AbortSignal): Promise<PdfCapture> {
+	const bytes = decoded(
+		await tab.send(
+			"Page.printToPDF",
+			{
+				printBackground: true,
+				generateTaggedPDF: true,
+				generateDocumentOutline: true,
+			},
+			signal,
+		),
+	);
+	return bytes
+		? { ok: true, bytes }
+		: { ok: false, error: "Chrome returned no PDF" };
+}
+
+// A capture, or what stopped Chrome taking it. A render that ran out of
+// time fails whole, as it would anywhere else.
+async function taken<Capture>(
+	signal: AbortSignal,
+	take: () => Promise<Capture>,
+): Promise<Capture | CaptureFailure> {
+	try {
+		return await take();
+	} catch (error) {
+		if (signal.aborted) throw error;
+		return { ok: false, error: errorMessage(error) };
+	}
+}
+
+// The bytes of the base64 data a capture command answers with, if any.
 function decoded(response: JsonObject) {
 	const data = response["data"];
-	return typeof data === "string" ? Buffer.from(data, "base64") : undefined;
+	if (typeof data !== "string") return undefined;
+	const bytes = Buffer.from(data, "base64");
+	return bytes.length ? bytes : undefined;
 }

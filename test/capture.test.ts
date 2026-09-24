@@ -1,12 +1,18 @@
 import { expect, test } from "bun:test";
 import type { JsonObject } from "../src/core/json.ts";
-import type { Settings } from "../src/core/types.ts";
+import type {
+	CaptureFailure,
+	PdfCapture,
+	ScreenshotCapture,
+	Settings,
+} from "../src/core/types.ts";
 import { inspect } from "../src/read/inspect.ts";
 import { pageWarnings, toPage } from "../src/read/page.ts";
 import {
 	closeChromeSession,
 	createChromeSession,
 } from "../src/render/session.ts";
+import type { CaptureRequest } from "../src/render/snapshot.ts";
 import { FakeView, fakeRenderer, rendering } from "./fake-view.ts";
 import { okFetch } from "./fixtures.ts";
 
@@ -15,14 +21,48 @@ const html = `<html><body><main><h1>Guide</h1><p>${"Readable guide text. ".repea
 const bytes = (text: string) => ({
 	data: Buffer.from(text).toString("base64"),
 });
-const decoded = (value: Uint8Array | undefined) =>
-	value && new TextDecoder().decode(value);
 
 const tallPage: Record<string, JsonObject> = {
 	"Page.getLayoutMetrics": { cssContentSize: { width: 900, height: 20_000 } },
 	"Page.captureScreenshot": bytes("png bytes"),
 	"Page.printToPDF": bytes("pdf bytes"),
 };
+const png: ScreenshotCapture = {
+	ok: true,
+	bytes: Buffer.from("png bytes"),
+	truncated: { height: 16_384, pageHeight: 20_000 },
+};
+const pdf: PdfCapture = { ok: true, bytes: Buffer.from("pdf bytes") };
+
+// A browser that renders pages but cannot print them.
+class NoPrinter extends FakeView {
+	override async cdp(method: string, params: JsonObject = {}) {
+		if (method === "Page.printToPDF") throw new Error("Printing failed");
+		return super.cdp(method, params);
+	}
+}
+
+// Reads the guide, as read() does, with the captures asked for.
+async function readGuide(
+	view: FakeView | undefined,
+	capture: CaptureRequest,
+	settings: Settings = { ...rendering(), render: "auto" },
+) {
+	const chrome = createChromeSession(10_000);
+	if (view) chrome.browser = fakeRenderer(view, settings);
+	else chrome.unavailable = "no Chrome here";
+	try {
+		const inspection = await inspect(
+			{ url, source: "seed", wasSeed: true, fetched: okFetch(url, html) },
+			settings,
+			{ chrome, capture },
+		);
+		if (!inspection.record.ok) throw new Error(inspection.record.error);
+		return { inspection, page: toPage(inspection.record, inspection) };
+	} finally {
+		await closeChromeSession(chrome);
+	}
+}
 
 test("screenshots the whole page at the viewport width, clipped past the cap", async () => {
 	const view = new FakeView(url, tallPage);
@@ -33,11 +73,7 @@ test("screenshots the whole page at the viewport width, clipped past the cap", a
 			capture: { screenshot: true },
 		});
 		if (!result.ok) throw new Error(result.error);
-		expect(decoded(result.capture?.screenshot)).toBe("png bytes");
-		expect(result.capture?.screenshotTruncated).toEqual({
-			height: 16384,
-			pageHeight: 20000,
-		});
+		expect(result.captures).toEqual({ screenshot: png });
 		const methods = view.calls.map((call) => call.method);
 		expect(
 			view.calls.find((call) => call.method === "Page.captureScreenshot")
@@ -62,8 +98,7 @@ test("prints a tagged PDF with an outline and backgrounds", async () => {
 			capture: { pdf: true },
 		});
 		if (!result.ok) throw new Error(result.error);
-		expect(decoded(result.capture?.pdf)).toBe("pdf bytes");
-		expect(result.capture?.screenshotTruncated).toBeUndefined();
+		expect(result.captures).toEqual({ pdf });
 		expect(
 			view.calls.find((call) => call.method === "Page.printToPDF")?.params,
 		).toEqual({
@@ -79,48 +114,111 @@ test("prints a tagged PDF with an outline and backgrounds", async () => {
 	}
 });
 
-test("a read renders a readable page for its captures and keeps them", async () => {
-	const settings: Settings = { ...rendering(), render: "auto" };
-	const chrome = createChromeSession(10_000);
-	chrome.browser = fakeRenderer(new FakeView(url, tallPage), settings);
+test("a capture Chrome cannot take says why, and leaves the render and the other capture", async () => {
+	const renderer = fakeRenderer(new NoPrinter(url, tallPage), rendering());
 	try {
-		const inspection = await inspect(
-			{ url, source: "seed", wasSeed: true, fetched: okFetch(url, html) },
-			settings,
-			{ chrome, capture: { screenshot: true, pdf: true } },
-		);
-		if (!inspection.record.ok) throw new Error(inspection.record.error);
-		const page = toPage(inspection.record, inspection);
-		expect(decoded(page.screenshot)).toBe("png bytes");
-		expect(decoded(page.pdf)).toBe("pdf bytes");
-		// The capture's limits are the page's too.
-		expect(page.screenshotTruncated).toEqual({
-			height: 16384,
-			pageHeight: 20000,
+		const result = await renderer.renderPage(okFetch(url, html), {
+			explicitSeed: true,
+			capture: { screenshot: true, pdf: true },
 		});
-		expect(pageWarnings(page)).toEqual([
-			"Screenshot shows the top 16384 of 20000 CSS pixels",
-		]);
+		if (!result.ok) throw new Error(result.error);
+		expect(result.result.body).toContain("Rendered docs");
+		expect(result.captures).toEqual({
+			screenshot: png,
+			pdf: { ok: false, error: "Printing failed" },
+		});
 	} finally {
-		await closeChromeSession(chrome);
+		await renderer.close();
 	}
+});
+
+test("a read renders a readable page for its captures and keeps them", async () => {
+	const { page } = await readGuide(new FakeView(url, tallPage), {
+		screenshot: true,
+		pdf: true,
+	});
+	expect(page.byteSource).toBe("chrome");
+	expect(page.screenshot).toEqual(png);
+	expect(page.pdf).toEqual(pdf);
+	// The capture's limits are the page's too.
+	expect(pageWarnings(page)).toEqual([
+		"Screenshot shows the top 16384 of 20000 CSS pixels",
+	]);
 });
 
 test("a screenshot is a request for Chrome, whatever the render mode", async () => {
 	// Reading never goes through Chrome here; the capture still does.
 	const settings: Settings = { ...rendering(), render: "never" };
-	const chrome = createChromeSession(10_000);
-	chrome.browser = fakeRenderer(new FakeView(url, tallPage), settings);
-	try {
-		const inspection = await inspect(
-			{ url, source: "seed", wasSeed: true, fetched: okFetch(url, html) },
-			settings,
-			{ chrome, capture: { screenshot: true } },
-		);
-		expect(decoded(inspection.capture?.screenshot)).toBe("png bytes");
-	} finally {
-		await closeChromeSession(chrome);
-	}
+	const { inspection } = await readGuide(
+		new FakeView(url, tallPage),
+		{ screenshot: true },
+		settings,
+	);
+	expect(inspection.captures).toEqual({ screenshot: png });
+});
+
+test("a capture Chrome answers without bytes is missing, and says so", async () => {
+	const { page } = await readGuide(
+		new FakeView(url, {
+			...tallPage,
+			"Page.captureScreenshot": {},
+			"Page.printToPDF": { data: "" },
+		}),
+		{ screenshot: true, pdf: true },
+	);
+	expect(page.screenshot).toEqual({
+		ok: false,
+		error: "Chrome returned no image",
+	});
+	expect(page.pdf).toEqual({ ok: false, error: "Chrome returned no PDF" });
+	expect(pageWarnings(page)).toEqual([
+		"Screenshot unavailable: Chrome returned no image",
+		"PDF unavailable: Chrome returned no PDF",
+	]);
+});
+
+test("a capture holds its bytes or why it is missing, never both", () => {
+	const cut = {
+		ok: true as const,
+		bytes: new Uint8Array(1),
+		truncated: { height: 1, pageHeight: 2 },
+	};
+	const failed = {
+		ok: false as const,
+		error: "Chrome unavailable",
+		bytes: new Uint8Array(1),
+	};
+	// The type checker holds this, for values as well as literals.
+	// @ts-expect-error A PDF is never cut short.
+	const printed: PdfCapture = cut;
+	// @ts-expect-error A capture that is missing has no bytes.
+	const shot: ScreenshotCapture = failed;
+	expect([printed, shot]).toHaveLength(2);
+});
+
+test("each capture a failed or impossible render cannot take says why", async () => {
+	const failed = await readGuide(new FakeView(), {
+		screenshot: true,
+		pdf: true,
+	});
+	// The page is read without Chrome.
+	expect(failed.page.byteSource).not.toBe("chrome");
+	const renderFailed: CaptureFailure = {
+		ok: false,
+		error: "Chrome render failed: render unavailable",
+	};
+	expect(failed.page.screenshot).toEqual(renderFailed);
+	expect(failed.page.pdf).toEqual(renderFailed);
+	expect(pageWarnings(failed.page)).toEqual([
+		"Screenshot unavailable: Chrome render failed: render unavailable",
+		"PDF unavailable: Chrome render failed: render unavailable",
+	]);
+	const unavailable = await readGuide(undefined, { pdf: true });
+	expect(unavailable.page.pdf).toEqual({
+		ok: false,
+		error: "Chrome unavailable: no Chrome here",
+	});
+	expect(unavailable.page).not.toHaveProperty("screenshot");
 });
 
 test("a capture that cannot happen says why on the page", async () => {
@@ -139,9 +237,13 @@ test("a capture that cannot happen says why on the page", async () => {
 			{ chrome, capture: { screenshot: true } },
 		);
 		if (!data.record.ok) throw new Error(data.record.error);
-		expect(data.captureErrors).toEqual({ screenshot: "the page is not HTML" });
+		const notHtml: CaptureFailure = {
+			ok: false,
+			error: "the page is not HTML",
+		};
+		expect(data.captures).toEqual({ screenshot: notHtml });
 		const page = toPage(data.record, data);
-		expect(page.captureErrors).toEqual({ screenshot: "the page is not HTML" });
+		expect(page.screenshot).toEqual(notHtml);
 		expect(pageWarnings(page)).toEqual([
 			"Screenshot unavailable: the page is not HTML",
 		]);

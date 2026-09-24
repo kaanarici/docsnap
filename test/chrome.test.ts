@@ -92,12 +92,16 @@ describe.skipIf(!probe.ok)("Chrome", () => {
 			timeoutMs: 20_000,
 		});
 		if (!page.ok) throw new Error(page.error);
-		const png = page.screenshot ?? new Uint8Array();
+		if (!page.screenshot?.ok) throw new Error("no screenshot");
+		if (!page.pdf?.ok) throw new Error("no PDF");
+		const png = page.screenshot.bytes;
 		expect([...png.subarray(0, 4)]).toEqual([0x89, 0x50, 0x4e, 0x47]);
 		expect(await new Bun.Image(png).metadata()).toMatchObject({
 			format: "png",
 			width: 1280,
 		});
-		expect(new TextDecoder().decode(page.pdf?.subarray(0, 5))).toBe("%PDF-");
+		expect(new TextDecoder().decode(page.pdf.bytes.subarray(0, 5))).toBe(
+			"%PDF-",
+		);
 	}, 60_000);
 });

@@ -77,17 +77,20 @@ work wherever the Markdown is read.
 | `markdown` | `.md` | the page |
 | `text` | `.txt` | plain text |
 | `html` | `.html` | the Markdown as a standalone HTML document, with nothing that runs |
-| `json` | `.json` | the page: Markdown, title, sections, links, images, tables, `data`, hashes, `qualityReasons`, `warnings` |
+| `json` | `.json` | the page: Markdown, title, sections, links, images, tables, `data`, hashes, `qualityReasons`, `warnings`, and each capture's size in bytes or why it is missing |
 | `links` | `.links.txt` | public links, one per line |
 | `images` | `.images.tsv` | image URLs and alt text |
 | `tables` | `.tables.json` | every table, as rows |
-| `csv` | `.csv` | every table, as CSV |
+| `csv` | `.csv` | every table, as CSV; a cell a spreadsheet would run as a formula starts with `'` |
 | `raw` | `.raw` | the fetched source: its text, or a document's or image's bytes |
 | `screenshot` | `.png` | the whole rendered page (Chrome) |
 | `pdf` | `.pdf` | the rendered page printed, tagged, with an outline (Chrome) |
 
-One format prints to stdout. Binary output needs `-o <file>` or a pipe.
-Several formats need `-o <dir>`.
+One format prints to stdout, and binary output only to a pipe. `-o` with
+a file name (`learn.png`) writes one format to that file; any other `-o` is
+a directory that gets a file per format, named after the page.
+Screenshots, PDFs, and several formats need `-o`. `read` checks the path
+(see Safety) before it fetches anything.
 
 Every heading ends with `{#id}`: the source's own ID when it had one, a slug
 otherwise. `--section <id>` returns one heading and its subsections;
@@ -220,6 +223,12 @@ to a crawl.
 `fetchUrl` is a raw fetch with every network check below, and `parseHTML`
 is linkedom's, for scrapers that want the bytes or a DOM.
 
+`read(url, { screenshot: true, pdf: true })` has local Chrome capture the
+page. Each capture is on the page as `{ ok: true, bytes }`, or as
+`{ ok: false, error }` saying why it could not be taken. A screenshot of a
+page taller than 16,384 CSS pixels shows its top, and its `truncated` gives
+both heights.
+
 Plugins shape what DocSnap reads. `afterFetch` can replace a fetched response
 (the built-in Writerside plugin swaps a topic page for its data), and
 `extract` can turn a page into Markdown and structured `data`:
@@ -274,7 +283,13 @@ as such. Its user agent names DocSnap, and `--user-agent` can change it.
 - DocSnap refuses URLs whose query carries a credential, such as a token,
   key, or signature, so a secret never reaches its requests, outputs, or
   archive.
-- Output stays inside the directory you name, and symlinks are refused.
+- `-o` writes only where it points. A relative path must resolve inside
+  the current directory, symlinks followed; DocSnap refuses a directory it
+  does not own or other users can change, and never writes through a
+  symlink at the file's own path. A folder of output (a crawl, or the
+  directory `read -o` writes into) is never your home directory or one of
+  its standard folders, the file system root, or a temporary root, though a
+  single file may go straight into your home directory or its folders.
 - HTML output keeps a page's markup but no scripts, event handlers, frames,
   or forms, and its links point only at web or mail addresses; a policy in
   the file forbids scripts in any browser that opens it.

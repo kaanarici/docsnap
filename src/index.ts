@@ -12,12 +12,14 @@ export type {
 export { archive, at, history } from "./archive/archive.ts";
 export { InputError, type InputErrorCode } from "./core/errors.ts";
 export type {
+	CaptureFailure,
 	FailureKind,
 	FetchResult,
 	FragmentSelection,
 	Image,
 	Page,
 	PageSection,
+	PdfCapture,
 	Plugin,
 	PluginContext,
 	PluginFailure,
@@ -26,6 +28,7 @@ export type {
 	ReadFailure,
 	ReadResult,
 	RenderMode,
+	ScreenshotCapture,
 } from "./core/types.ts";
 export type { CrawlRun, CrawlSummary } from "./crawl/crawl.ts";
 export { crawl } from "./crawl/crawl.ts";

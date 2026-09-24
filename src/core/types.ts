@@ -296,17 +296,47 @@ export type Page = PageSuccess & {
 	// The fetched source, when requested: its text (HTML, Markdown,
 	// JSON...), or the bytes of a document or image.
 	raw?: string | Uint8Array;
-	// PNG and PDF captures from local Chrome, when requested.
-	screenshot?: Uint8Array;
-	// Set when the screenshot shows only the top of a taller page, in CSS
-	// pixels.
-	screenshotTruncated?: { height: number; pageHeight: number };
-	pdf?: Uint8Array;
-	// Why a requested capture is missing.
-	captureErrors?: Partial<Record<CaptureKind, string>>;
+	// What local Chrome captured of the rendered page, each when requested:
+	// its bytes, or why it is missing.
+	screenshot?: ScreenshotCapture;
+	pdf?: PdfCapture;
 };
 
-export type CaptureKind = "screenshot" | "pdf";
+// What local Chrome can capture of a rendered page.
+export const captureKinds = ["screenshot", "pdf"] as const;
+
+export type CaptureKind = (typeof captureKinds)[number];
+
+// Each kind of capture below also names, as never, the fields it cannot
+// have, so no value mixes them: a capture with an error, or a PDF cut short.
+
+// A capture a read asked for that could not be taken, and why.
+export type CaptureFailure = {
+	ok: false;
+	error: string;
+	bytes?: never;
+	truncated?: never;
+};
+
+// The whole rendered page as a PNG. A page taller than DocSnap captures is
+// shown from the top, and truncated gives the height shown and the page's,
+// in CSS pixels.
+export type ScreenshotCapture =
+	| {
+			ok: true;
+			bytes: Uint8Array;
+			truncated?: { height: number; pageHeight: number };
+			error?: never;
+	  }
+	| CaptureFailure;
+
+// The rendered page, printed.
+export type PdfCapture =
+	| { ok: true; bytes: Uint8Array; truncated?: never; error?: never }
+	| CaptureFailure;
+
+// The captures a read asked for, by kind.
+export type Captures = Pick<Page, CaptureKind>;
 
 export type ReadFailure = PageFailure & { contentTrust: "unverified_web" };
 

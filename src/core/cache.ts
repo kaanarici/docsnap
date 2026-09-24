@@ -1,4 +1,4 @@
-import type { Page, PageResources, Validators } from "./types.ts";
+import type { CaptureKind, Page, PageResources, Validators } from "./types.ts";
 
 // A page an earlier crawl read, without what belongs to that run: how it
 // was found and when. Its links include every link discovery found on it;
@@ -12,10 +12,7 @@ export type CachedPage = {
 		| "wasSeed"
 		| "fetchedAt"
 		| "raw"
-		| "screenshot"
-		| "screenshotTruncated"
-		| "pdf"
-		| "captureErrors"
+		| CaptureKind
 		| "section"
 		| "plugin"
 		| "pluginFailures"
