@@ -80,7 +80,9 @@ export function crawl(url: string, options: CrawlOptions = {}): CrawlRun {
 	});
 	summary.catch(() => {});
 	let openCache: OpenPageCache | undefined;
+	let started = false;
 	const pages = (async function* () {
+		started = true;
 		let settled = false;
 		try {
 			const cache = await openCache?.(extractionIdentity(settings));
@@ -101,6 +103,8 @@ export function crawl(url: string, options: CrawlOptions = {}): CrawlRun {
 		discovery,
 		summary,
 		useCache: (open) => {
+			if (started)
+				throw new Error("A crawl's cache must be given before iterating it");
 			openCache = open;
 		},
 		[Symbol.asyncIterator]: () => pages,
