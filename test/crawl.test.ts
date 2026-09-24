@@ -1,7 +1,7 @@
 import { describe, expect, onTestFinished, test } from "bun:test";
 import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
-import type { ReadResult } from "../src/core/types.ts";
+import type { Plugin, PluginPage, ReadResult } from "../src/core/types.ts";
 import { type CrawlRun, crawl } from "../src/crawl/crawl.ts";
 import { map } from "../src/index.ts";
 import type { CrawlOptions } from "../src/settings.ts";
@@ -400,6 +400,31 @@ describe("crawl", () => {
 				complete: false,
 			});
 		}
+	});
+
+	test("a page that fails to extract still leads the crawl to its links", async () => {
+		const { origin } = serve((path) => {
+			if (path === "/robots.txt") return robotsOpen();
+			if (path === "/docs/") return docPage("Docs", linksTo("/docs/hub"));
+			if (path === "/docs/hub") return docPage("Hub", linksTo("/docs/a"));
+			if (path === "/docs/a") return docPage("A");
+			return undefined;
+		});
+		// A plugin page without Markdown breaks the hub's extraction after
+		// discovery has read the hub.
+		const broken: Plugin = {
+			name: "broken",
+			extract: async ({ result }) =>
+				result.finalUrl.endsWith("/hub") ? ({} as PluginPage) : undefined,
+		};
+		const { pages, summary } = await crawled(`${origin}/docs/`, {
+			plugins: [broken],
+		});
+		expect(
+			pages.find((page) => page.url === `${origin}/docs/hub`),
+		).toMatchObject({ ok: false, failureKind: "extract" });
+		expect(paths(pages)).toEqual(["/docs/", "/docs/a", "/docs/hub"]);
+		expect(summary).toMatchObject({ pages: 2, failed: 1 });
 	});
 
 	test("robots.txt gates the pages a crawl discovers, never the seed", async () => {

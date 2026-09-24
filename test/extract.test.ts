@@ -382,21 +382,15 @@ test("keeps Defuddle article text when chrome-only recovery is thin", async () =
 
 test("discovery reads a page in the format extraction reads it", async () => {
 	// Inline HTML leaves a Markdown file Markdown: its text links count.
-	let found: string[] = [];
-	const record = await extractPage(
-		{
-			source: "seed",
-			result: okFetch(
-				"https://docs.example.com/guide.md",
-				'<p align="center"><a href="https://docs.example.com/">Docs</a></p>\n\n# Guide\n\nInstall it from https://docs.example.com/install first.',
-				{ contentType: "text/markdown" },
-			),
-		},
-		(resources) => {
-			found = resources.links;
-		},
-	);
-	expect(found).toContain("https://docs.example.com/install");
+	const { record, resources } = await extractPage({
+		source: "seed",
+		result: okFetch(
+			"https://docs.example.com/guide.md",
+			'<p align="center"><a href="https://docs.example.com/">Docs</a></p>\n\n# Guide\n\nInstall it from https://docs.example.com/install first.',
+			{ contentType: "text/markdown" },
+		),
+	});
+	expect(resources.links).toContain("https://docs.example.com/install");
 	expect(record.ok && record.links).toContain(
 		"https://docs.example.com/install",
 	);
@@ -420,16 +414,17 @@ test("marks a page when its manifest link graph reaches the bound", async () => 
 	expect(record.links).toHaveLength(2_000);
 });
 
-function extractSeed(
+async function extractSeed(
 	url: string,
 	body: string,
 	overrides?: Parameters<typeof okFetch>[2],
 ) {
-	return extractPage({
+	const { record } = await extractPage({
 		source: "seed",
 		wasSeed: true,
 		result: okFetch(url, body, overrides),
 	});
+	return record;
 }
 
 test("recovers documentation landing prose when structured extraction rejects link density", async () => {

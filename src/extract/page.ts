@@ -36,42 +36,48 @@ export type ExtractionOptions = OcrOptions & {
 	plugins?: { list: readonly Plugin[]; context: PluginContext };
 };
 
-// Reads a response as a page, and tells observe what else the page leads
-// to: its navigation, its rel=next page, a feed's entries.
+// A page read from a response, and what else it leads to: its navigation,
+// its rel=next page, a feed's entries.
+export type ExtractedPage = { record: PageRecord; resources: PageResources };
+
 export async function extractPage(
 	input: FetchedUrl,
-	observe?: (resources: PageResources) => void,
 	options: ExtractionOptions = {},
-): Promise<PageRecord> {
+): Promise<ExtractedPage> {
 	const { result, source, wasSeed } = input;
 	if (!result.ok)
-		return failedRecord(
-			result,
-			source,
-			result.error,
-			result.failureKind,
-			wasSeed,
+		return leadingNowhere(
+			failedRecord(result, source, result.error, result.failureKind, wasSeed),
 		);
 	try {
 		if (result.document) {
 			if (options.fragment !== undefined)
 				throw new Error("Fragment selection requires source HTML");
-			return await extractDocument(input, {
-				partial: options.purpose === "read",
-				ocr: options.ocr,
-				signal: options.signal,
-			});
+			return leadingNowhere(
+				await extractDocument(input, {
+					partial: options.purpose === "read",
+					ocr: options.ocr,
+					signal: options.signal,
+				}),
+			);
 		}
-		return await readText({ input, result, options }, observe);
+		return await readText({ input, result, options });
 	} catch (error) {
-		return failedRecord(
-			result,
-			source,
-			errorMessage(error),
-			"extract",
-			wasSeed,
-		);
+		return leadingNowhere(extractFailure(input, error));
 	}
+}
+
+// A page that leads nowhere beyond its own links: a failure, which has
+// none, or a document, which discovery does not read.
+function leadingNowhere(record: PageRecord): ExtractedPage {
+	return { record, resources: { links: [] } };
+}
+
+function extractFailure(
+	{ result, source, wasSeed }: FetchedUrl,
+	error: unknown,
+) {
+	return failedRecord(result, source, errorMessage(error), "extract", wasSeed);
 }
 
 // A decoded text response on its way to a page.
@@ -90,11 +96,8 @@ type ParsedSource = {
 	read(): PageRecord | Promise<PageRecord>;
 };
 
-async function readText(
-	source: TextSource,
-	observe?: (resources: PageResources) => void,
-): Promise<PageRecord> {
-	const { result, options } = source;
+async function readText(source: TextSource): Promise<ExtractedPage> {
+	const { input, result, options } = source;
 	const detected = sourceFormat(result);
 	if (options.fragment !== undefined && detected.format !== "html")
 		throw new Error(
@@ -105,11 +108,21 @@ async function readText(
 	// A fragment is read alone, and leads nowhere else.
 	const resources =
 		options.fragment === undefined ? parsed.resources() : { links: [] };
-	observe?.(resources);
-	const record = plugged.page
-		? pluginRecord(source, plugged.page, parsed)
-		: await parsed.read();
-	return withPluginFailures(withLinks(record, resources), plugged.failures);
+	try {
+		const record = plugged.page
+			? pluginRecord(source, plugged.page, parsed)
+			: await parsed.read();
+		return {
+			record: withPluginFailures(
+				withLinks(record, resources),
+				plugged.failures,
+			),
+			resources,
+		};
+	} catch (error) {
+		// What discovery found still leads on when reading the page fails.
+		return { record: extractFailure(input, error), resources };
+	}
 }
 
 // The reader for each format. Adding a format adds its reader here.

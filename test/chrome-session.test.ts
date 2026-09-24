@@ -24,7 +24,7 @@ test("selects Chrome only for extracted app-shell failures", async () => {
 		["<html><body></body></html>", false],
 		["<main><h1>Sign in</h1><p>Please sign in to continue</p></main>", false],
 	] as const) {
-		const record = await extractPage({
+		const { record } = await extractPage({
 			source: "seed",
 			wasSeed: true,
 			result: okFetch("https://docs.example.com/app", body),

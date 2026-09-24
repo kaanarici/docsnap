@@ -6,7 +6,6 @@ import {
 	type FetchedUrl,
 	type FetchResult,
 	isNotModified,
-	type PageResources,
 	type Settings,
 } from "../core/types.ts";
 import { normalizeUrl } from "../core/url.ts";
@@ -327,19 +326,11 @@ function admitted(
 		: result;
 }
 
-async function extractInput(
+function extractInput(
 	input: FetchedUrl,
 	extraction: ExtractionOptions,
 ): Promise<Inspection> {
-	let resources: PageResources = { links: [] };
-	const record = await extractPage(
-		input,
-		(value) => {
-			resources = value;
-		},
-		extraction,
-	);
-	return { record, resources };
+	return extractPage(input, extraction);
 }
 
 // A discovered page that redirected outside the crawl's path filters, or to
