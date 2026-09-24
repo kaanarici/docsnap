@@ -255,7 +255,7 @@ test.skipIf(!macOS)(
 				formats: ["markdown", "html"],
 				max: 50,
 				include: ["/guide/**"],
-				render: false,
+				render: "never",
 				timeoutMs: 30_000,
 			},
 		);
@@ -433,20 +433,6 @@ test.skipIf(!macOS)(
 			).rejects.toThrow(message);
 		expect(fake.calls).toEqual([]);
 		expect(await exists(system.launchAgentsDir)).toBe(false);
-	},
-);
-
-test.skipIf(!macOS)(
-	"render true schedules Chrome for app shells, as it reads everywhere else",
-	async () => {
-		const { repo, system } = await sandbox();
-		const plan = planSchedule(
-			url,
-			{ daily: "09:00" },
-			{ ...system, repo, render: true },
-		);
-		const at = plan.command.indexOf("--render");
-		expect(plan.command[at + 1]).toBe("auto");
 	},
 );
 

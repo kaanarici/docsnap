@@ -14,7 +14,7 @@ import { parseArgs, type ScheduleWhen } from "../command/args.ts";
 import { errorMessage, InputError, isNotFound } from "../core/errors.ts";
 import { shortHash } from "../core/hash.ts";
 import { parseWith } from "../core/json.ts";
-import { publicUrl, renderMode, resolveCrawlSettings } from "../settings.ts";
+import { publicUrl, resolveCrawlSettings } from "../settings.ts";
 import { isFormat } from "../write/formats.ts";
 import { type CalendarEntry, calendarFor, cronFor } from "./calendar.ts";
 import { type PlistDict, plistXml } from "./plist.ts";
@@ -346,9 +346,7 @@ function archiveFlags(options: ScheduledArchiveOptions): string[] {
 	for (const glob of options.exclude ?? []) flags.push("--exclude", glob);
 	if (options.concurrency !== undefined)
 		flags.push("--concurrency", String(options.concurrency));
-	// As everywhere, true means Chrome for app shells only.
-	if (options.render !== undefined)
-		flags.push("--render", renderMode(options.render));
+	if (options.render !== undefined) flags.push("--render", options.render);
 	if (options.preferMarkdown) flags.push("--prefer-markdown");
 	if (options.ocr === false) flags.push("--no-ocr");
 	if (options.timeoutMs !== undefined)

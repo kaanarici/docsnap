@@ -193,6 +193,8 @@ test.each([
 	["timeout", { timeoutMs: 0 }],
 	["maxBytes", { maxBytes: -1 }],
 	["render", { render: "sometimes" as "auto" }],
+	// A mode is named, never a boolean whose meaning a reader must guess.
+	["render", { render: true as unknown as "auto" }],
 ])("rejects an invalid %s setting", (name, options) =>
 	expect(() => resolveSettings(options)).toThrow(name),
 );
