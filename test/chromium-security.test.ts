@@ -20,7 +20,7 @@ test("does not install process signal handlers", async () => {
 
 test("rendered fragment failures replace the original app-shell error", async () => {
 	const url = "https://docs.example.com/guide";
-	const settings = testSettings({ render: "auto" });
+	const settings = { ...rendering(), render: "auto" as const };
 	const chrome = createChromeSession(10_000);
 	chrome.browser = new ChromiumRenderer(new FakeView(url), settings);
 	try {

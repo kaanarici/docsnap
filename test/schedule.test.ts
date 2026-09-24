@@ -607,9 +607,9 @@ test("parses schedule actions, their arguments, and the add flags", () => {
 		command: "help",
 		topic: "schedule",
 	});
-	// A bare --render still means Chrome for every page.
+	// A bare --render means Chrome for app shells.
 	expect(parseArgs(["archive", url, "--render", "-m", "5"])).toMatchObject({
-		options: { render: "always", max: 5 },
+		options: { render: "auto", max: 5 },
 	});
 	expect(parseArgs(["archive", url, "--render", "never"])).toMatchObject({
 		options: { render: "never" },

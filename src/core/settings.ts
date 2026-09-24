@@ -19,6 +19,9 @@ export type FetchOptions = {
 	maxBytes?: number;
 	// Probe a Markdown alternate (page.md) before the requested page.
 	preferMarkdown?: boolean;
+	// Read pages through local Chrome: never (the default), auto for pages
+	// that serve an empty app shell, or always. true means auto.
+	// Screenshots and PDFs use Chrome whatever this says.
 	render?: RenderMode | boolean;
 	// Read the text in images and scanned PDF pages; on by default.
 	ocr?: boolean;
@@ -95,9 +98,8 @@ export function publicUrl(value: string): string {
 }
 
 function renderMode(value: FetchOptions["render"]): RenderMode {
-	if (value === undefined) return "auto";
-	if (value === true) return "always";
-	if (value === false) return "never";
+	if (value === undefined || value === false) return "never";
+	if (value === true) return "auto";
 	if (value === "auto" || value === "always" || value === "never") return value;
 	throw new InputError("--render must be auto, always, or never");
 }

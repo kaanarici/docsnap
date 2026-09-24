@@ -32,6 +32,8 @@ export type CrawlSummary = {
 	discoveryTruncated: boolean;
 	stopReason?: "rate_limited";
 	retryAt?: string;
+	// Why the URL the crawl started from could not be read.
+	seedFailure?: { error: string; failureKind: FailureKind; status: number };
 	// Set when the seed origin's robots.txt could not be read. Discovered
 	// pages were then never tried, so the crawl cannot be complete.
 	robots?: { origin: string; unavailable: string };
@@ -189,6 +191,12 @@ async function* run(
 				session.frontier.observeLinks(record.finalUrl, [resources.next]);
 			summary.discoveryTruncated ||= Boolean(resources.truncated);
 			if (!record.ok) {
+				if (item.wasSeed)
+					summary.seedFailure ??= {
+						error: record.error,
+						failureKind: record.failureKind,
+						status: record.status,
+					};
 				if (record.status === 429) {
 					rateLimited.add(originOf(item));
 					summary.stopReason = "rate_limited";

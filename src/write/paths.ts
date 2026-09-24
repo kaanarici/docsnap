@@ -1,9 +1,11 @@
 import { shortHash } from "../core/hash.ts";
 import { safeDecode } from "../core/text.ts";
 import { canonicalUrlSearch } from "../core/url.ts";
-import { hasSensitiveQuery, isSensitiveQueryName } from "../security/url.ts";
 
 const maxSegmentChars = 120;
+// A path longer than this keeps its leading segments and a hash of the
+// whole path: file systems refuse long paths, and URLs can be 16k long.
+const maxPathChars = 160;
 
 // Where a page lives in a folder: its URL path under the crawl scope, one
 // file per page. The same URL always maps to the same path, so repeated
@@ -30,7 +32,15 @@ export function pageBasePath(raw: string, scope: string): string {
 		.map(safeDecode);
 	const slugged = segments.map(slugSegment);
 	let base = slugged.length ? slugged.join("/") : "index";
-	if (
+	if (base.length > maxPathChars) {
+		let kept = "";
+		for (const segment of slugged) {
+			const next = kept ? `${kept}/${segment}` : segment;
+			if (next.length > maxPathChars) break;
+			kept = next;
+		}
+		base = `${kept || "page"}-${shortHash(url.pathname)}`;
+	} else if (
 		(inside !== undefined && prefix !== root) ||
 		slugged.some((segment, index) => segment !== segments[index])
 	)
@@ -47,20 +57,4 @@ function slugSegment(value: string) {
 		.replace(/^[-.]+|-+$/g, "")
 		.slice(0, maxSegmentChars);
 	return slug || "page";
-}
-
-// A URL fit to store: credential-like query values are replaced so a folder
-// or archive never keeps a signed link's secret.
-export function storedUrl(raw: string): string {
-	let url: URL;
-	try {
-		url = new URL(raw);
-	} catch {
-		return raw;
-	}
-	if (!hasSensitiveQuery(url)) return url.href;
-	for (const name of new Set(url.searchParams.keys())) {
-		if (isSensitiveQueryName(name)) url.searchParams.set(name, "REDACTED");
-	}
-	return url.href;
 }

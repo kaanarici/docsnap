@@ -1,10 +1,17 @@
-import { appendFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import {
+	appendFile,
+	mkdir,
+	readFile,
+	realpath,
+	writeFile,
+} from "node:fs/promises";
 import { homedir } from "node:os";
-import { join, relative, resolve } from "node:path";
+import { join, parse, relative, resolve } from "node:path";
 import { z } from "zod";
-import { errorCode, InputError, isNotFound } from "../core/errors.ts";
+import { InputError, isNotFound } from "../core/errors.ts";
 import { identityKeys } from "../core/identity.ts";
 import { parseWith } from "../core/json.ts";
+import { acquireLock } from "../core/lock.ts";
 import type { CrawlOptions } from "../core/settings.ts";
 import { type CrawlSummary, crawl } from "../crawl.ts";
 import {
@@ -64,8 +71,14 @@ export async function archive(
 	options: ArchiveOptions = {},
 ): Promise<ArchiveResult> {
 	const repo = resolve(options.repo ?? defaultArchive);
-	// The lock comes first: two runs creating one repository would race.
-	const release = await lockArchive(repo);
+	refuseForeignRepository(repo);
+	// The lock comes before the repository: two runs creating one would race.
+	await mkdir(join(repo, ".docsnap"), { recursive: true });
+	const release = await acquireLock(join(repo, ".docsnap", "lock"), {
+		// Scheduled runs into one archive take turns.
+		waitMs: 600_000,
+		holder: repo,
+	});
 	try {
 		await ensureRepository(repo);
 		const run = crawl(url, options);
@@ -79,7 +92,8 @@ export async function archive(
 		});
 		const summary = await run.summary;
 		const path = relative(repo, dir);
-		await git(repo, ["add", "-A", "--", path]);
+		// A run that read nothing wrote nothing, and has nothing to commit.
+		if (summary.pages > 0) await git(repo, ["add", "-A", "--", path]);
 		const status = await git(repo, [
 			"diff",
 			"--cached",
@@ -184,12 +198,18 @@ export function archiveFolder(seed: string, scope: string) {
 	return join(host.replace(/[^a-z0-9.-]/gi, "_"), scopePath);
 }
 
+// The archive is a repository of its own, even inside another project's
+// work tree: it never commits into someone else's history.
 async function ensureRepository(repo: string) {
 	await mkdir(repo, { recursive: true });
-	const inside = await git(repo, ["rev-parse", "--is-inside-work-tree"], {
+	const top = await git(repo, ["rev-parse", "--show-toplevel"], {
 		allowFailure: true,
 	});
-	if (inside.code !== 0) await git(repo, ["init", "--quiet"]);
+	if (
+		top.code !== 0 ||
+		(await realpath(top.stdout.trim())) !== (await realpath(repo))
+	)
+		await git(repo, ["init", "--quiet"]);
 	const ignore = join(repo, ".gitignore");
 	try {
 		const text = await readFile(ignore, "utf8");
@@ -297,35 +317,11 @@ export async function lastRun(
 
 // One archive run at a time per repository. A lock left by a process that
 // no longer exists is taken over.
-async function lockArchive(repo: string) {
-	const lock = join(repo, ".docsnap", "lock");
-	await mkdir(join(repo, ".docsnap"), { recursive: true });
-	for (let attempt = 0; attempt < 1_200; attempt++) {
-		try {
-			await mkdir(lock);
-		} catch (error) {
-			if (errorCode(error) !== "EEXIST") throw error;
-			const pid = Number(
-				await readFile(join(lock, "pid"), "utf8").catch(() => "0"),
-			);
-			if (pid && !processAlive(pid)) {
-				await rm(lock, { recursive: true, force: true });
-				continue;
-			}
-			await Bun.sleep(500);
-			continue;
-		}
-		await writeFile(join(lock, "pid"), String(process.pid));
-		return () => rm(lock, { recursive: true, force: true });
-	}
-	throw new Error(`Another DocSnap archive run holds ${lock}`);
-}
-
-function processAlive(pid: number) {
-	try {
-		process.kill(pid, 0);
-		return true;
-	} catch (error) {
-		return errorCode(error) === "EPERM";
-	}
+// The home directory or the file system root would become a repository.
+function refuseForeignRepository(repo: string) {
+	if (repo === homedir() || repo === parse(repo).root)
+		throw new InputError(
+			`Refusing to archive into ${repo}`,
+			"Pass --repo with a directory of its own.",
+		);
 }

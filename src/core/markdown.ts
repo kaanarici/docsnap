@@ -54,6 +54,42 @@ export function markdownImages(
 	return images;
 }
 
+// Resolves every relative link, image, and reference definition against the
+// page's URL, so the Markdown means the same wherever it is read. Links
+// within the page (#id) and ones with a scheme stay as they are.
+export function absoluteLinks(markdown: string, base: string): string {
+	const resolve = (href: string) => {
+		if (!href || href.startsWith("#") || /^[a-z][a-z0-9+.-]*:/i.test(href))
+			return undefined;
+		try {
+			return safeMarkdownDestination(new URL(href, base).href);
+		} catch {
+			return undefined;
+		}
+	};
+	let out = replaceMarkdownLinks(markdown, (link) => {
+		const href = resolve(link.href);
+		return href && `[${link.text}](${href}${link.suffix})`;
+	});
+	const definitions = markdownReferenceDefinitions(out);
+	for (let index = definitions.length - 1; index >= 0; index--) {
+		const { text, start, end } = definitions[index]!;
+		const rewritten = text.replace(
+			// Footnotes ([^note]: text) are not link definitions.
+			/^( {0,3}\[(?!\^)[^\]\n]+\]:\s*)(<[^>\n]*>|\S+)/,
+			(whole, label: string, destination: string) => {
+				const href = resolve(
+					destination.startsWith("<") ? destination.slice(1, -1) : destination,
+				);
+				return href ? `${label}${href}` : whole;
+			},
+		);
+		if (rewritten !== text)
+			out = out.slice(0, start) + rewritten + out.slice(end);
+	}
+	return out;
+}
+
 export function markdownReferenceDefinitions(markdown: string) {
 	const definitions: Array<{ text: string; start: number; end: number }> = [];
 	const code = codeRegions(markdown);

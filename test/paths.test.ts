@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { shortHash } from "../src/core/hash.ts";
-import { pageBasePath, storedUrl } from "../src/write/paths.ts";
+import { pageBasePath } from "../src/write/paths.ts";
 
 const docs = "https://docs.example.com";
 
@@ -115,24 +115,5 @@ describe("page paths", () => {
 				"/documentation/swiftui/",
 			),
 		).toBe("index");
-	});
-});
-
-describe("stored URLs", () => {
-	test("redact credential-like query values and keep everything else", () => {
-		expect(
-			storedUrl(
-				"https://docs.example.com/file?X-Amz-Signature=abc&X-Amz-Credential=def&part=2",
-			),
-		).toBe(
-			"https://docs.example.com/file?X-Amz-Signature=REDACTED&X-Amz-Credential=REDACTED&part=2",
-		);
-		expect(storedUrl("https://docs.example.com/a?token=1&token=2")).toBe(
-			"https://docs.example.com/a?token=REDACTED",
-		);
-		expect(storedUrl("https://docs.example.com/guide?page=2#top")).toBe(
-			"https://docs.example.com/guide?page=2#top",
-		);
-		expect(storedUrl("not a url")).toBe("not a url");
 	});
 });

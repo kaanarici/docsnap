@@ -1,5 +1,6 @@
 import { describe, expect, onTestFinished, test } from "bun:test";
 import { readFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { archive, at, history } from "../src/archive/archive.ts";
 import { git } from "../src/archive/git.ts";
@@ -164,6 +165,40 @@ describe("archive", () => {
 		await expect(
 			history(`${origin}/docs/never`, { repo: repoDir }),
 		).rejects.toThrow("not in the archive");
+	});
+
+	test("inside another project's repository, keeps a repository of its own", async () => {
+		const { origin } = site();
+		const project = await tempDir("archive-project");
+		await git(project, ["init", "--quiet"]);
+		const result = await archive(`${origin}/docs/`, {
+			...options,
+			repo: join(project, "snapshots"),
+		});
+		expect(result.commit).toMatch(/^[0-9a-f]{40}$/);
+		expect(await commits(join(project, "snapshots"))).toHaveLength(1);
+		// The project's own history is untouched.
+		expect(await commits(project)).toEqual([]);
+	});
+
+	test("refuses the home directory and reads-nothing runs commit nothing", async () => {
+		await expect(
+			archive("https://docs.example.com/docs/", { repo: homedir() }),
+		).rejects.toThrow(`Refusing to archive into ${homedir()}`);
+		const { origin, state } = site();
+		const repoDir = await repo();
+		await archive(`${origin}/docs/`, { ...options, repo: repoDir });
+		state.failing.add("/docs/");
+		const down = await archive(`${origin}/docs/`, {
+			...options,
+			repo: repoDir,
+		});
+		expect(down).toMatchObject({
+			crawl: { pages: 0, seedFailure: { error: "HTTP 503" } },
+			changes: { added: 0, modified: 0, deleted: 0 },
+		});
+		expect(down.commit).toBeUndefined();
+		expect(await commits(repoDir)).toHaveLength(1);
 	});
 
 	test("concurrent runs into one repository take turns", async () => {

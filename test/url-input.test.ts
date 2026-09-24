@@ -13,7 +13,7 @@ import {
 import { normalizeUrl, sameScopeLinks } from "../src/discover/url.ts";
 import { blockedAccessError } from "../src/extract/app-shell.ts";
 import { validatePublicHttpUrl } from "../src/security/url.ts";
-import { pageBasePath, storedUrl } from "../src/write/paths.ts";
+import { pageBasePath } from "../src/write/paths.ts";
 
 describe("public URL syntax", () => {
 	test.each([
@@ -31,7 +31,7 @@ describe("public URL syntax", () => {
 		expect(validatePublicHttpUrl(url)).toContain(error),
 	);
 
-	test("reads a signed URL but never stores its credential values", () => {
+	test("refuses a URL that carries a credential in its query", () => {
 		for (const name of [
 			"token",
 			"X-Amz-Signature",
@@ -39,18 +39,18 @@ describe("public URL syntax", () => {
 			"X-Goog-Signature",
 		]) {
 			const url = `https://example.com/docs?${name}=s3cr3t-value`;
-			expect(validatePublicHttpUrl(url)).toBeUndefined();
-			expect(publicUrl(url)).toBe(url);
-			const stored = storedUrl(`${url}&page=2`);
-			expect(stored).not.toContain("s3cr3t-value");
-			expect(new URL(stored).searchParams.get(name)).toBe("REDACTED");
-			expect(new URL(stored).searchParams.get("page")).toBe("2");
-			// Discovery never follows a credential-bearing link on its own.
+			expect(validatePublicHttpUrl(url)).toBe(
+				"credential-like query parameters are not allowed",
+			);
+			expect(() => publicUrl(url)).toThrow(
+				"Unsafe URL: credential-like query parameters are not allowed",
+			);
+			// Discovery never follows a credential-bearing link either.
 			expect(normalizeUrl(url)).toBeUndefined();
 		}
-		expect(storedUrl("https://example.com/docs?page=2")).toBe(
-			"https://example.com/docs?page=2",
-		);
+		expect(
+			validatePublicHttpUrl("https://example.com/docs?page=2"),
+		).toBeUndefined();
 	});
 
 	test("accepts a normal public URL", () => {

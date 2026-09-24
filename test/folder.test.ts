@@ -314,34 +314,6 @@ describe("folder writer", () => {
 		expect(await files(dir)).toHaveLength(3);
 	});
 
-	test("never stores a signed URL's secret, in any format", async () => {
-		const dir = await folderDir("folder-signed");
-		const signed = "https://docs.example.com/docs/guide?token=s3cr3t-value";
-		const guide = testPage(signed, "# Guide\n\nSigned download instructions.", {
-			canonicalUrl: signed,
-			sourceUrl:
-				"https://docs.example.com/docs/guide.md?X-Amz-Signature=s3cr3t-value",
-			links: ["https://docs.example.com/file?X-Amz-Signature=s3cr3t-value"],
-			images: [
-				{ url: "https://docs.example.com/i.png?sig=s3cr3t-value", alt: "" },
-			],
-			aliases: [signed],
-		});
-		await writeFolder(dir, streamOf([guide]), {
-			seedUrl: signed,
-			scope: "/docs/",
-			formats: ["markdown", "json", "html", "links", "images", "text"],
-			complete: async () => true,
-		});
-		const written = await files(dir);
-		expect(written).toHaveLength(7);
-		for (const file of written)
-			expect(await readFile(join(dir, file), "utf8")).not.toContain("s3cr3t");
-		expect((await readFolderIndex(dir))?.pages[0]?.url).toBe(
-			"https://docs.example.com/docs/guide?token=REDACTED",
-		);
-	});
-
 	test("an interrupted run removes nothing and indexes what it rewrote", async () => {
 		const dir = await folderDir("folder-interrupted");
 		await write(dir, [page("guide"), page("a")]);
@@ -392,6 +364,144 @@ describe("folder writer", () => {
 		expect(await files(dir)).toEqual(
 			sorted(folderIndexName, "a.md", "guide.md"),
 		);
+	});
+});
+
+describe("folder commits", () => {
+	test("links between pages point at their Markdown files; others stay absolute", async () => {
+		const dir = await folderDir("folder-links");
+		const guide = testPage(
+			"https://docs.example.com/docs/guide",
+			"# Guide\n\nSee [the client](https://docs.example.com/docs/api/client#setup), [this part](https://docs.example.com/docs/guide#top), [elsewhere](https://example.org/x), and ![a chart](https://docs.example.com/docs/api/client).",
+			{ title: "Guide" },
+		);
+		const client = testPage(
+			"https://docs.example.com/docs/api/client",
+			"# Client\n\nBack to [the guide](https://docs.example.com/docs/guide).",
+			{ title: "Client" },
+		);
+		await write(dir, [guide, client]);
+		const guideFile = await readFile(join(dir, "guide.md"), "utf8");
+		expect(guideFile).toContain("[the client](api/client.md#setup)");
+		expect(guideFile).toContain("[this part](#top)");
+		expect(guideFile).toContain("[elsewhere](https://example.org/x)");
+		// Images are not pages.
+		expect(guideFile).toContain(
+			"![a chart](https://docs.example.com/docs/api/client)",
+		);
+		expect(await readFile(join(dir, "api/client.md"), "utf8")).toContain(
+			"[the guide](../guide.md)",
+		);
+	});
+
+	test("a first run that reads nothing leaves no folder behind", async () => {
+		const dir = await folderDir("folder-nothing");
+		const summary = await write(dir, []);
+		expect(summary).toMatchObject({ pages: 0, written: 0 });
+		expect(await stat(dir).catch(() => undefined)).toBeUndefined();
+	});
+
+	test("a second run into the same folder is refused while the first runs", async () => {
+		const dir = await folderDir("folder-busy");
+		let release = () => {};
+		const held = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		async function* slow(): AsyncGenerator<ReadResult> {
+			yield page("guide");
+			await held;
+		}
+		const first = writeFolder(dir, slow(), {
+			seedUrl,
+			scope: "/docs/",
+			complete: async () => true,
+		});
+		await Bun.sleep(50);
+		await expect(write(dir, [page("a")])).rejects.toThrow(
+			"is in use by another DocSnap run",
+		);
+		release();
+		expect(await first).toMatchObject({ pages: 1 });
+		expect(await files(dir)).toEqual(sorted(folderIndexName, "guide.md"));
+	});
+
+	test("takes over the lock of a run that died", async () => {
+		const dir = await folderDir("folder-dead-lock");
+		await mkdir(join(dir, ".docsnap", "lock"), { recursive: true });
+		// No process has this pid.
+		await writeFile(join(dir, ".docsnap", "lock", "owner"), "2147483646 x\n");
+		expect(await write(dir, [page("guide")])).toMatchObject({ pages: 1 });
+		expect(await files(dir)).toEqual(sorted(folderIndexName, "guide.md"));
+	});
+
+	test("a run killed while reading leaves nothing the next run commits", async () => {
+		const dir = await folderDir("folder-killed-staging");
+		// What a killed first run leaves: staged pages, no journal.
+		await mkdir(join(dir, ".docsnap", "staging"), { recursive: true });
+		await writeFile(join(dir, ".docsnap", "staging", "stale.md"), "stale");
+		expect(await write(dir, [page("guide")])).toMatchObject({ pages: 1 });
+		expect(await files(dir)).toEqual(sorted(folderIndexName, "guide.md"));
+	});
+
+	test("finishes a commit a crash interrupted before anything else", async () => {
+		const dir = await folderDir("folder-replay");
+		await write(dir, [page("guide"), page("old")]);
+		// A crash after the journal was written and one file moved.
+		const index = {
+			docsnap: 1,
+			seed: seedUrl,
+			scope: "/docs/",
+			pages: [
+				{
+					path: "guide",
+					url: `${seedUrl}guide`,
+					contentHash: "new",
+					files: ["guide.md"],
+				},
+				{
+					path: "new",
+					url: `${seedUrl}new`,
+					contentHash: "new",
+					files: ["new.md"],
+				},
+			],
+		};
+		await mkdir(join(dir, ".docsnap", "staging"), { recursive: true });
+		await writeFile(join(dir, ".docsnap", "staging", "new.md"), "new page");
+		await writeFile(join(dir, "guide.md"), "moved before the crash");
+		await writeFile(
+			join(dir, ".docsnap", "commit.json"),
+			JSON.stringify({
+				index,
+				files: ["guide.md", "new.md"],
+				removals: ["old.md"],
+			}),
+		);
+		// The next run replays the commit first, then reads nothing new.
+		expect(await write(dir, [])).toMatchObject({ pages: 0, kept: 2 });
+		expect(await files(dir)).toEqual(
+			sorted(folderIndexName, "guide.md", "new.md"),
+		);
+		expect(await readFile(join(dir, "new.md"), "utf8")).toBe("new page");
+		expect(await readFile(join(dir, "guide.md"), "utf8")).toBe(
+			"moved before the crash",
+		);
+		expect(
+			(await readFolderIndex(dir))?.pages.map((entry) => entry.path),
+		).toEqual(["guide", "new"]);
+	});
+
+	test("gives a page with a very long URL a short path", async () => {
+		const dir = await folderDir("folder-long-url");
+		const long = page(
+			Array.from(
+				{ length: 50 },
+				(_, index) => `part-${index}-${"x".repeat(100)}`,
+			).join("/"),
+		);
+		expect(await write(dir, [long])).toMatchObject({ pages: 1 });
+		const [written] = (await files(dir)).filter((file) => file.endsWith(".md"));
+		expect(written!.length).toBeLessThan(200);
 	});
 });
 

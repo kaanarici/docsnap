@@ -181,7 +181,8 @@ test("section reads retain footnote exceptions and image reference definitions",
 	expect(result.markdown).not.toContain("Other content.");
 	expect(result.markdown).toContain("Available only for annual billing.");
 	expect(result.markdown).toContain("The account must remain active.");
-	expect(result.markdown).toContain("[figure]: <./diagram.svg>");
+	// Reference definitions resolve against the page, like inline links.
+	expect(result.markdown).toContain(`[figure]: ${origin}/diagram.svg`);
 	expect(result.images).toEqual([
 		{ url: `${origin}/diagram.svg`, alt: "Diagram" },
 	]);
@@ -310,7 +311,7 @@ test("read CLI prints content on stdout and source metadata on stderr", async ()
 	const plain = await run([]);
 	expect(plain.exitCode).toBe(0);
 	expect(plain.stdout).toStartWith("# Service guide {#service-guide}\n");
-	expect(plain.stdout).toEndWith("[Download](./download)\n");
+	expect(plain.stdout).toEndWith(`[Download](${origin}/download)\n`);
 	expect(JSON.parse(plain.stderr)).toEqual({
 		contentTrust: "unverified_web",
 		sourceUrl: `${origin}/guide.md`,

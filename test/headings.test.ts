@@ -239,9 +239,10 @@ test("fragment links between crawled pages name ids the written target keeps", a
 	expect(folder).toMatchObject({ pages: 2, complete: true });
 	const index = await readFile(`${outDir}/index.md`, "utf8");
 	const target = await readFile(`${outDir}/collections.md`, "utf8");
-	// Links stay as the source wrote them; the page's link list resolves them.
-	expect(index).toContain("(/docs/collections#chainmap-objects)");
-	expect(index).toContain("(/docs/collections#collections.Counter)");
+	// A link to another page in the folder points at its Markdown file, and
+	// the id it names is one the file keeps.
+	expect(index).toContain("(collections.md#chainmap-objects)");
+	expect(index).toContain("(collections.md#collections.Counter)");
 	const home = pages.find((page) => page.url === `${origin}/docs/`);
 	expect(home?.links).toContain(`${origin}/docs/collections`);
 	expect(target).toContain("{#chainmap-objects}");

@@ -233,12 +233,13 @@ export async function inspect(
 		input.result.ok &&
 		!input.result.document &&
 		/html/i.test(input.result.contentType);
+	// Chrome reads pages only when asked to (auto: app shells; always:
+	// every page). A screenshot or PDF is itself a request for Chrome.
 	if (
 		renderable &&
-		settings.render !== "never" &&
-		(needsChrome(inspection.record) ||
+		(wantsCapture ||
 			settings.render === "always" ||
-			wantsCapture)
+			(settings.render === "auto" && needsChrome(inspection.record)))
 	) {
 		await renderInto(inspection, input, settings, context, extraction);
 	}
@@ -247,13 +248,11 @@ export async function inspect(
 	if (wantsCapture) {
 		const reason =
 			inspection.captureError ??
-			(settings.render === "never"
-				? "rendering is off (--render never)"
-				: !renderable
-					? "the page is not HTML"
-					: context.chrome.unavailable
-						? `Chrome unavailable: ${context.chrome.unavailable}`
-						: "the Chrome render was skipped");
+			(!renderable
+				? "the page is not HTML"
+				: context.chrome.unavailable
+					? `Chrome unavailable: ${context.chrome.unavailable}`
+					: "the Chrome render was skipped");
 		inspection.capture ??= {};
 		const capture = inspection.capture;
 		for (const [key, label] of [

@@ -110,14 +110,55 @@ test("parses --timeout as seconds on every command that fetches", () => {
 	).toThrow("--timeout");
 });
 
-test("--render takes a mode, and alone means Chrome for every page", () => {
-	expect(
-		parseArgs(["https://docs.example.com", "--render", "never"]),
-	).toMatchObject({ options: { render: "never" } });
+test("Chrome is opt-in: --render alone means app shells, or takes a mode", () => {
+	expect(parseArgs(["https://docs.example.com"])).not.toHaveProperty(
+		"options.render",
+	);
 	expect(parseArgs(["--render", "https://docs.example.com"])).toMatchObject({
-		options: { render: "always" },
+		options: { render: "auto" },
 		positionals: ["https://docs.example.com"],
 	});
+	expect(
+		parseArgs(["https://docs.example.com", "--render", "always"]),
+	).toMatchObject({ options: { render: "always" } });
+});
+
+test("an app shell fails without Chrome and says how to opt in", async () => {
+	const site = docsServer((path) =>
+		path === "/app"
+			? new Response(
+					'<html><head><title>App</title></head><body><div id="root"></div><script src="/app.js"></script></body></html>',
+					{ headers: { "content-type": "text/html" } },
+				)
+			: undefined,
+	);
+	try {
+		const { exitCode, stderr } = await runCli([`${site.origin}/app`], site.env);
+		expect(exitCode).toBe(1);
+		expect(JSON.parse(stderr)).toMatchObject({
+			ok: false,
+			next: "Retry with --render to let local Chrome load the page.",
+			error: { code: "APP_SHELL" },
+		});
+		const shot = await runCli(
+			[
+				`${site.origin}/app`,
+				"-f",
+				"screenshot",
+				"-o",
+				"x.png",
+				"--render",
+				"never",
+			],
+			site.env,
+		);
+		expect(shot.exitCode).toBe(2);
+		expect(JSON.parse(shot.stderr).message).toBe(
+			"Screenshots and PDFs need local Chrome; --render never forbids it",
+		);
+	} finally {
+		site.stop();
+	}
 });
 
 test("rejects unknown flags, missing arguments, and extra arguments", () => {
@@ -164,6 +205,39 @@ test("returns version as one JSON result", async () => {
 		error: null,
 		warnings: [],
 	});
+});
+
+test("a crawl that reads no page fails with the reason and writes nothing", async () => {
+	const site = docsServer(() => undefined);
+	try {
+		const dir = join(await tempDir("cli-nothing"), "folder");
+		const { exitCode, stdout, stderr } = await runCli(
+			["crawl", `${site.origin}/docs/`, "-o", dir],
+			site.env,
+		);
+		expect(exitCode).toBe(1);
+		expect(stdout).toBe("");
+		expect(JSON.parse(stderr)).toMatchObject({
+			ok: false,
+			message: `Read no pages from ${site.origin}/docs/: HTTP 404`,
+			error: { code: "NOT_FOUND", retryable: false },
+		});
+		expect(await readdir(dir).catch(() => undefined)).toBeUndefined();
+		const lines = await runCli(["crawl", `${site.origin}/docs/`], site.env);
+		expect(lines.exitCode).toBe(1);
+	} finally {
+		site.stop();
+	}
+});
+
+test("refuses a URL that carries a credential", async () => {
+	const { exitCode, stderr } = await runCli([
+		"https://docs.example.com/guide?api_key=s3cr3t",
+	]);
+	expect(exitCode).toBe(2);
+	expect(JSON.parse(stderr).message).toBe(
+		"Unsafe URL: credential-like query parameters are not allowed",
+	);
 });
 
 test("returns a structured usage error on stderr for an unsafe URL", async () => {
@@ -294,6 +368,7 @@ test("crawl -o returns one structured result", async () => {
 		]);
 		expect(result).toMatchObject({
 			ok: true,
+			message: `Read 2 pages into ${dir}: 2 files written, 0 unchanged.`,
 			data: {
 				folder: { pages: 2, written: 2, complete: true },
 				crawl: { pages: 2, failed: 0, complete: true },

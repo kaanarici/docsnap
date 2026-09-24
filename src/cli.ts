@@ -21,7 +21,8 @@ import {
 // job starts it by path.
 export const cliEntry = fileURLToPath(new URL("./entry.ts", import.meta.url));
 
-const fetchHelp = `  --render [auto|always|never]  use local Chrome for app shells (auto, the default), every page, or never
+const fetchHelp = `  --render [auto|always]        read through local Chrome: auto (the bare flag) for pages
+                                that serve an empty app shell, always for every page; off by default
   --prefer-markdown             probe a page's Markdown alternate (page.md) first
   --no-ocr                      skip reading text in images and scanned PDF pages
   --timeout <seconds>           idle timeout per request; default 10
@@ -133,9 +134,9 @@ const flag = (
 ): Flag => ({ key, kind, ...more });
 
 const fetchFlags = {
-	// A bare --render means Chrome for every page.
+	// Chrome is opt-in; a bare --render uses it for app shells only.
 	"--render": flag("render", "text", {
-		optional: { bare: "always", accepts: /^(?:auto|always|never)$/ },
+		optional: { bare: "auto", accepts: /^(?:auto|always|never)$/ },
 	}),
 	"--prefer-markdown": flag("preferMarkdown"),
 	"--no-ocr": flag("ocr", "off"),
@@ -477,6 +478,14 @@ async function runRead(parsed: Parsed, signal: AbortSignal) {
 		throw new InputError(
 			`${chosen.find((value) => binaryFormats.has(value))} output needs -o <file>`,
 		);
+	if (
+		parsed.options["render"] === "never" &&
+		chosen.some((value) => binaryFormats.has(value))
+	)
+		throw new InputError(
+			"Screenshots and PDFs need local Chrome; --render never forbids it",
+			"Drop --render never.",
+		);
 	const { read } = await import("./read.ts");
 	const { pageJson, render } = await import("./write/formats.ts");
 	const result = await read(url, {
@@ -558,8 +567,9 @@ function failRead(
 		{
 			message: result.error,
 			next:
-				result.failureKind === "app_shell" && options["render"] === "never"
-					? "Retry without --render never to let local Chrome load the page."
+				result.failureKind === "app_shell" &&
+				(options["render"] ?? "never") === "never"
+					? "Retry with --render to let local Chrome load the page."
 					: result.failureKind === "blocked"
 						? "The site refused automated access. Use its API, docs repository, or llms.txt instead."
 						: result.failureKind === "unsupported"
@@ -604,7 +614,9 @@ async function runCrawl(parsed: Parsed, signal: AbortSignal) {
 			);
 		for await (const page of run)
 			process.stdout.write(`${JSON.stringify(pageJson(page))}\n`);
-		process.stderr.write(`${JSON.stringify(await run.summary)}\n`);
+		const summary = await run.summary;
+		process.stderr.write(`${JSON.stringify(summary)}\n`);
+		if (summary.pages === 0) process.exitCode ||= 1;
 		return;
 	}
 	const { writeFolder } = await import("./write/folder.ts");
@@ -616,15 +628,57 @@ async function runCrawl(parsed: Parsed, signal: AbortSignal) {
 		complete: async () => (await run.summary).complete,
 	});
 	const summary = await run.summary;
+	if (folder.pages === 0) return readNothing(url, summary);
 	respond(
 		{
-			message: `Wrote ${folder.pages} pages to ${folder.dir}.`,
+			message: `Read ${folder.pages} pages into ${folder.dir}: ${folderChanges(folder)}.`,
 			next: summary.complete
 				? "Read or grep the folder; docsnap.json maps files to URLs."
 				: "The crawl was incomplete; pages from earlier runs were kept. Rerun to fill gaps.",
 			warnings: crawlWarnings(summary),
 		},
 		{ data: { folder, crawl: summary } },
+	);
+}
+
+function folderChanges(folder: import("./write/folder.ts").FolderSummary) {
+	const parts = [
+		`${folder.written} files written`,
+		`${folder.unchanged} unchanged`,
+	];
+	if (folder.removed) parts.push(`${folder.removed} pages removed`);
+	if (folder.kept) parts.push(`${folder.kept} earlier pages kept`);
+	return parts.join(", ");
+}
+
+// A crawl or archive that read no page failed, whatever else it did; it
+// changed nothing on disk.
+function readNothing(url: string, summary: import("./crawl.ts").CrawlSummary) {
+	const seed = summary.seedFailure;
+	respond(
+		{
+			message: `Read no pages from ${url}${seed ? `: ${seed.error}` : "."}`,
+			next:
+				seed?.failureKind === "app_shell"
+					? "Retry with --render to let local Chrome load the pages."
+					: seed
+						? "Run docsnap <url> to see the failure in full."
+						: "Check the URL and the --include and --exclude filters.",
+			warnings: crawlWarnings(summary),
+		},
+		{
+			error: {
+				code: !seed
+					? "EMPTY"
+					: seed.status === 429
+						? "RATE_LIMITED"
+						: seed.failureKind.toUpperCase(),
+				retryable: seed
+					? seed.status === 429 || failureCanRetry(seed.failureKind)
+					: false,
+				details: summary,
+			},
+		},
 	);
 }
 
@@ -675,6 +729,8 @@ async function runArchive(parsed: Parsed, signal: AbortSignal) {
 			: {}),
 		...(formatsWanted.length ? { formats: formatsWanted } : {}),
 	});
+	if (result.crawl.pages === 0)
+		return readNothing(parsed.positionals[0]!, result.crawl);
 	const { added, modified, deleted } = result.changes;
 	respond(
 		{

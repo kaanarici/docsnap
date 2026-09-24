@@ -101,18 +101,26 @@ test("a read renders a readable page for its captures and keeps them", async () 
 	}
 });
 
+test("a screenshot is a request for Chrome, whatever the render mode", async () => {
+	// Reading never goes through Chrome here; the capture still does.
+	const settings: Settings = { ...rendering(), render: "never" };
+	const chrome = createChromeSession(10_000);
+	chrome.browser = new ChromiumRenderer(new FakeView(url, tallPage), settings);
+	try {
+		const inspection = await inspect(
+			{ url, source: "seed", wasSeed: true, fetched: okFetch(url, html) },
+			settings,
+			{ chrome, capture: { screenshot: true } },
+		);
+		expect(decoded(inspection.capture?.screenshot)).toBe("png bytes");
+	} finally {
+		await closeChromeSession(chrome);
+	}
+});
+
 test("a capture that cannot happen says why on the page", async () => {
 	const chrome = createChromeSession(10_000);
 	try {
-		const off = await inspect(
-			{ url, source: "seed", wasSeed: true, fetched: okFetch(url, html) },
-			{ ...rendering(), render: "never" },
-			{ chrome, capture: { screenshot: true, pdf: true } },
-		);
-		expect(off.capture?.warnings).toEqual([
-			"Screenshot unavailable: rendering is off (--render never)",
-			"PDF unavailable: rendering is off (--render never)",
-		]);
 		const data = await inspect(
 			{
 				url: `${url}.json`,
@@ -122,7 +130,7 @@ test("a capture that cannot happen says why on the page", async () => {
 					contentType: "application/json",
 				}),
 			},
-			{ ...rendering(), render: "auto" },
+			rendering(),
 			{ chrome, capture: { screenshot: true } },
 		);
 		expect(data.record.ok).toBe(true);

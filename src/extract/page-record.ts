@@ -1,6 +1,6 @@
 import { hashContent } from "../core/hash.ts";
 import { maxLinksPerPage } from "../core/limits.ts";
-import { markdownLinkHrefs } from "../core/markdown.ts";
+import { absoluteLinks, markdownLinkHrefs } from "../core/markdown.ts";
 import { wordCount } from "../core/text.ts";
 import type {
 	DiscoverySource,
@@ -57,7 +57,10 @@ export function recordFromExtracted(
 			? extracted.markdown.trim()
 			: cleanMarkdown(extracted.markdown);
 	const title = titleFromContent(cleaned, extracted.title);
-	const markdown = annotateHeadings(cleaned, extracted.headingIds);
+	const markdown = absoluteLinks(
+		annotateHeadings(cleaned, extracted.headingIds),
+		result.finalUrl,
+	);
 	const shell = kind === "app-shell";
 	const emptyError = shell ? shellError : "empty content";
 	const fail = (error: string, failureKind: FailureKind) =>
