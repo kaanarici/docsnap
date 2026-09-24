@@ -402,10 +402,9 @@ describe("crawl", () => {
 			expect(summary).toMatchObject({
 				pages: 1,
 				failed: limited.size,
-				stopReason: "rate_limited",
+				rateLimited: { retryAt: expect.any(String) },
 				complete: false,
 			});
-			expect(summary.retryAt).toBeString();
 		}
 	});
 

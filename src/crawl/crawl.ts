@@ -40,8 +40,9 @@ export type CrawlSummary = {
 	complete: boolean;
 	maxReached: boolean;
 	discoveryTruncated: boolean;
-	stopReason?: "rate_limited";
-	retryAt?: string;
+	// Set when a site rate-limited the crawl: it got no more requests, and
+	// it may have named when to come back.
+	rateLimited?: { retryAt?: string };
 	// Why the URL the crawl started from could not be read.
 	seedFailure?: { error: string; failureKind: FailureKind; status: number };
 	// Set when the seed origin's robots.txt could not be read. Discovered
@@ -269,7 +270,7 @@ async function finish(crawl: Crawl): Promise<CrawlSummary> {
 	summary.complete =
 		exhausted &&
 		!summary.discoveryTruncated &&
-		!summary.stopReason &&
+		!summary.rateLimited &&
 		!summary.robots &&
 		!crawl.transient &&
 		!queue.skipped &&
@@ -298,9 +299,8 @@ function countFailure(
 	const { error, failureKind, status } = record;
 	if (wasSeed) summary.seedFailure ??= { error, failureKind, status };
 	if (status === 429) {
-		summary.stopReason = "rate_limited";
-		const retryAt = laterRetry(summary.retryAt, record.retryAt);
-		if (retryAt) summary.retryAt = retryAt;
+		const retryAt = laterRetry(summary.rateLimited?.retryAt, record.retryAt);
+		summary.rateLimited = retryAt ? { retryAt } : {};
 	}
 	summary.failed++;
 	summary.byFailureKind[failureKind] =

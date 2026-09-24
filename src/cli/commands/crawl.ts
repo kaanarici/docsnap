@@ -128,9 +128,9 @@ export function crawlWarnings(summary: CrawlSummary): string[] {
 		warnings.push(
 			"Some listed pages were not tried: an index (llms.txt, a sitemap) could not be read, or it listed more URLs than a crawl follows.",
 		);
-	if (summary.stopReason === "rate_limited")
+	if (summary.rateLimited)
 		warnings.push(
-			`The site rate-limited the crawl${summary.retryAt ? ` until ${summary.retryAt}` : ""}.`,
+			`The site rate-limited the crawl${summary.rateLimited.retryAt ? ` until ${summary.rateLimited.retryAt}` : ""}.`,
 		);
 	if (summary.robots)
 		warnings.push(
