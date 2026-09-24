@@ -26,12 +26,8 @@ const supportBySettings = new WeakMap<
 const markdownContentType = /markdown|mdx|text\/plain/i;
 
 export function markdownAlternateUrl(raw: string): string | undefined {
-	let url: URL;
-	try {
-		url = new URL(raw);
-	} catch {
-		return undefined;
-	}
+	const url = URL.parse(raw);
+	if (!url) return undefined;
 	if (
 		url.search ||
 		/\.(?:md|mdx|txt)$/i.test(url.pathname) ||
@@ -181,6 +177,10 @@ function supportFor(settings: Settings) {
 	return support;
 }
 
+// Whether the gate lets the guessed alternate be probed. One that cannot
+// decide, as when robots.txt did not load before the run was cancelled,
+// allows no guess: the alternate is optional, and the requested page goes
+// through its own checks.
 async function allowed(url: string, gate: FetchUrlGate | undefined) {
 	if (!gate) return true;
 	try {

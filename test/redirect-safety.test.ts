@@ -245,6 +245,36 @@ describe("redirect target safety", () => {
 			server.stop(true);
 		}
 	});
+
+	test("a run cancelled while a redirect's gate decides stops, not fails the page", async () => {
+		const server = Bun.serve({
+			hostname: "127.0.0.1",
+			port: 0,
+			fetch: () =>
+				new Response(null, { status: 302, headers: { location: "/next" } }),
+		});
+		const origin = `http://127.0.0.1:${server.port}`;
+		allowTestOrigin(origin);
+		const run = new AbortController();
+		const cancelled = new Error("run cancelled");
+		try {
+			const fetched = fetchText(
+				`${origin}/start`,
+				testSettings({ signal: run.signal }),
+				{
+					accept: "text/html",
+					// Cancelled while robots.txt would still be loading.
+					gate: () => {
+						run.abort(cancelled);
+						return new Promise<boolean>(() => {});
+					},
+				},
+			);
+			await expect(fetched).rejects.toBe(cancelled);
+		} finally {
+			server.stop(true);
+		}
+	});
 });
 
 function isSocketPath(address: string | AddressInfo): address is string {

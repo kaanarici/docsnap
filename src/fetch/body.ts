@@ -44,7 +44,10 @@ export function decodeResponseBody(response: HttpResponse, body: Uint8Array) {
 	for (const encoding of candidates) {
 		try {
 			return new TextDecoder(encoding, { fatal: true }).decode(body);
-		} catch {}
+		} catch {
+			// A label TextDecoder does not know, or bytes that are not in that
+			// encoding: the next candidate, and at last UTF-8 with replacements.
+		}
 	}
 	return new TextDecoder().decode(body);
 }

@@ -109,7 +109,7 @@ export async function fetchText(
 				: undefined;
 		if (fallback && !triedRouteFallbacks.has(fallback)) {
 			redirects = result.redirects ?? redirects;
-			if (!(await urlAllowed(fallback, allowUrl, signal))) {
+			if (!(await urlAllowed(fallback, request))) {
 				const [error, kind] = deniedUrl(fallback, signal);
 				return fail(url, fallback, result.status, error, kind, redirects);
 			}
@@ -122,7 +122,7 @@ export async function fetchText(
 		redirects = [...(result.redirects ?? [])];
 		const hop = redirectHop(result.finalUrl, next, "refresh", result.status);
 		if (hop) redirects.push(hop);
-		if (!(await urlAllowed(next, allowUrl, signal))) {
+		if (!(await urlAllowed(next, request))) {
 			const [error, kind] = deniedUrl(next, signal);
 			return fail(url, next, result.status, error, kind, redirects);
 		}
@@ -291,7 +291,7 @@ async function follow(
 		return failure(from, "too many redirects", "http");
 	const hop = redirectHop(from, redirect, "http", response.status);
 	if (hop) trail.redirects.push(hop);
-	if (!(await urlAllowed(redirect, request.allowUrl, signal))) {
+	if (!(await urlAllowed(redirect, request))) {
 		const [error, kind] = deniedUrl(redirect, signal);
 		return failure(redirect, error, kind);
 	}
@@ -396,22 +396,19 @@ async function applyPlugins(
 	return noting(result);
 }
 
-async function urlAllowed(
-	url: string,
-	allowUrl: FetchUrlGate | undefined,
-	signal?: AbortSignal,
-) {
+// Whether the gate lets the fetch go on to url. It speaks for HTTP URLs
+// only; the transport refuses any other with its own reason. A gate that
+// cannot decide allows nothing, and the fetch fails as refused or timed out,
+// but a cancelled run stops, as it does everywhere else in the fetch.
+async function urlAllowed(url: string, request: FetchRequest) {
+	const { allowUrl, signal, settings } = request;
 	if (!allowUrl) return true;
-	try {
-		const parsed = new URL(url);
-		if (parsed.protocol !== "http:" && parsed.protocol !== "https:")
-			return true;
-	} catch {
-		return true;
-	}
+	const protocol = URL.parse(url)?.protocol;
+	if (protocol !== "http:" && protocol !== "https:") return true;
 	try {
 		return await awaitWithSignal(Promise.resolve(allowUrl(url)), signal);
 	} catch {
+		if (settings.signal?.aborted) throw settings.signal.reason;
 		return false;
 	}
 }

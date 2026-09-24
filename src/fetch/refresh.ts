@@ -16,13 +16,11 @@ export function refreshUrl(result: FetchResult): string | undefined {
 	);
 	const target = refreshTarget(content?.[1] ?? content?.[2] ?? content?.[3]);
 	if (!target) return undefined;
-	try {
-		const url = new URL(target.replace(/^['"]|['"]$/g, ""), result.finalUrl);
-		url.hash = "";
-		return url.href;
-	} catch {
-		return undefined;
-	}
+	// A browser ignores a refresh to something that is no URL, and so does this.
+	const url = URL.parse(target.replace(/^['"]|['"]$/g, ""), result.finalUrl);
+	if (!url) return undefined;
+	url.hash = "";
+	return url.href;
 }
 
 function refreshTarget(content: string | undefined): string | undefined {
