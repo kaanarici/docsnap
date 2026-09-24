@@ -1,4 +1,6 @@
-import { describe, expect, test } from "bun:test";
+import { beforeAll, describe, expect, test } from "bun:test";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import type { FetchedUrl } from "../src/core/types.ts";
 import { extractDocument } from "../src/extract/document.ts";
 import {
@@ -7,9 +9,10 @@ import {
 	tesseractPage,
 	visionPage,
 } from "../src/extract/ocr.ts";
+import { visionHelper } from "../src/extract/ocr-sandbox.ts";
 import { read } from "../src/index.ts";
 import { textPdf } from "./document-binaries.ts";
-import { serve } from "./fixtures.ts";
+import { serve, tempDir } from "./fixtures.ts";
 import { textImage, withScannedPage } from "./ocr-fixtures.ts";
 
 const onMac = process.platform === "darwin";
@@ -84,6 +87,12 @@ test("joins tesseract words into lines and paragraphs", () => {
 });
 
 describe.skipIf(!onMac)("Vision OCR", () => {
+	// Vision compiles its models the first time it runs on a machine, and
+	// after each macOS update; that time is not what these tests measure.
+	beforeAll(async () => {
+		await recognizeImage(await textImage(sentence));
+	}, 300_000);
+
 	test("reads an image's format, size, and text", async () => {
 		const png = await textImage(sentence);
 		const { origin } = serve((path) =>
@@ -152,6 +161,50 @@ describe.skipIf(!onMac)("Vision OCR", () => {
 		expect(ocrEngine("image")).toBe("vision");
 		expect(ocrEngine("pdf")).toBe("vision");
 	});
+});
+
+describe.skipIf(!onMac)("OCR helper sandbox", () => {
+	test("a helper reads its input but not the user's files, network, or environment", async () => {
+		const folder = await tempDir("ocr-sandbox");
+		const secret = join(folder, "secret.txt");
+		await writeFile(secret, "the user's secret");
+		const server = serve(() => new Response("reached"));
+		// Reports what the helper reaches, run in place of the OCR script.
+		const probe = `
+ObjC.import("Foundation");
+function run([secret, folder, url]) {
+	const files = $.NSFileManager.defaultManager;
+	const input = $.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile;
+	return JSON.stringify({
+		input: ObjC.unwrap($.NSString.alloc.initWithDataEncoding(input, 4)),
+		systemFile: !$.NSData.dataWithContentsOfFile("/System/Library/CoreServices/SystemVersion.plist").isNil(),
+		secretExists: files.fileExistsAtPath(secret),
+		secret: !$.NSData.dataWithContentsOfFile(secret).isNil(),
+		listing: !files.contentsOfDirectoryAtPathError(folder, $()).isNil(),
+		written: files.createFileAtPathContentsAttributes(folder + "/written", $(), $()),
+		fetched: !$.NSData.dataWithContentsOfURL($.NSURL.URLWithString(url)).isNil(),
+		environment: Object.keys(ObjC.deepUnwrap($.NSProcessInfo.processInfo.environment)),
+	});
+}`;
+		const helper = await visionHelper(probe, [secret, folder, server.origin]);
+		const child = Bun.spawn(helper.argv, {
+			env: helper.env,
+			stdin: new TextEncoder().encode("page bytes"),
+			stdout: "pipe",
+		});
+		const reached = JSON.parse(await new Response(child.stdout).text());
+		expect(reached).toMatchObject({
+			input: "page bytes",
+			systemFile: true,
+			secretExists: true,
+			secret: false,
+			listing: false,
+			written: false,
+			fetched: false,
+		});
+		expect(reached.environment).not.toContain("PATH");
+		expect(server.requests).toEqual([]);
+	}, 20_000);
 });
 
 describe.skipIf(!onMac || !Bun.which("tesseract"))("tesseract OCR", () => {

@@ -251,7 +251,8 @@ as such. Its user agent names DocSnap, and `--user-agent` can change it.
   same checks and robots.txt, within request, byte, and time budgets.
   Downloads are denied, and storage is cleared between sites.
 - OCR runs on your machine. On macOS its helper is sandboxed with no network
-  and no file writes.
+  and no access to your files, clipboard, or other programs' settings; it
+  writes only its compiled models, in `~/Library/Caches/docsnap`.
 - DocSnap refuses URLs whose query carries a credential, such as a token,
   key, or signature, so a secret never reaches its requests, outputs, or
   archive.
