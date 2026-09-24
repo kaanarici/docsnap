@@ -63,8 +63,9 @@ ${fetchHelp}`,
 	map: `Usage:
   docsnap map <url> [flags]
 
-Lists the pages a crawl would start from (seed, llms.txt, sitemaps, seed links)
-without reading them.
+Lists the pages a crawl would start from: the seed, its links, and what its
+llms.txt files and sitemaps list. It reads only those indexes, and the
+index.md files an llms.txt lists, not the pages.
 
 Flags:
 ${crawlHelp}
@@ -689,7 +690,7 @@ function crawlWarnings(summary: import("./crawl.ts").CrawlSummary) {
 		warnings.push("Stopped at the page limit; raise --max for more.");
 	else if (summary.discoveryTruncated)
 		warnings.push(
-			"Discovery reached its URL limit; some pages were not tried.",
+			"Some listed pages were not tried: an index (llms.txt, a sitemap) could not be read, or it listed more URLs than a crawl follows.",
 		);
 	if (summary.stopReason === "rate_limited")
 		warnings.push(
