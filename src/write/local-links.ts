@@ -9,7 +9,8 @@ import type { FolderIndex } from "./layout.ts";
 // absolute, as extraction left them.
 export async function linkStaged(
 	staging: string,
-	staged: readonly string[],
+	// Each staged file: its name in staging, and its path in the folder.
+	staged: ReadonlyArray<readonly [string, string]>,
 	index: FolderIndex,
 ): Promise<void> {
 	const targets = unambiguousIndex(
@@ -41,9 +42,9 @@ export async function linkStaged(
 		}
 		return target ?? undefined;
 	};
-	for (const file of staged) {
+	for (const [name, file] of staged) {
 		if (!file.endsWith(".md")) continue;
-		const path = join(staging, file);
+		const path = join(staging, name);
 		const markdown = await readFile(path, "utf8");
 		const linked = localLinks(markdown, file, lookup);
 		if (linked !== markdown) await writeFile(path, linked);

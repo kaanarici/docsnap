@@ -1,57 +1,154 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { lstat, mkdir, rename, rm, rmdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { errorCode, InputError } from "./errors.ts";
+import { errorCode, InputError, isNotFound } from "./errors.ts";
+import { readStateFile } from "./fs-safety.ts";
 
-// A lock that never got its owner written is left from a crash between the
-// two steps of taking it, once it is this old.
-const ownerlessGraceMs = 10_000;
+// A lock whose owner file is missing or not yet whole was left by a crash
+// while it was taken, once it has been that way this long.
+const unnamedGraceMs = 10_000;
+const maxOwnerBytes = 4096;
 
-// Takes an exclusive lock: a directory holding its owner's pid. A lock whose
-// owner process is gone, or that never got an owner, is taken over; a live
-// one is waited on for waitMs, then refused. Returns the release function,
-// which removes the lock only while this run still owns it.
+// Takes an exclusive lock: a directory, which only one run can create,
+// holding a file that names its owner's pid. A lock whose owner process is
+// gone, or that never got its owner named, is taken over; a live one is
+// waited on for waitMs, then refused. Returns the release function, which
+// removes the lock only while this run still owns it.
 export async function acquireLock(
 	path: string,
 	options: { waitMs: number; holder: string },
 ): Promise<() => Promise<void>> {
 	const token = randomUUID();
 	const owner = join(path, "owner");
+	const self = `${process.pid} ${token}\n`;
 	const started = Date.now();
 	for (;;) {
-		try {
-			await mkdir(path);
-		} catch (error) {
-			if (errorCode(error) !== "EEXIST") throw error;
-			const held = await readFile(owner, "utf8").catch(() => undefined);
-			const pid = Number(held?.split(" ")[0]);
-			const stale =
-				held === undefined
-					? await olderThan(path, ownerlessGraceMs)
-					: !processAlive(pid);
-			if (stale) {
-				await rm(path, { recursive: true, force: true });
-				continue;
+		if (await createDirectory(path)) {
+			try {
+				if (await nameOwner(owner, self)) break;
+			} catch (error) {
+				// A lock this run created but could not name is no lock.
+				await rmdir(path).catch(() => undefined);
+				throw error;
 			}
-			if (Date.now() - started >= options.waitMs)
-				throw new InputError(
-					`${options.holder} is in use by another DocSnap run${pid ? ` (pid ${pid})` : ""}`,
-					"Wait for that run to finish, or stop it.",
-				);
-			await Bun.sleep(250);
 			continue;
 		}
-		try {
-			await writeFile(owner, `${process.pid} ${token}\n`, { flag: "wx" });
-		} catch (error) {
+		const held = await readOwner(owner);
+		if (await isStale(path, held)) {
+			if (await takeOver(path, owner, held, self, token)) break;
+			continue;
+		}
+		if (Date.now() - started >= options.waitMs)
+			throw new InputError(
+				`${options.holder} is in use by another DocSnap run${held?.pid ? ` (pid ${held.pid})` : ""}`,
+				"Wait for that run to finish, or stop it.",
+			);
+		await Bun.sleep(250);
+	}
+	return async () => {
+		if ((await readOwner(owner))?.token === token)
 			await rm(path, { recursive: true, force: true });
+	};
+}
+
+// A lock's owner as its file names it: a pid and token once the file is
+// whole. It is written in one call, but a reader can come between creating
+// the file and writing it.
+type Owner = { pid?: number; token?: string; modifiedMs: number };
+
+async function readOwner(file: string): Promise<Owner | undefined> {
+	let modifiedMs: number;
+	try {
+		modifiedMs = (await lstat(file)).mtimeMs;
+	} catch (error) {
+		if (isNotFound(error)) return undefined;
+		throw error;
+	}
+	const text = await readStateFile(file, maxOwnerBytes).then(
+		(bytes) => bytes?.toString("utf8"),
+		() => undefined,
+	);
+	const [, pid, token] = /^(\d+) (\S+)\n$/.exec(text ?? "") ?? [];
+	return pid && token
+		? { pid: Number(pid), token, modifiedMs }
+		: { modifiedMs };
+}
+
+// Whether a lock's owner is gone: its process no longer runs, or it was
+// never named whole and the lock has sat that way past the grace period.
+async function isStale(path: string, owner: Owner | undefined) {
+	if (owner?.pid !== undefined) return !processAlive(owner.pid);
+	let since = owner?.modifiedMs;
+	if (since === undefined)
+		try {
+			since = (await lstat(path)).mtimeMs;
+		} catch (error) {
+			// Released while we looked: try again.
+			if (isNotFound(error)) return true;
 			throw error;
 		}
-		return async () => {
-			const held = await readFile(owner, "utf8").catch(() => "");
-			if (held.trim().split(" ")[1] === token)
-				await rm(path, { recursive: true, force: true });
-		};
+	return Date.now() - since > unnamedGraceMs;
+}
+
+// Takes over a stale lock without ever removing it, so no other run can
+// create it meanwhile. A lock without an owner file gets this run's, unless
+// another run's comes first. A stale owner file is first moved to a name
+// only this run uses, and replaced only if what was moved is itself stale:
+// another run may have taken the lock over since it was judged, and then
+// its owner file goes back.
+async function takeOver(
+	path: string,
+	owner: string,
+	held: Owner | undefined,
+	self: string,
+	token: string,
+): Promise<boolean> {
+	const info = await lstat(path).catch((error: unknown) => {
+		if (isNotFound(error)) return undefined;
+		throw error;
+	});
+	if (!info) return false;
+	if (!info.isDirectory())
+		throw new Error(`Refusing to take over ${path}: it is not a directory`);
+	if (!held) return nameOwner(owner, self);
+	const claimed = `${owner}.${token}`;
+	try {
+		await rename(owner, claimed);
+	} catch (error) {
+		if (isNotFound(error)) return false;
+		throw error;
+	}
+	const moved = await readOwner(claimed);
+	if (!moved) return false;
+	if (!(await isStale(path, moved))) {
+		await rename(claimed, owner).catch(() => undefined);
+		return false;
+	}
+	const named = await nameOwner(owner, self);
+	await rm(claimed, { recursive: true, force: true });
+	return named;
+}
+
+// Creates the lock's directory; false when it already exists.
+async function createDirectory(path: string) {
+	try {
+		await mkdir(path);
+		return true;
+	} catch (error) {
+		if (errorCode(error) === "EEXIST") return false;
+		throw error;
+	}
+}
+
+// Names this run the lock's owner, unless another run's name comes first
+// or the lock is gone.
+async function nameOwner(owner: string, self: string) {
+	try {
+		await writeFile(owner, self, { flag: "wx" });
+		return true;
+	} catch (error) {
+		if (errorCode(error) === "EEXIST" || isNotFound(error)) return false;
+		throw error;
 	}
 }
 
@@ -62,14 +159,5 @@ function processAlive(pid: number) {
 		return true;
 	} catch (error) {
 		return errorCode(error) === "EPERM";
-	}
-}
-
-async function olderThan(path: string, ms: number) {
-	try {
-		return Date.now() - (await stat(path)).mtimeMs > ms;
-	} catch (error) {
-		// Released while we looked: try again.
-		return errorCode(error) === "ENOENT";
 	}
 }

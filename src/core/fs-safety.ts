@@ -1,5 +1,5 @@
-import { realpathSync } from "node:fs";
-import { lstat, realpath, stat } from "node:fs/promises";
+import { constants, realpathSync } from "node:fs";
+import { type FileHandle, lstat, open, realpath, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import {
 	basename,
@@ -10,7 +10,7 @@ import {
 	relative,
 	resolve,
 } from "node:path";
-import { isNotFound } from "./errors.ts";
+import { errorCode, isNotFound } from "./errors.ts";
 
 const protectedHomeDirs = new Set([
 	"Applications",
@@ -62,6 +62,57 @@ export async function realPathIsInside(
 			if (next === current) return false;
 			current = next;
 		}
+	}
+}
+
+// Reads a file DocSnap keeps its own state in: never through a symlink and
+// never past maxBytes, so a link or a huge file in its place fails instead
+// of being followed or read into memory. Undefined when there is no file.
+export async function readStateFile(
+	path: string,
+	maxBytes: number,
+): Promise<Buffer | undefined> {
+	let file: FileHandle;
+	try {
+		// O_NONBLOCK keeps a FIFO in the file's place from stalling the open.
+		file = await open(
+			path,
+			constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+		);
+	} catch (error) {
+		if (isNotFound(error)) return undefined;
+		// FreeBSD says EMLINK where Linux and macOS say ELOOP.
+		if (errorCode(error) === "ELOOP" || errorCode(error) === "EMLINK")
+			throw new Error(`Refusing to read ${path}: it is a symlink`);
+		throw error;
+	}
+	try {
+		const info = await file.stat();
+		if (!info.isFile())
+			throw new Error(`Refusing to read ${path}: it is not a file`);
+		if (info.size > maxBytes)
+			throw new Error(
+				`Refusing to read ${path}: it is larger than ${
+					maxBytes % 2 ** 20 ? `${maxBytes} bytes` : `${maxBytes / 2 ** 20} MB`
+				}`,
+			);
+		// Room for one byte more than the file holds tells a file that grew.
+		const buffer = Buffer.allocUnsafe(info.size + 1);
+		let length = 0;
+		for (;;) {
+			const { bytesRead } = await file.read(
+				buffer,
+				length,
+				buffer.length - length,
+				length,
+			);
+			if (bytesRead === 0) return buffer.subarray(0, length);
+			length += bytesRead;
+			if (length === buffer.length)
+				throw new Error(`Refusing to read ${path}: it grew while being read`);
+		}
+	} finally {
+		await file.close();
 	}
 }
 

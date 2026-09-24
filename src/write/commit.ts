@@ -2,18 +2,19 @@ import { randomUUID } from "node:crypto";
 import {
 	lstat,
 	mkdir,
+	open,
 	readFile,
 	realpath,
 	rename,
 	rmdir,
 	stat,
 	unlink,
-	writeFile,
 } from "node:fs/promises";
 import { dirname, join, sep } from "node:path";
 import { z } from "zod";
-import { isNotFound } from "../core/errors.ts";
+import { errorMessage, InputError, isNotFound } from "../core/errors.ts";
 import {
+	readStateFile,
 	realPathIsInside,
 	resolveSafeRelativePath,
 } from "../core/fs-safety.ts";
@@ -23,7 +24,9 @@ import {
 	folderIndex,
 	folderIndexName,
 	journalPath,
+	maxIndexBytes,
 	stagingDir,
+	stateDir,
 } from "./layout.ts";
 
 // A folder changes as one commit. Its journal is written before any file
@@ -32,83 +35,150 @@ import {
 // can run again, so the next run finishes a commit a crash interrupted.
 const journal = z.object({
 	index: folderIndex,
-	files: z.array(z.string()),
+	// Each staged file: its name in staging, and its path in the folder.
+	files: z.array(z.tuple([z.string(), z.string()])),
 	removals: z.array(z.string()),
 	cache: cacheIndex.exactOptional(),
 });
 
 export type CommitPlan = z.infer<typeof journal>;
 
+// A journal holds both indexes and the files to move.
+const maxJournalBytes = 2 * maxIndexBytes;
+
 export async function commit(root: string, plan: CommitPlan): Promise<void> {
-	await writeAtomic(journalPath(root), `${JSON.stringify(plan)}\n`);
-	await applyCommit(root, plan);
-	await unlink(journalPath(root));
+	await drain(commitSteps(root, plan));
 }
 
-// Finishes a commit a crash interrupted, from its journal.
+// The commit one step at a time: the journal, each staged file, each
+// removal, each index, then dropping the journal. A crash can stop it after
+// any step.
+export async function* commitSteps(
+	root: string,
+	plan: CommitPlan,
+): AsyncGenerator<void> {
+	await writeAtomic(journalPath(root), `${JSON.stringify(plan)}\n`);
+	yield;
+	yield* applySteps(root, plan);
+	await unlink(journalPath(root));
+	yield;
+}
+
+// Finishes a commit a crash interrupted, from its journal. A journal that
+// cannot be read whole stops the run instead: its staged files stay, and
+// nothing moves until someone decides what to do with them.
 export async function replayCommit(root: string): Promise<void> {
-	let text: string;
+	const path = journalPath(root);
+	const recover = `Remove ${path} and ${stagingDir(root)} to abandon that commit, then run again to rewrite the folder.`;
+	let bytes: Buffer | undefined;
 	try {
-		text = await readFile(journalPath(root), "utf8");
+		bytes = await readStateFile(path, maxJournalBytes);
 	} catch (error) {
-		if (isNotFound(error)) return;
-		throw error;
+		throw new InputError(errorMessage(error), recover);
 	}
+	if (!bytes) return;
 	let parsed: unknown;
 	try {
-		parsed = JSON.parse(text);
+		parsed = JSON.parse(bytes.toString("utf8"));
 	} catch {}
 	const plan = parseWith(journal, parsed);
-	if (plan) await applyCommit(root, plan);
-	await unlink(journalPath(root));
+	if (!plan)
+		throw new InputError(
+			`${path} is damaged, so the commit it records cannot be finished`,
+			recover,
+		);
+	await drain(applySteps(root, plan));
+	await unlink(path);
 }
 
-// A staged file already moved is gone, a removed file stays removed, and
-// the indexes are rewritten whole. A file that already holds the staged
-// bytes is left alone.
-async function applyCommit(root: string, plan: CommitPlan) {
+// The steps after the journal, each of which can run again: a staged file
+// already moved is gone, a removed file stays removed, and the indexes are
+// rewritten whole. A file that already holds the staged bytes is left alone.
+async function* applySteps(
+	root: string,
+	plan: CommitPlan,
+): AsyncGenerator<void> {
 	const staging = stagingDir(root);
 	const directories = new Set<string>([root]);
-	for (const file of plan.files) {
-		const from = resolveSafeRelativePath(staging, file);
+	for (const [name, file] of plan.files) {
+		const from = resolveSafeRelativePath(staging, name);
 		const target = resolveSafeRelativePath(root, file);
 		if (!from || !target)
 			throw new Error(`Refusing to write outside the folder: ${file}`);
-		if (!(await exists(from))) continue;
-		await ensureDirectory(root, dirname(target), directories);
-		if (await sameContent(from, target, file)) await unlink(from);
-		else await rename(from, target);
+		if (await exists(from)) {
+			await ensureDirectory(root, dirname(target), directories);
+			if (await sameContent(from, target, file)) await unlink(from);
+			else await rename(from, target);
+		}
+		yield;
 	}
-	for (const file of plan.removals) await removeOwned(root, file);
+	for (const file of plan.removals) {
+		await removeOwned(root, file);
+		yield;
+	}
 	await writeIfChanged(
 		join(root, folderIndexName),
 		`${JSON.stringify(plan.index, null, 2)}\n`,
 	);
-	if (plan.cache)
+	yield;
+	if (plan.cache) {
 		await writeIfChanged(
 			join(root, cacheIndexFile),
 			`${JSON.stringify(plan.cache)}\n`,
 		);
+		yield;
+	}
 }
 
+async function drain(steps: AsyncIterable<void>) {
+	for await (const _ of steps);
+}
+
+// An index that cannot be read back is replaced, never followed.
 async function writeIfChanged(path: string, content: string) {
-	const current = await readFile(path, "utf8").catch(() => undefined);
-	if (current !== content) await writeAtomic(path, content);
+	const current = await readStateFile(path, maxIndexBytes).catch(
+		() => undefined,
+	);
+	if (!current?.equals(Buffer.from(content))) await writeAtomic(path, content);
 }
 
+// Replaces target through a temporary file, syncing the file before the
+// rename and the directory after it: the journal and the indexes are what
+// the next run trusts after a crash. Page files are not synced one by one.
 async function writeAtomic(target: string, content: string) {
 	const temp = `${target}.${randomUUID()}.tmp`;
-	await writeFile(temp, content, { flag: "wx", mode: 0o644 });
+	const file = await open(temp, "wx", 0o644);
 	try {
+		try {
+			await file.writeFile(content);
+			await file.sync();
+		} finally {
+			await file.close();
+		}
 		await rename(temp, target);
 	} catch (error) {
 		await unlink(temp).catch(() => undefined);
 		throw error;
 	}
+	await syncDirectory(dirname(target));
+}
+
+async function syncDirectory(path: string) {
+	try {
+		const directory = await open(path, "r");
+		try {
+			await directory.sync();
+		} finally {
+			await directory.close();
+		}
+	} catch {
+		// A file system that cannot sync a directory has still renamed.
+	}
 }
 
 // Whether target already holds staged's bytes. A target that is a symlink
-// or not a file is never replaced.
+// or not a file is never replaced, except that a symlink among DocSnap's own
+// state is replaced rather than followed.
 async function sameContent(staged: string, target: string, file: string) {
 	let existing: Awaited<ReturnType<typeof lstat>>;
 	try {
@@ -117,6 +187,8 @@ async function sameContent(staged: string, target: string, file: string) {
 		if (isNotFound(error)) return false;
 		throw error;
 	}
+	if (existing.isSymbolicLink() && file.startsWith(`${stateDir}/`))
+		return false;
 	if (existing.isSymbolicLink() || !existing.isFile())
 		throw new Error(`Refusing to replace a non-file: ${file}`);
 	if (existing.size !== (await stat(staged)).size) return false;

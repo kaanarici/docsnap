@@ -1,9 +1,9 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { z } from "zod";
 import type { CachedPage, PageCache } from "../core/cache.ts";
-import { isNotFound } from "../core/errors.ts";
+import { readStateFile } from "../core/fs-safety.ts";
 import { hashContent } from "../core/hash.ts";
 import { parseWith } from "../core/json.ts";
 import {
@@ -14,7 +14,7 @@ import {
 	type Validators,
 } from "../core/types.ts";
 import { isValidatorValue } from "../fetch/validators.ts";
-import { stateDir } from "./layout.ts";
+import { maxIndexBytes, stateDir } from "./layout.ts";
 
 // A folder keeps each page as the crawl read it, so the next crawl into the
 // folder can ask the page's server whether it changed, and reuse the page
@@ -24,7 +24,8 @@ import { stateDir } from "./layout.ts";
 // is a gzipped record in .docsnap/cache/.
 export const cacheIndexFile = `${stateDir}/cache.json`;
 const cacheDir = `${stateDir}/cache`;
-// A record larger than any page DocSnap reads is not one it wrote.
+// A record, gzipped or not, larger than any page DocSnap reads is not one
+// it wrote.
 const maxRecordBytes = 256 * 1024 * 1024;
 
 const validator = z.string().refine(isValidatorValue);
@@ -218,16 +219,14 @@ export async function openFolderCache(
 }
 
 async function readCacheIndex(root: string): Promise<CacheIndex | undefined> {
-	const text = await readFile(join(root, cacheIndexFile), "utf8").catch(
-		(error: unknown) => {
-			if (isNotFound(error)) return undefined;
-			throw error;
-		},
-	);
-	if (text === undefined) return undefined;
-	// A damaged index only costs the next crawl its reuse.
+	// A damaged index, or a link or a huge file in its place, only costs the
+	// next crawl its reuse.
 	try {
-		return parseWith(cacheIndex, JSON.parse(text));
+		const bytes = await readStateFile(
+			join(root, cacheIndexFile),
+			maxIndexBytes,
+		);
+		return bytes && parseWith(cacheIndex, JSON.parse(bytes.toString("utf8")));
 	} catch {
 		return undefined;
 	}
@@ -241,7 +240,11 @@ async function readRecord(
 	entry: CacheEntry,
 ): Promise<CachedPage | undefined> {
 	try {
-		const bytes = await readFile(join(root, cacheDir, entry.file));
+		const bytes = await readStateFile(
+			join(root, cacheDir, entry.file),
+			maxRecordBytes,
+		);
+		if (!bytes) return undefined;
 		const text = gunzipSync(bytes, {
 			maxOutputLength: maxRecordBytes,
 		}).toString("utf8");
