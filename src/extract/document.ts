@@ -33,7 +33,7 @@ export async function extractDocument(
 		return readImage(input, bytes, options);
 	const path = new URL(result.finalUrl).pathname;
 	try {
-		const anydoc = loadNative<Anydoc>("@firecrawl/anydoc");
+		const anydoc = loadNative("@firecrawl/anydoc", isAnydoc);
 		// anydoc's CSV reader detects the delimiter, so TSV reads as CSV.
 		const format =
 			anydoc.formatFromBytes(bytes) ??
@@ -185,18 +185,49 @@ function unsupportedError(result: FetchResult, bytes: Uint8Array) {
 
 async function loadPdfInspector() {
 	if (process.platform === "darwin" && process.arch === "x64") return;
-	return loadNative<PdfInspector>("@firecrawl/pdf-inspector");
+	return loadNative("@firecrawl/pdf-inspector", isPdfInspector);
 }
 
 // Load the package-selected native binding directly. The generated wrapper
 // honors NAPI_RS_NATIVE_LIBRARY_PATH, which makes a working-directory .env an
-// executable-code input. DocSnap has no need for that override. A compiled
-// addon carries no types, so the caller names the declarations it was
-// generated with; this cast is the one place they are taken on trust.
-function loadNative<T>(base: string): T {
+// executable-code input. DocSnap has no need for that override.
+function loadNative<Binding>(
+	base: string,
+	isBinding: (value: unknown) => value is Binding,
+): Binding {
 	const packageRequire = createRequire(requireFromHere.resolve(base));
-	// oxlint-disable-next-line typescript/consistent-type-assertions
-	return packageRequire(nativePackage(base)) as T;
+	const binding: unknown = packageRequire(nativePackage(base));
+	if (!isBinding(binding))
+		throw new Error(`${base} does not export what DocSnap calls`);
+	return binding;
+}
+
+// A compiled addon carries no types. A binding with the exports DocSnap
+// calls is taken as the declarations it was generated with.
+function isAnydoc(binding: unknown): binding is Anydoc {
+	return (
+		exportsFunctions(binding, [
+			"formatFromBytes",
+			"formatFromPath",
+			"toMarkdownBytes",
+		]) && isRecord(binding["Format"])
+	);
+}
+
+function isPdfInspector(binding: unknown): binding is PdfInspector {
+	return exportsFunctions(binding, [
+		"processPdfAsync",
+		"extractPagesMarkdownAsync",
+	]);
+}
+
+function exportsFunctions(
+	value: unknown,
+	names: readonly string[],
+): value is Record<string, unknown> {
+	return (
+		isRecord(value) && names.every((name) => typeof value[name] === "function")
+	);
 }
 
 const requireFromHere = createRequire(import.meta.url);
