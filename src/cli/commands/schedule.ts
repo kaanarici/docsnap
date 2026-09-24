@@ -5,6 +5,7 @@ import {
 	planSchedule,
 	removeSchedule,
 	runScheduleNow,
+	type ScheduledArchive,
 } from "../launchd.ts";
 import { succeed } from "../respond.ts";
 
@@ -77,7 +78,7 @@ export async function runSchedule(
 	}
 }
 
-function times(job: { cron?: string; calendar: unknown[] }) {
+function times(job: Pick<ScheduledArchive, "cron" | "calendar">) {
 	return job.cron
 		? `at cron "${job.cron}" (local time)`
 		: `at ${job.calendar.length} calendar times (local time)`;

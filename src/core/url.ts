@@ -16,10 +16,11 @@ export function canonicalUrlSearch(url: URL) {
 	return `?${new URLSearchParams(params).toString()}`;
 }
 
-export function classifyDiscoveryResource(
+// The URL of the llms.txt index raw names, if it names one.
+export function llmsResourceUrl(
 	raw: string | URL,
 	base?: string | URL,
-): { url: string; source: "llms" } | undefined {
+): string | undefined {
 	try {
 		const url = new URL(raw, base);
 		if (!["http:", "https:"].includes(url.protocol)) return undefined;
@@ -27,9 +28,7 @@ export function classifyDiscoveryResource(
 		url.hash = "";
 		url.pathname = url.pathname.replace(/\/{2,}/g, "/");
 		if (!url.pathname) url.pathname = "/";
-		if (isLlmsResourcePath(url.pathname))
-			return { url: url.href, source: "llms" };
-		return undefined;
+		return isLlmsResourcePath(url.pathname) ? url.href : undefined;
 	} catch {
 		return undefined;
 	}

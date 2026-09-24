@@ -1,4 +1,5 @@
 import { parseHTML } from "linkedom";
+import { isRecord } from "../core/json.ts";
 import { maxLinksPerPage } from "../core/limits.ts";
 import { safeMarkdownDestination } from "../core/markdown.ts";
 import type { FetchResult, FetchSuccess } from "../core/types.ts";
@@ -299,7 +300,7 @@ function jsonFeed(text: string): Feed | undefined {
 		return undefined;
 	}
 	if (
-		!isObject(value) ||
+		!isRecord(value) ||
 		typeof value["version"] !== "string" ||
 		!value["version"].includes("jsonfeed.org/version/") ||
 		!Array.isArray(value["items"])
@@ -307,7 +308,7 @@ function jsonFeed(text: string): Feed | undefined {
 		return undefined;
 	const feed: Feed = {
 		format: "json",
-		entries: value["items"].filter(isObject).map(jsonEntry),
+		entries: value["items"].filter(isRecord).map(jsonEntry),
 	};
 	assign(feed, "title", string(value["title"]));
 	assign(feed, "description", string(value["description"]));
@@ -323,7 +324,7 @@ function jsonEntry(item: JsonFeedItem): FeedEntry {
 	assign(entry, "published", isoDate(string(item.date_published)));
 	assign(entry, "updated", isoDate(string(item.date_modified)));
 	const authors = Array.isArray(item.authors) ? item.authors : [item.author];
-	assign(entry, "author", string(authors.find(isObject)?.["name"]));
+	assign(entry, "author", string(authors.find(isRecord)?.["name"]));
 	const html = string(item.content_html);
 	assign(
 		entry,
@@ -338,7 +339,7 @@ function jsonEntry(item: JsonFeedItem): FeedEntry {
 		if (tags.length) entry.categories = tags;
 	}
 	const attachment = Array.isArray(item.attachments)
-		? item.attachments.find(isObject)
+		? item.attachments.find(isRecord)
 		: undefined;
 	const url = string(attachment?.["url"]);
 	if (url) {
@@ -476,10 +477,6 @@ function assign<T, K extends keyof T>(
 	value: T[K] | undefined,
 ) {
 	if (value !== undefined && value !== "") target[key] = value;
-}
-
-function isObject(value: unknown): value is Record<string, unknown> {
-	return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 function string(value: unknown) {

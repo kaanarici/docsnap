@@ -41,8 +41,10 @@ function cleanTitle(value: string | undefined): string | undefined {
 function firstMarkdownHeading(markdown: string, exactLevel?: number) {
 	for (const line of markdown.split(/\n/)) {
 		const match = /^(#{1,3})\s+(.+)$/.exec(line);
-		if (!match || (exactLevel && match[1]!.length !== exactLevel)) continue;
-		const title = cleanTitle(match[2]);
+		if (!match) continue;
+		const [, hashes, text] = match;
+		if (exactLevel && hashes?.length !== exactLevel) continue;
+		const title = cleanTitle(text);
 		if (title && !genericTitle(title)) return title;
 	}
 	return undefined;

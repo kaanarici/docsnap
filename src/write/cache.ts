@@ -5,7 +5,7 @@ import { z } from "zod";
 import type { CachedPage, PageCache } from "../core/cache.ts";
 import { isNotFound } from "../core/errors.ts";
 import { hashContent } from "../core/hash.ts";
-import { type Parsed, parseWith } from "../core/json.ts";
+import { parseWith } from "../core/json.ts";
 import {
 	byteSources,
 	pageExtractors,
@@ -28,14 +28,14 @@ const maxRecordBytes = 256 * 1024 * 1024;
 
 const validator = z.string().refine(isValidatorValue);
 const validators = z.object({
-	etag: validator.optional(),
-	lastModified: validator.optional(),
+	etag: validator.exactOptional(),
+	lastModified: validator.exactOptional(),
 });
 const cacheEntry = z.object({
 	// The page's URL in the folder index.
 	page: z.string(),
 	file: z.string().regex(/^[0-9a-f]{16}\.json\.gz$/),
-	validators: validators.optional(),
+	validators: validators.exactOptional(),
 	sourceHash: z.string(),
 	contentType: z.string(),
 });
@@ -57,26 +57,26 @@ const cachedPage = z.object({
 				from: z.string(),
 				to: z.string(),
 				type: z.enum(["http", "refresh", "client"]),
-				status: z.number().optional(),
+				status: z.number().exactOptional(),
 			}),
 		),
-		canonicalUrl: z.string().optional(),
-		aliases: z.array(z.string()).optional(),
-		title: z.string().optional(),
+		canonicalUrl: z.string().exactOptional(),
+		aliases: z.array(z.string()).exactOptional(),
+		title: z.string().exactOptional(),
 		markdown: z.string(),
 		links: z.array(z.string()),
-		linksTruncated: z.literal(true).optional(),
+		linksTruncated: z.literal(true).exactOptional(),
 		sourceHash: z.string(),
 		contentHash: z.string(),
 		extractor: z.enum(pageExtractors),
 		extractorVersion: z.string(),
-		sourceUrl: z.string().optional(),
-		kind: z.enum(pageKinds).optional(),
-		byteSource: z.enum(byteSources).optional(),
+		sourceUrl: z.string().exactOptional(),
+		kind: z.enum(pageKinds).exactOptional(),
+		byteSource: z.enum(byteSources).exactOptional(),
 		qualityReasons: z.array(z.string()),
-		jsonLd: z.array(z.unknown()).optional(),
-		data: z.unknown().optional(),
-		validators: validators.optional(),
+		jsonLd: z.array(z.unknown()).exactOptional(),
+		data: z.unknown().exactOptional(),
+		validators: validators.exactOptional(),
 		contentTrust: z.literal("unverified_web"),
 		sections: z.array(
 			z.object({
@@ -87,17 +87,17 @@ const cachedPage = z.object({
 			}),
 		),
 		images: z.array(z.object({ url: z.string(), alt: z.string() })),
-		imagesTruncated: z.literal(true).optional(),
+		imagesTruncated: z.literal(true).exactOptional(),
 	}),
 	resources: z.object({
-		next: z.string().optional(),
-		truncated: z.boolean().optional(),
+		next: z.string().exactOptional(),
+		truncated: z.boolean().exactOptional(),
 	}),
 	contentType: z.string(),
 });
 
-type CacheEntry = Parsed<z.infer<typeof cacheEntry>>;
-export type CacheIndex = Parsed<z.infer<typeof cacheIndex>>;
+type CacheEntry = z.infer<typeof cacheEntry>;
+export type CacheIndex = z.infer<typeof cacheIndex>;
 
 // What a commit does for the cache: records to move into place, records no
 // page owns any more, and the index to write, if any page has a record.

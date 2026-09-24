@@ -1,6 +1,7 @@
 import { errorMessage } from "../core/errors.ts";
+import { isRecord } from "../core/json.ts";
 import { maxDataChars, maxDataValues } from "../core/limits.ts";
-import { safeDecode } from "../core/text.ts";
+import { beforeFirst, safeDecode } from "../core/text.ts";
 import type { FetchSuccess } from "../core/types.ts";
 import {
 	languageForPath,
@@ -140,7 +141,7 @@ function parseData(format: DataFormat, text: string): Parsed {
 				return parsedValue(Bun.XML.parse(text));
 		}
 	} catch (error) {
-		return { error: errorMessage(error).split("\n", 1)[0]!.slice(0, 200) };
+		return { error: beforeFirst(errorMessage(error), "\n").slice(0, 200) };
 	}
 }
 
@@ -190,6 +191,7 @@ function plainJson(value: unknown): unknown {
 // keys in first-seen order and one row per record.
 function recordRows(value: unknown): string[][] | undefined {
 	if (!Array.isArray(value) || value.length === 0) return undefined;
+	const records: Array<Record<string, unknown>> = [];
 	const columns: string[] = [];
 	const seen = new Set<string>();
 	for (const record of value) {
@@ -200,10 +202,11 @@ function recordRows(value: unknown): string[][] | undefined {
 			if (columns.push(key) > maxTableColumns) return undefined;
 			seen.add(key);
 		}
+		records.push(record);
 	}
 	return [
 		columns,
-		...value.map((record: Record<string, unknown>) =>
+		...records.map((record) =>
 			columns.map((column) => {
 				const cell = record[column];
 				return cell === null || cell === undefined ? "" : String(cell);
@@ -212,18 +215,16 @@ function recordRows(value: unknown): string[][] | undefined {
 	];
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
 // A GFM table whose cells read back as the text that went in: newlines
 // become spaces and every character Markdown would interpret is escaped.
 export function markdownTable(rows: string[][]) {
 	const line = (cells: string[]) =>
 		`| ${cells.map((cell) => tableCell(cell)).join(" | ")} |`;
 	const [header = [], ...body] = rows;
-	const lines = [line(header), `| ${header.map(() => "---").join(" | ")} |`];
-	let chars = lines[0]!.length + lines[1]!.length;
+	const head = line(header);
+	const rule = `| ${header.map(() => "---").join(" | ")} |`;
+	const lines = [head, rule];
+	let chars = head.length + rule.length;
 	for (const row of body) {
 		const next = line(row);
 		chars += next.length + 1;
@@ -263,7 +264,7 @@ function indentJson(text: string, limit: number): string {
 	let depth = 0;
 	const newline = () => `\n${"  ".repeat(depth)}`;
 	for (let index = 0; index < text.length && out.length < limit; index++) {
-		const char = text[index]!;
+		const char = text.charAt(index);
 		if (char === '"') {
 			const end = stringEnd(text, index);
 			out += text.slice(index, end);

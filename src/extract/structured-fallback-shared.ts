@@ -43,7 +43,9 @@ export function isElement(node: Node | undefined | null): node is Element {
 }
 
 export function isHeading(tag: string) {
-	return tag.length === 2 && tag[0] === "h" && tag[1]! >= "1" && tag[1]! <= "6";
+	if (tag.length !== 2 || tag[0] !== "h") return false;
+	const level = tag.charAt(1);
+	return level >= "1" && level <= "6";
 }
 
 export function actsLikeBlock(element: Element) {
@@ -159,8 +161,11 @@ function boundedElementText(
 	let chars = 0;
 	let visits = 0;
 	const stack: Node[] = [element];
-	while (stack.length > 0 && chars < maxChars && visits++ < maxVisits) {
-		const node = stack.pop()!;
+	for (
+		let node = stack.pop();
+		node && chars < maxChars && visits++ < maxVisits;
+		node = stack.pop()
+	) {
 		if (node.nodeType === textNode) {
 			const text = node.textContent ?? "";
 			const chunk = text.slice(0, maxChars - chars);
@@ -181,8 +186,11 @@ function hasElementMatching(
 ) {
 	let visits = 0;
 	const stack: Node[] = [element];
-	while (stack.length > 0 && visits++ < maxVisits) {
-		const node = stack.pop()!;
+	for (
+		let node = stack.pop();
+		node && visits++ < maxVisits;
+		node = stack.pop()
+	) {
 		if (!isElement(node) || skipTags.has(tagName(node))) continue;
 		if (node !== element && match(node)) return true;
 		pushNodeChildren(stack, node, maxVisits - visits);
@@ -191,12 +199,30 @@ function hasElementMatching(
 }
 
 // Pushes up to limit children, last first, so popping the stack visits
-// them in document order. frame wraps each child for stacks that carry state.
-export function pushNodeChildren<T = Node>(
+// them in document order. It repeats pushChildFrames' loop without the call
+// per child, since every page's walks run through it.
+export function pushNodeChildren(
+	stack: Node[],
+	element: Element,
+	limit: number,
+) {
+	let pushed = 0;
+	for (
+		let child = element.lastChild;
+		child && pushed < limit;
+		child = child.previousSibling
+	) {
+		stack.push(child);
+		pushed++;
+	}
+}
+
+// pushNodeChildren for stacks that carry state: frame wraps each child.
+export function pushChildFrames<T>(
 	stack: T[],
 	element: Element,
 	limit: number,
-	frame = (node: Node) => node as T,
+	frame: (node: Node) => T,
 ) {
 	let pushed = 0;
 	for (
@@ -286,12 +312,15 @@ export function walkText(
 	const stack: Array<{ node: Node; inAnchor: boolean }> = [
 		{ node: root, inAnchor: false },
 	];
-	while (
-		stack.length > 0 &&
+	// A frame still in hand after the loop means the walk stopped early.
+	let frame = stack.pop();
+	for (
+		;
+		frame &&
 		visits++ < options.maxVisits &&
-		(collect === 0 || outputChars < collect)
+		(collect === 0 || outputChars < collect);
+		frame = stack.pop()
 	) {
-		const frame = stack.pop()!;
 		if (frame.node.nodeType === textNode) {
 			const raw = frame.node.textContent ?? "";
 			const value = collect ? raw.slice(0, collect - outputChars) : raw;
@@ -307,7 +336,7 @@ export function walkText(
 		}
 		if (!isElement(frame.node) || shouldSkipElement(frame.node)) continue;
 		const inAnchor = frame.inAnchor || tagName(frame.node) === "a";
-		pushNodeChildren(stack, frame.node, options.maxVisits - visits, (node) => ({
+		pushChildFrames(stack, frame.node, options.maxVisits - visits, (node) => ({
 			node,
 			inAnchor,
 		}));
@@ -316,7 +345,7 @@ export function walkText(
 		parts,
 		textChars,
 		anchorChars,
-		truncated: clipped || visits >= options.maxVisits || stack.length > 0,
+		truncated: clipped || visits >= options.maxVisits || frame !== undefined,
 	};
 }
 
@@ -378,7 +407,10 @@ export function tidyInline(value: string) {
 		.replace(/[ \r\t\f]+/g, " ")
 		.replace(/ *\n+ */g, "\n")
 		.replace(/ +([,.;:!?)](?:\s|$))/g, "$1")
-		.replace(/@@F(\d+)@@/g, (_match, index) => blocks[Number(index)] ?? "")
+		.replace(
+			/@@F(\d+)@@/g,
+			(_match, index: string) => blocks[Number(index)] ?? "",
+		)
 		.trim();
 }
 
@@ -428,13 +460,22 @@ export function imageMarkdown(element: Element, baseUrl: string) {
 }
 
 export function isThemeImageTwin(previous: string | undefined, next: string) {
-	const previousImage = previous?.match(imageMarkdownPattern);
-	const nextImage = next.match(imageMarkdownPattern);
-	if (!previousImage || !nextImage || previousImage[1] !== nextImage[1])
+	const previousImage =
+		previous === undefined ? undefined : onlyImage(previous);
+	const nextImage = onlyImage(next);
+	if (!previousImage || !nextImage || previousImage.alt !== nextImage.alt)
 		return false;
-	const previousTheme = themeVariant(previousImage[2]!);
-	const nextTheme = themeVariant(nextImage[2]!);
+	const previousTheme = themeVariant(previousImage.src);
+	const nextTheme = themeVariant(nextImage.src);
 	return Boolean(previousTheme && nextTheme && nextTheme !== previousTheme);
+}
+
+// Markdown that is one image and nothing else.
+function onlyImage(markdown: string) {
+	const match = imageMarkdownPattern.exec(markdown);
+	const alt = match?.[1];
+	const src = match?.[2];
+	return alt === undefined || src === undefined ? undefined : { alt, src };
 }
 
 const imageMarkdownPattern = /^!\[([^\]]+)]\(([^)]+)\)$/;
@@ -497,18 +538,25 @@ export function maxBacktickRun(value: string) {
 	return longest;
 }
 
+// ASCII whitespace, which separates srcset candidates.
+const isSrcsetSpace = (char: string | undefined) =>
+	char === " " ||
+	char === "\t" ||
+	char === "\n" ||
+	char === "\f" ||
+	char === "\r";
+
 export function srcsetCandidates(input: string, limit = 100) {
 	const out: Array<{ url: string; descriptor: string }> = [];
-	const whitespace = (char: string) => /[\t\n\f\r ]/.test(char);
 	let index = 0;
 	while (index < input.length && out.length < limit) {
 		while (
 			index < input.length &&
-			(whitespace(input[index]!) || input[index] === ",")
+			(isSrcsetSpace(input[index]) || input[index] === ",")
 		)
 			index++;
 		const start = index;
-		while (index < input.length && !whitespace(input[index]!)) index++;
+		while (index < input.length && !isSrcsetSpace(input[index])) index++;
 		let url = input.slice(start, index);
 		let ended = false;
 		while (url.endsWith(",")) {
@@ -520,11 +568,11 @@ export function srcsetCandidates(input: string, limit = 100) {
 			out.push({ url, descriptor: "" });
 			continue;
 		}
-		while (index < input.length && whitespace(input[index]!)) index++;
+		while (index < input.length && isSrcsetSpace(input[index])) index++;
 		const descriptorStart = index;
 		let parentheses = 0;
 		while (index < input.length) {
-			const char = input[index++]!;
+			const char = input[index++];
 			if (char === "(") parentheses++;
 			else if (char === ")") parentheses = Math.max(0, parentheses - 1);
 			else if (char === "," && parentheses === 0) break;

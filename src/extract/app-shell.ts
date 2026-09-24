@@ -71,8 +71,7 @@ function hasShellText(root: Node | undefined | null, minLength: number) {
 	if (!root) return false;
 	let text = "";
 	const stack: Node[] = [root];
-	while (stack.length > 0) {
-		const node = stack.pop()!;
+	for (let node = stack.pop(); node; node = stack.pop()) {
 		if (node.nodeType === 3) {
 			text = (text + (node.textContent ?? "")).replace(/\s+/g, " ").trimStart();
 			if (text.trimEnd().length >= minLength) return true;
@@ -161,8 +160,12 @@ function accessGate(markdown: string, title: string | undefined, html: string) {
 }
 
 function standaloneGateCopy(markdown: string, title: string | undefined) {
-	const lines = contentLines(markdown, title);
-	return lines.length === 1 && standaloneGatePattern.test(lines[0]!);
+	const [only, second] = contentLines(markdown, title);
+	return (
+		only !== undefined &&
+		second === undefined &&
+		standaloneGatePattern.test(only)
+	);
 }
 
 function contentLines(

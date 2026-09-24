@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { type Parsed, parseWith } from "../core/json.ts";
+import { parseWith } from "../core/json.ts";
 import { limiter } from "../core/parallel.ts";
 import { setOf } from "../core/text.ts";
 import type {
@@ -36,17 +36,17 @@ const pausedSchema = z.object({
 		method: z.string(),
 		headers: z.record(z.string(), z.string()),
 	}),
-	resourceType: z.string().optional(),
-	frameId: z.string().optional(),
-	networkId: z.string().optional(),
+	resourceType: z.string().exactOptional(),
+	frameId: z.string().exactOptional(),
+	networkId: z.string().exactOptional(),
 });
 // Enough of a paused request to refuse it.
 const refusableSchema = pausedSchema.pick({ requestId: true });
 const announcedSchema = z.object({
 	requestId: z.string(),
-	type: z.string().optional(),
+	type: z.string().exactOptional(),
 });
-type Paused = Parsed<z.infer<typeof pausedSchema>>;
+type Paused = z.infer<typeof pausedSchema>;
 type HeaderEntry = { name: string; value: string };
 
 // Chrome has no network of its own: every http(s) request it makes pauses

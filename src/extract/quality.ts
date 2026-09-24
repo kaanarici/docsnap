@@ -1,11 +1,19 @@
 import { fencedLines, markdownLinkHrefs } from "../core/markdown.ts";
 import { wordCount } from "../core/text.ts";
 
-export function qualityReasons(markdown: string, title?: string) {
+export type QualityReason =
+	| "missing title"
+	| "thin content"
+	| "unbalanced code fences";
+
+export function qualityReasons(
+	markdown: string,
+	title?: string,
+): QualityReason[] {
 	const words = wordCount(markdown);
 	const fences = fencedLines(markdown);
 	const links = markdownLinkHrefs(markdown).length;
-	const reasons: string[] = [];
+	const reasons: QualityReason[] = [];
 
 	if (!title) reasons.push("missing title");
 	if (words < 40) {

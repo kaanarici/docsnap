@@ -1,5 +1,6 @@
 import { maxLinksPerPage } from "../core/limits.ts";
 import { markdownLinkHrefs } from "../core/markdown.ts";
+import { mediaType } from "../core/media.ts";
 import type {
 	CrawlSettings,
 	DiscoveredUrl,
@@ -33,7 +34,9 @@ export async function discoverLlms(
 	const urls = new Set<string>();
 	const seen = new Set<string>();
 	const limit = options.limit ?? config.max;
+	// Index files to read, in order; head is the next one.
 	const queue = llmsCandidateUrls(seed);
+	let head = 0;
 	const fetchAllowed = async (url: string) => {
 		if (
 			!options.cache?.has(url) &&
@@ -47,17 +50,18 @@ export async function discoverLlms(
 	// one-at-a-time walk, without paying one round trip per nested index.
 	const width = Math.max(1, Math.min(config.concurrency, config.perOrigin));
 	while (
-		queue.length > 0 &&
+		head < queue.length &&
 		seen.size < CORPUS_INDEX_LIMIT &&
 		urls.size < limit
 	) {
 		const wave: string[] = [];
-		while (
-			queue.length > 0 &&
+		for (
+			let next = queue[head];
+			next !== undefined &&
 			wave.length < width &&
-			seen.size < CORPUS_INDEX_LIMIT
+			seen.size < CORPUS_INDEX_LIMIT;
+			next = queue[++head]
 		) {
-			const next = queue.shift()!;
 			if (seen.has(next)) continue;
 			seen.add(next);
 			wave.push(next);
@@ -138,7 +142,7 @@ function isLlmsCorpus(contentType: string, body: string) {
 	const text = body.trim();
 	if (!text) return false;
 	if (looksLikeHtml(text)) return false;
-	const type = contentType.toLowerCase().split(";")[0]?.trim() ?? "";
+	const type = mediaType(contentType);
 	if (
 		type &&
 		!/^text\/(?:markdown|plain|x-markdown)$|^application\/(?:markdown|octet-stream)$/.test(

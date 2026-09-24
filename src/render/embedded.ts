@@ -20,8 +20,11 @@ type FrameTree = {
 };
 const frameTreeSchema: z.ZodType<FrameTree> = z.lazy(() =>
 	z.object({
-		frame: z.object({ id: z.string(), securityOrigin: z.string().optional() }),
-		childFrames: z.array(frameTreeSchema).optional(),
+		frame: z.object({
+			id: z.string(),
+			securityOrigin: z.string().exactOptional(),
+		}),
+		childFrames: z.array(frameTreeSchema).exactOptional(),
 	}),
 );
 // The CDP results read here, as far as they are read.

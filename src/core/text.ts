@@ -5,6 +5,12 @@ export function whitespaceKey(value: string): string {
 export const setOf = (values: string, separator = " ") =>
 	new Set(values.split(separator));
 
+// The text before the first separator, or all of it when there is none.
+export function beforeFirst(text: string, separator: string): string {
+	const end = text.indexOf(separator);
+	return end < 0 ? text : text.slice(0, end);
+}
+
 export function wordCount(value: string): number {
 	return whitespaceKey(value).split(/\s+/).filter(Boolean).length;
 }

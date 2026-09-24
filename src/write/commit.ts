@@ -34,7 +34,7 @@ const journal = z.object({
 	index: folderIndex,
 	files: z.array(z.string()),
 	removals: z.array(z.string()),
-	cache: cacheIndex.optional(),
+	cache: cacheIndex.exactOptional(),
 });
 
 export type CommitPlan = z.infer<typeof journal>;

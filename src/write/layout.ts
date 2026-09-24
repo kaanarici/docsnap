@@ -18,7 +18,7 @@ export const lockPath = (root: string) => join(root, stateDir, "lock");
 const indexEntry = z.object({
 	path: z.string(),
 	url: z.string(),
-	title: z.string().optional(),
+	title: z.string().exactOptional(),
 	contentHash: z.string(),
 	files: z.array(z.string()),
 });

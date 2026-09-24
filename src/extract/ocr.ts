@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { availableParallelism } from "node:os";
+import { type JsonValue, parseJsonValue } from "../core/json.ts";
 
 // Reads the text in images and scanned PDF pages on this machine. On macOS
 // that is Apple's Vision framework, driven through osascript so there is
@@ -99,6 +100,35 @@ type VisionLine = [
 	height: number,
 ];
 
+const isVisionLine = (value: JsonValue): value is VisionLine =>
+	Array.isArray(value) &&
+	value.length === 6 &&
+	typeof value[0] === "string" &&
+	value.slice(1).every((part) => typeof part === "number");
+
+// A page the helper read, or one it could not and why.
+type VisionResult =
+	| { page: number; lines: VisionLine[] }
+	| { page: number; failure: string };
+
+// The helper prints [page, lines] for a page it read and [page, null,
+// failure] for one it could not. It reads untrusted bytes, so its output is
+// checked rather than trusted: lines that are not lines fail their page,
+// and an entry without a page number names no page.
+function visionResults(output: string): VisionResult[] {
+	const pages = parseJsonValue(output);
+	if (!Array.isArray(pages))
+		throw new Error("OCR failed: unreadable helper output");
+	return pages.flatMap((entry): VisionResult[] => {
+		const [page, lines, failure] = Array.isArray(entry) ? entry : [];
+		if (typeof page !== "number") return [];
+		if (!lines) return [{ page, failure: String(failure) }];
+		return Array.isArray(lines) && lines.every(isVisionLine)
+			? [{ page, lines }]
+			: [{ page, failure: "unreadable helper output" }];
+	});
+}
+
 // The engine that would read this kind of source here, if any.
 export function ocrEngine(kind: "image" | "pdf"): OcrEngine | undefined {
 	if (
@@ -169,13 +199,9 @@ async function vision(
 		signal,
 	);
 	const result: OcrResult = { engine: "vision", pages: new Map() };
-	for (const [page, lines, failure] of JSON.parse(output) as [
-		number,
-		VisionLine[] | null,
-		string?,
-	][]) {
-		if (lines) result.pages.set(page, visionPage(lines));
-		else result.failure ??= `OCR failed: ${failure}`;
+	for (const read of visionResults(output)) {
+		if ("lines" in read) result.pages.set(read.page, visionPage(read.lines));
+		else result.failure ??= `OCR failed: ${read.failure}`;
 	}
 	return result;
 }
@@ -247,24 +273,33 @@ async function helper(
 	}
 }
 
+type LineBox = {
+	text: string;
+	x: number;
+	right: number;
+	top: number;
+	bottom: number;
+};
+
 // Vision returns lines in reading order, margin notes and all; this only
 // decides what comes before each line. A line level with the one before
 // continues it. A gap wider than the page's usual gap between lines, or a
 // jump back up (a new column), starts a paragraph.
 export function visionPage(lines: VisionLine[]): OcrPage {
-	const boxes = lines.map(([text, , x, y, width, height]) => ({
-		text,
-		x,
-		right: x + width,
-		top: 1 - y - height,
-		bottom: 1 - y,
-	}));
+	const boxes = lines.map(
+		([text, , x, y, width, height]): LineBox => ({
+			text,
+			x,
+			right: x + width,
+			top: 1 - y - height,
+			bottom: 1 - y,
+		}),
+	);
 	// Level: overlapping by half the shorter line, of like height (a tall
 	// stamp beside a line is not on it), and to its right.
-	const level = (a: (typeof boxes)[0], b: (typeof boxes)[0]) => {
-		const [short, tall] = [a.bottom - a.top, b.bottom - b.top].sort(
-			(x, y) => x - y,
-		) as [number, number];
+	const level = (a: LineBox, b: LineBox) => {
+		const short = Math.min(a.bottom - a.top, b.bottom - b.top);
+		const tall = Math.max(a.bottom - a.top, b.bottom - b.top);
 		const overlap = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
 		return tall < short * 2 && overlap > short / 2 && b.x >= a.x;
 	};
@@ -273,10 +308,12 @@ export function visionPage(lines: VisionLine[]): OcrPage {
 	const lineHeight = lower(boxes.map((box) => box.bottom - box.top));
 	const usualGap = lower(
 		boxes
-			.slice(1)
-			.flatMap((box, index) =>
-				level(boxes[index]!, box) ? [] : [box.top - boxes[index]!.bottom],
-			)
+			.flatMap((box, index) => {
+				const previous = boxes[index - 1];
+				return previous && !level(previous, box)
+					? [box.top - previous.bottom]
+					: [];
+			})
 			.filter((gap) => gap > 0),
 	);
 	let text = "";

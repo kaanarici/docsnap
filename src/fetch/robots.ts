@@ -242,29 +242,20 @@ function robotsOctetLength(value: string) {
 	return length;
 }
 
+// Escapes normalized (unreserved characters decoded, the rest in upper
+// case) and every character past ASCII percent-encoded as UTF-8.
 function canonicalRobotsPath(value: string) {
+	return value.replace(/%[0-9A-Fa-f]{2}|[\u0080-\u{10FFFF}]/gu, (match) => {
+		if (!match.startsWith("%")) return percentEncoded(match);
+		const byte = Number.parseInt(match.slice(1), 16);
+		return isUnreserved(byte) ? String.fromCharCode(byte) : match.toUpperCase();
+	});
+}
+
+function percentEncoded(character: string) {
 	let output = "";
-	for (let index = 0; index < value.length; ) {
-		const char = value[index]!;
-		const encoded = value.slice(index, index + 3);
-		if (char === "%" && /^%[0-9a-f]{2}$/i.test(encoded)) {
-			const byte = Number.parseInt(encoded.slice(1), 16);
-			output += isUnreserved(byte)
-				? String.fromCharCode(byte)
-				: `%${encoded.slice(1).toUpperCase()}`;
-			index += 3;
-			continue;
-		}
-		const codePoint = value.codePointAt(index)!;
-		const literal = String.fromCodePoint(codePoint);
-		if (codePoint <= 0x7f) output += literal;
-		else {
-			for (const byte of textEncoder.encode(literal)) {
-				output += `%${byte.toString(16).toUpperCase().padStart(2, "0")}`;
-			}
-		}
-		index += literal.length;
-	}
+	for (const byte of textEncoder.encode(character))
+		output += `%${byte.toString(16).toUpperCase().padStart(2, "0")}`;
 	return output;
 }
 
@@ -292,7 +283,7 @@ function wildcardMatch(
 	let pos = first.length;
 	const lastIndex = segments.length - 1;
 	for (let i = 1; i < (anchored ? lastIndex : segments.length); i++) {
-		const segment = segments[i]!;
+		const segment = segments[i];
 		if (!segment) continue;
 		const found = path.indexOf(segment, pos);
 		if (found < 0) return false;

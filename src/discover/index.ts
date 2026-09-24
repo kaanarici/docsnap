@@ -6,7 +6,7 @@ import type {
 	FetchResult,
 } from "../core/types.ts";
 import {
-	classifyDiscoveryResource,
+	llmsResourceUrl,
 	normalizeResourceUrl,
 	normalizeUrl,
 } from "../core/url.ts";
@@ -54,7 +54,7 @@ export async function startDiscovery(
 ): Promise<DiscoverySession> {
 	const inputSeed = seedInputUrl(config.seedUrl);
 	const llmsOptions: LlmsDiscoveryOptions = { cache: new Map() };
-	if (classifyDiscoveryResource(inputSeed)?.source === "llms")
+	if (llmsResourceUrl(inputSeed) !== undefined)
 		return discoverListed(inputSeed, config);
 
 	// The explicit seed does not depend on robots. Only speculative alternates
@@ -234,8 +234,8 @@ function seedEntry(
 }
 
 export function seedInputUrl(raw: string) {
-	const resource = classifyDiscoveryResource(raw);
-	if (resource) return resource.url;
+	const resource = llmsResourceUrl(raw);
+	if (resource) return resource;
 	const normalized = normalizeUrl(raw) ?? normalizeResourceUrl(raw);
 	return normalized ? withRequestedSearch(raw, normalized) : raw;
 }

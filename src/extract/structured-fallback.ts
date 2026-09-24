@@ -96,7 +96,7 @@ function markdownStats(markdown: string) {
 	let linked = 0;
 	const text = markdown
 		.replace(/!\[[^\]]*]\([^)]+\)/g, "")
-		.replace(/\[([^\]]+)]\([^)]+\)/g, (_match, label) => {
+		.replace(/\[([^\]]+)]\([^)]+\)/g, (_match, label: string) => {
 			linked += countTextChars(label);
 			return label;
 		})
@@ -114,8 +114,9 @@ export function serializeRoot(root: Element, baseUrl: string, strict = false) {
 	};
 	const stack: Node[] = [root];
 
-	while (stack.length > 0 && takeVisit(budget)) {
-		const node = stack.pop()!;
+	// A node still in hand after the loop means the budget ran out.
+	let node = stack.pop();
+	for (; node && takeVisit(budget); node = stack.pop()) {
 		if (node.nodeType === textNode) {
 			appendBlock(
 				blocks,
@@ -155,7 +156,7 @@ export function serializeRoot(root: Element, baseUrl: string, strict = false) {
 			output.truncated ||
 			budget.truncated === true ||
 			budget.visits >= budget.maxVisits ||
-			stack.length > 0,
+			node !== undefined,
 	};
 }
 
@@ -215,8 +216,12 @@ function renderDefinitionList(
 	const ddHasTerm = new Map<Element, boolean>();
 	if (list.childNodes.length > maxDirectChildScan) markTruncated(budget);
 	pushNodeChildren(stack, list, maxDirectChildScan);
-	while (stack.length > 0 && lines.length < maxListItems && takeVisit(budget)) {
-		const child = stack.pop()!;
+	let child = stack.pop();
+	for (
+		;
+		child && lines.length < maxListItems && takeVisit(budget);
+		child = stack.pop()
+	) {
 		if (!isElement(child)) continue;
 		const tag = tagName(child);
 		if (tag !== "dt" && tag !== "dd") {
@@ -246,7 +251,7 @@ function renderDefinitionList(
 		}
 		pushNestedDefinitionLists(stack, child, budget);
 	}
-	if (stack.length) markTruncated(budget);
+	if (child) markTruncated(budget);
 	return lines.join("\n");
 }
 
@@ -257,16 +262,20 @@ function pushNestedDefinitionLists(
 ) {
 	const found: Element[] = [];
 	const scan = Array.from(element.children).reverse();
-	while (scan.length > 0 && found.length < maxListItems && takeVisit(budget)) {
-		const node = scan.pop()!;
+	let node = scan.pop();
+	for (
+		;
+		node && found.length < maxListItems && takeVisit(budget);
+		node = scan.pop()
+	) {
 		const tag = tagName(node);
 		if (tag === "dl") found.push(node);
 		// A list renders its own nested definitions.
 		else if (tag !== "ul" && tag !== "ol")
 			scan.push(...Array.from(node.children).reverse());
 	}
-	if (scan.length) markTruncated(budget);
-	for (const node of found.reverse()) stack.push(node);
+	if (node) markTruncated(budget);
+	for (const list of found.reverse()) stack.push(list);
 }
 
 function renderList(
@@ -286,13 +295,16 @@ function renderList(
 		},
 	];
 
-	while (stack.length > 0 && takeVisit(budget)) {
-		const frame = stack[stack.length - 1]!;
-		if (frame.next >= frame.items.length) {
+	for (
+		let frame = stack.at(-1);
+		frame && takeVisit(budget);
+		frame = stack.at(-1)
+	) {
+		const item = frame.items[frame.next];
+		if (!item) {
 			stack.pop();
 			continue;
 		}
-		const item = frame.items[frame.next]!;
 		frame.next++;
 		const marker = frame.ordered ? `${frame.next}. ` : "- ";
 		const childIndent =
@@ -406,13 +418,7 @@ function appendBlock(blocks: string[], block: string, output: OutputState) {
 }
 
 function dropStandaloneChromeBlocks(blocks: string[]) {
-	const out: string[] = [];
-	for (let index = 0; index < blocks.length; index++) {
-		const block = blocks[index]!;
-		if (standaloneChromeBlockPattern.test(block)) continue;
-		out.push(block);
-	}
-	return out;
+	return blocks.filter((block) => !standaloneChromeBlockPattern.test(block));
 }
 
 const standaloneChromeBlockPattern =
@@ -433,9 +439,8 @@ function directNestedLists(item: Element, budget: VisitBudget) {
 	const lists: Element[] = [];
 	const scan = Array.from(item.children);
 	let scanned = 0;
-	for (; scanned < scan.length; scanned++) {
+	for (let node = scan[0]; node; node = scan[++scanned]) {
 		if (lists.length >= maxListItems || scanned >= maxDirectChildScan) break;
-		const node = scan[scanned]!;
 		const tag = tagName(node);
 		if (tag === "ul" || tag === "ol") lists.push(node);
 		else if (tag !== "li") scan.push(...Array.from(node.children));
@@ -446,8 +451,8 @@ function directNestedLists(item: Element, budget: VisitBudget) {
 
 function hasBlockChild(element: Element) {
 	const stack = Array.from(element.children).reverse();
-	for (let scanned = 0; stack.length > 0 && scanned < 240; scanned++) {
-		const child = stack.pop()!;
+	let scanned = 0;
+	for (let child = stack.pop(); child && scanned++ < 240; child = stack.pop()) {
 		if (actsLikeBlock(child)) return true;
 		if (!shouldSkipElement(child))
 			stack.push(...Array.from(child.children).reverse());

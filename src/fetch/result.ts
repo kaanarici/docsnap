@@ -1,5 +1,7 @@
 import type { FailureKind, FetchResult, RedirectHop } from "../core/types.ts";
 
+export type FetchFailure = Extract<FetchResult, { ok: false }>;
+
 export function failed(
 	url: string,
 	finalUrl: string,
@@ -7,7 +9,7 @@ export function failed(
 	error: string,
 	kind: FailureKind,
 	redirects: RedirectHop[] = [],
-): FetchResult {
+): FetchFailure {
 	return {
 		url,
 		finalUrl,
@@ -32,14 +34,14 @@ export function failureKind(status: number): FailureKind {
 export function emptyResourceResult(
 	input: FetchResult,
 	error: string,
-): FetchResult {
+): FetchFailure {
 	return rejected(input, error, "empty");
 }
 
 export function filteredNonPageResult(
 	input: FetchResult,
 	defaultFetchedAt = false,
-): FetchResult {
+): FetchFailure {
 	const result = rejected(
 		input,
 		input.url !== input.finalUrl || input.redirects?.length
@@ -60,8 +62,8 @@ function rejected(
 	error: string,
 	failureKind: FailureKind,
 	body = "",
-): FetchResult {
-	const result: FetchResult = {
+): FetchFailure {
+	const result: FetchFailure = {
 		url: input.url,
 		finalUrl: input.finalUrl,
 		redirects: input.redirects ?? [],

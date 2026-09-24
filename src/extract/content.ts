@@ -151,7 +151,7 @@ export function languageForPath(path: string): string {
 }
 
 export function languageFromContentType(contentType: string): string {
-	const type = contentType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+	const type = mediaType(contentType);
 	if (/shellscript|x-sh/.test(type)) return "bash";
 	if (/javascript|ecmascript/.test(type)) return "javascript";
 	if (/typescript/.test(type)) return "typescript";

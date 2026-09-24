@@ -135,8 +135,8 @@ export function markdownTextLinks(
 		if (url) links.add(url);
 		if (limit !== undefined && links.size >= limit) return [...links];
 	}
-	for (const match of markdown.matchAll(/(^|\s)(\/[a-z0-9][^\s<>"'`)]+)/gi)) {
-		const url = normalizeUrl(cleanTextLink(match[2]!), base);
+	for (const match of markdown.matchAll(/(?<=^|\s)\/[a-z0-9][^\s<>"'`)]+/gi)) {
+		const url = normalizeUrl(cleanTextLink(match[0]), base);
 		if (url) links.add(url);
 		if (limit !== undefined && links.size >= limit) return [...links];
 	}
