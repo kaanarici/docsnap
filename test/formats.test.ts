@@ -111,9 +111,39 @@ describe("formats", () => {
 		expect(html).toContain('<code class="language-ts">');
 		// Raw script tags from the page are neutralized.
 		expect(html).not.toContain("<script>");
+		expect(html).toContain("Content-Security-Policy");
 		expect(
 			render({ ...page, canonicalUrl: "https://docs.example.com/c" }, "html"),
 		).toContain('<link rel="canonical" href="https://docs.example.com/c">');
+	});
+
+	test("html keeps a page's markup but nothing that runs or reaches elsewhere", () => {
+		const hostile = {
+			...page,
+			markdown: [
+				"# Title",
+				'<img src="x.png" onerror="alert(1)"> <a href="javascript:alert(2)">run</a>',
+				"[safe](https://docs.example.com/a) [mail](mailto:team@example.com) [data](data:text/html,x)",
+				'<iframe src="https://evil.example/"></iframe><form action="https://evil.example/"><input></form>',
+				'<details open><summary>More</summary><p onclick="alert(3)">Kept text.</p></details>',
+			].join("\n\n"),
+		};
+		const html = render(hostile, "html");
+		if (typeof html !== "string") throw new Error("html must be text");
+		for (const gone of [
+			"onerror",
+			"onclick",
+			"javascript:",
+			"data:text",
+			"<iframe",
+			"<form",
+		])
+			expect(html).not.toContain(gone);
+		expect(html).toContain('<img src="x.png">');
+		expect(html).toContain('href="https://docs.example.com/a"');
+		expect(html).toContain('href="mailto:team@example.com"');
+		expect(html).toContain("<summary>More</summary>");
+		expect(html).toContain("Kept text.");
 	});
 
 	test("tables become rows of plain-text cells, as JSON and as CSV", () => {

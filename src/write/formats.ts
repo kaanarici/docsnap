@@ -157,16 +157,19 @@ export function plainText(markdown: string): string {
 	return `${text.replace(/\n{3,}/g, "\n\n").trim()}\n`;
 }
 
+// The page's own HTML stays, but inert: a browser that opens the file runs
+// no script, and its links and media point only at web or mail addresses.
 function htmlDocument(page: Page): string {
 	const html = Bun.escapeHTML;
 	const title = html(page.title ?? page.finalUrl);
-	const body = Bun.markdown.html(headingAnchors(page.markdown), {
-		tagFilter: true,
-	});
+	const body = inert(
+		Bun.markdown.html(headingAnchors(page.markdown), { tagFilter: true }),
+	);
 	return `<!doctype html>
 <html>
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="${contentPolicy}">
 <title>${title}</title>
 <base href="${html(page.finalUrl)}">
 <link rel="canonical" href="${html(page.canonicalUrl ?? page.finalUrl)}">
@@ -175,6 +178,43 @@ function htmlDocument(page: Page): string {
 ${body}</body>
 </html>
 `;
+}
+
+const contentPolicy =
+	"default-src 'none'; img-src http: https: data:; media-src http: https:; style-src 'unsafe-inline'";
+// Elements that run code, load other documents, or change where the page
+// resolves or sends anything.
+const activeElements =
+	"script, iframe, frame, frameset, object, embed, applet, form, base, meta, link";
+const urlAttributes = [
+	"href",
+	"src",
+	"srcset",
+	"poster",
+	"action",
+	"formaction",
+];
+// Web and mail addresses, inline images, and addresses without a scheme.
+const safeUrl = /^(?:https?:|mailto:|data:image\/|#|\/|\.|[^:]*$)/i;
+
+function inert(html: string): string {
+	return new HTMLRewriter()
+		.on(activeElements, {
+			element(element) {
+				element.remove();
+			},
+		})
+		.on("*", {
+			element(element) {
+				for (const [name, value] of [...element.attributes])
+					if (
+						/^on/i.test(name) ||
+						(urlAttributes.includes(name) && !safeUrl.test(value.trim()))
+					)
+						element.removeAttribute(name);
+			},
+		})
+		.transform(html);
 }
 
 // DocSnap writes heading and definition-term IDs as a trailing {#id};
