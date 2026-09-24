@@ -27,6 +27,9 @@ const cacheDir = `${stateDir}/cache`;
 // A record, gzipped or not, larger than any page DocSnap reads is not one
 // it wrote.
 const maxRecordBytes = 256 * 1024 * 1024;
+// Records are tens of kilobytes, and compressing one on the event loop
+// costs less than handing it to the thread pool: async zlib retired 2% more
+// instructions on a 250-page re-crawl, and ran slower.
 
 const validator = z.string().refine(isValidatorValue);
 const validators = z.object({
