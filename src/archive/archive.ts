@@ -343,8 +343,6 @@ export async function lastRun(
 	return undefined;
 }
 
-// One archive run at a time per repository. A lock left by a process that
-// no longer exists is taken over.
 // The home directory or the file system root would become a repository.
 function refuseForeignRepository(repo: string) {
 	if (repo === homedir() || repo === parse(repo).root)

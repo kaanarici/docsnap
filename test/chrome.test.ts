@@ -6,7 +6,8 @@ import { allowTestOrigin } from "./fixtures.ts";
 
 // Real Chrome, where this machine has it, against local pages: the
 // renderer's interception and relay, cross-origin frames, closed shadow
-// roots, and content that loads as the page scrolls.
+// roots, and content that loads as the page scrolls. Whether to skip is
+// decided as tests are registered, so the probe runs on import.
 const probe = await openChromiumRenderer(resolveSettings());
 if (probe.ok) await probe.renderer.close();
 
