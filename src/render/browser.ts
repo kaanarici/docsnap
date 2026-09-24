@@ -38,6 +38,11 @@ const chromeFlags = [
 	// Fetch interception: they could only fail at the resolver, so the frame
 	// rendered without its scripts, styles, and images, and stayed unreadable.
 	// In-process, the page's interception relays them like its own.
+	// Bun.WebView reaches another process's frame only through CDP's
+	// deprecated non-flat session messages (Target.sendMessageToTarget; flat
+	// sessions need a sessionId its cdp() cannot send). Sharing the process
+	// costs little here: Chrome has no network of its own and holds no
+	// credentials, so a frame can reach nothing a site could not fetch.
 	"--disable-site-isolation-trials",
 	"--disable-features=ServiceWorker,SharedWorker,MediaRouter,OptimizationHints,Translate,Prerender2,IsolateOrigins,site-per-process",
 	"--metrics-recording-only",
