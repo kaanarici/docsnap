@@ -49,6 +49,16 @@ const announcedSchema = z.object({
 type Paused = z.infer<typeof pausedSchema>;
 type HeaderEntry = { name: string; value: string };
 
+// What relaying one tab's requests takes, across its renders: the tab
+// Chrome pauses them on, the settings relayed fetches take, the render in
+// progress, and the relays in flight.
+type RelayContext = {
+	readonly tab: Tab;
+	readonly config: Settings;
+	readonly current: () => Run | undefined;
+	readonly limited: ReturnType<typeof limiter>;
+};
+
 // Chrome has no network of its own: every http(s) request it makes pauses
 // here. During a render, DocSnap fetches what the render may load over its
 // public-network transport and answers with the response; it refuses the
@@ -58,165 +68,173 @@ export function relayRequests(
 	config: Settings,
 	current: () => Run | undefined,
 ) {
-	// Relays in flight, across renders.
-	const limited = limiter();
-
+	const context: RelayContext = { tab, config, current, limited: limiter() };
 	tab.on("Network.requestWillBeSent", (params) => {
 		const announced = parseWith(announcedSchema, params);
 		if (announced?.type === "Script")
 			current()?.relay.scripts.add(announced.requestId);
 	});
 	tab.on("Fetch.requestPaused", (params) => {
-		void paused(params);
+		void paused(context, params);
 	});
+}
 
-	async function paused(params: unknown) {
-		const run = current();
-		const event = parseWith(pausedSchema, params);
-		if (!run || !event) {
-			const refusable = parseWith(refusableSchema, params);
-			if (refusable)
-				await block(refusable.requestId, run?.signal).catch(() => undefined);
-			return;
-		}
-		const { relay } = run;
-		const type = event.resourceType ?? "Other";
-		if (type === "Document" && !relay.frameId)
-			relay.frameId = event.frameId ?? "";
-		const workerScript = relay.scripts.delete(event.networkId ?? "");
-		relay.intercepted++;
-		relay.inflight++;
-		try {
-			await answer(run, event, type, workerScript);
-		} catch {
-			await block(event.requestId, run.signal).catch(() => undefined);
-		} finally {
-			relay.inflight--;
-		}
+// Answers a request Chrome paused, counted against the render in progress;
+// outside a render, or unreadable, it is refused.
+async function paused(context: RelayContext, params: unknown) {
+	const run = context.current();
+	const event = parseWith(pausedSchema, params);
+	if (!run || !event) {
+		const refusable = parseWith(refusableSchema, params);
+		if (refusable)
+			await block(context.tab, refusable.requestId, run?.signal).catch(
+				() => undefined,
+			);
+		return;
 	}
+	const { relay } = run;
+	const type = event.resourceType ?? "Other";
+	if (type === "Document" && !relay.frameId)
+		relay.frameId = event.frameId ?? "";
+	const workerScript = relay.scripts.delete(event.networkId ?? "");
+	relay.intercepted++;
+	relay.inflight++;
+	try {
+		await answer(context, run, event, type, workerScript);
+	} catch {
+		await block(context.tab, event.requestId, run.signal).catch(
+			() => undefined,
+		);
+	} finally {
+		relay.inflight--;
+	}
+}
 
-	// Answers with the fetched shell, a relayed response, or a refusal.
-	async function answer(
-		run: Run,
-		{ requestId, request, frameId }: Paused,
-		type: string,
-		workerScript: boolean,
+// Answers with the fetched shell, a relayed response, or a refusal.
+async function answer(
+	context: RelayContext,
+	run: Run,
+	{ requestId, request, frameId }: Paused,
+	type: string,
+	workerScript: boolean,
+) {
+	const { tab } = context;
+	const { relay, shell, signal } = run;
+	const mainDocument = type === "Document" && frameId === relay.frameId;
+	const served = relay.shell;
+	if (
+		served &&
+		mainDocument &&
+		request.method === "GET" &&
+		request.url === shell.finalUrl
 	) {
-		const { relay, shell, signal } = run;
-		const mainDocument = type === "Document" && frameId === relay.frameId;
-		const served = relay.shell;
-		if (
-			served &&
-			mainDocument &&
-			request.method === "GET" &&
-			request.url === shell.finalUrl
-		) {
-			delete relay.shell;
-			relay.document = {
-				url: request.url,
-				status: shell.status,
-				contentType: shell.contentType,
-			};
-			const headers = responseHeaderList(served.headers, served.contentType);
-			const body = Buffer.from(shell.body);
-			await fulfill(requestId, shell.status, headers, body, signal);
-			return;
-		}
-		const response = await relayed(run, request, type, workerScript);
-		if (
-			!response ||
-			response.headers
-				.get("content-disposition")
-				?.toLowerCase()
-				.includes("attachment")
-		) {
-			await block(requestId, signal);
-			return;
-		}
-		if (mainDocument && (response.status < 300 || response.status > 399)) {
-			relay.document = {
-				url: request.url,
-				status: response.status,
-				contentType: response.headers.get("content-type") ?? shell.contentType,
-			};
-		}
-		const headers = responseHeaderList(response.headers);
-		const body = Buffer.from(response.body);
-		await fulfill(requestId, response.status, headers, body, signal);
+		delete relay.shell;
+		relay.document = {
+			url: request.url,
+			status: shell.status,
+			contentType: shell.contentType,
+		};
+		const headers = responseHeaderList(served.headers, served.contentType);
+		const body = Buffer.from(shell.body);
+		await fulfill(tab, requestId, shell.status, headers, body, signal);
+		return;
 	}
+	const response = await relayed(context, run, request, type, workerScript);
+	if (
+		!response ||
+		response.headers
+			.get("content-disposition")
+			?.toLowerCase()
+			.includes("attachment")
+	) {
+		await block(tab, requestId, signal);
+		return;
+	}
+	if (mainDocument && (response.status < 300 || response.status > 399)) {
+		relay.document = {
+			url: request.url,
+			status: response.status,
+			contentType: response.headers.get("content-type") ?? shell.contentType,
+		};
+	}
+	const headers = responseHeaderList(response.headers);
+	const body = Buffer.from(response.body);
+	await fulfill(tab, requestId, response.status, headers, body, signal);
+}
 
-	// The response to a request the render may make: a GET for a resource
-	// type its budget relays, from a public URL that is not a sign-in or
-	// checkout page, allowed by robots.txt, within the render's budgets.
-	// Undefined refuses it.
-	async function relayed(
-		run: Run,
-		request: Paused["request"],
-		type: string,
-		workerScript: boolean,
-	): Promise<HttpResponse | undefined> {
-		const { budget, relay, report, signal } = run;
-		if (relay.intercepted > budget.intercepted) {
+// The response to a request the render may make: a GET for a resource
+// type its budget relays, from a public URL that is not a sign-in or
+// checkout page, allowed by robots.txt, within the render's budgets.
+// Undefined refuses it.
+async function relayed(
+	{ config, limited }: RelayContext,
+	run: Run,
+	request: Paused["request"],
+	type: string,
+	workerScript: boolean,
+): Promise<HttpResponse | undefined> {
+	const { budget, relay, report, signal } = run;
+	if (relay.intercepted > budget.intercepted) {
+		report.truncated = true;
+		return;
+	}
+	const url = URL.parse(request.url);
+	if (
+		request.method !== "GET" ||
+		(!budget.types.has(type) && !(type === "Other" && workerScript)) ||
+		!url ||
+		validatePublicHttpUrl(request.url) ||
+		sensitivePath.test(url.pathname)
+	)
+		return;
+	const headers = requestHeaders(request.headers, config.userAgent);
+	const concurrency = Math.min(config.concurrency, budget.concurrency);
+	return await limited(concurrency, signal, async () => {
+		if (!reserve(run, url.origin)) return;
+		const robots = await robotsFor(run, url.origin, config);
+		if (!robots?.allowed(request.url)) return;
+		if (relay.bytes.remaining <= 0) {
 			report.truncated = true;
 			return;
 		}
-		const url = URL.parse(request.url);
-		if (
-			request.method !== "GET" ||
-			(!budget.types.has(type) && !(type === "Other" && workerScript)) ||
-			!url ||
-			validatePublicHttpUrl(request.url) ||
-			sensitivePath.test(url.pathname)
-		)
-			return;
-		const headers = requestHeaders(request.headers, config.userAgent);
-		const concurrency = Math.min(config.concurrency, budget.concurrency);
-		return await limited(concurrency, signal, async () => {
-			if (!reserve(run, url.origin)) return;
-			const robots = await robotsFor(run, url.origin, config);
-			if (!robots?.allowed(request.url)) return;
-			if (relay.bytes.remaining <= 0) {
-				report.truncated = true;
-				return;
-			}
-			try {
-				return await requestPublicHttp(request.url, headers, config, {
-					signal,
-					pool: relay.bytes,
-				});
-			} catch (error) {
-				if (error instanceof ResponseTooLargeError) report.truncated = true;
-				throw error;
-			}
-		});
-	}
+		try {
+			return await requestPublicHttp(request.url, headers, config, {
+				signal,
+				pool: relay.bytes,
+			});
+		} catch (error) {
+			if (error instanceof ResponseTooLargeError) report.truncated = true;
+			throw error;
+		}
+	});
+}
 
-	function fulfill(
-		requestId: string,
-		responseCode: number,
-		responseHeaders: HeaderEntry[],
-		body: Buffer,
-		signal: AbortSignal,
-	) {
-		return tab.send(
-			"Fetch.fulfillRequest",
-			{
-				requestId,
-				responseCode,
-				responseHeaders,
-				body: body.toString("base64"),
-			},
-			signal,
-		);
-	}
+function fulfill(
+	tab: Tab,
+	requestId: string,
+	responseCode: number,
+	responseHeaders: HeaderEntry[],
+	body: Buffer,
+	signal: AbortSignal,
+) {
+	return tab.send(
+		"Fetch.fulfillRequest",
+		{
+			requestId,
+			responseCode,
+			responseHeaders,
+			body: body.toString("base64"),
+		},
+		signal,
+	);
+}
 
-	function block(requestId: string, signal?: AbortSignal) {
-		return tab.send(
-			"Fetch.failRequest",
-			{ requestId, errorReason: "BlockedByClient" },
-			signal,
-		);
-	}
+function block(tab: Tab, requestId: string, signal?: AbortSignal) {
+	return tab.send(
+		"Fetch.failRequest",
+		{ requestId, errorReason: "BlockedByClient" },
+		signal,
+	);
 }
 
 // Counts a relayed request against the render's request and origin budgets.

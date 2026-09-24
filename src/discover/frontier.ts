@@ -70,139 +70,199 @@ export function staticDiscoveryFrontier(
 	};
 }
 
+// What a frontier holds: the URLs it admitted, in the order they go out,
+// and how many have; the streams of links it admits more from; and every
+// URL it has seen, queued, or weighed.
+type Frontier = {
+	readonly input: DiscoveryFrontierInput;
+	readonly out: DiscoveredUrl[];
+	emitted: number;
+	readonly seen: Set<string>;
+	// The seed page's links, its navigation, then the links harvested from
+	// fetched pages, which crawl collects.
+	readonly streams: LinkStream[];
+	readonly crawl: LinkStream;
+	// Links harvested into crawl, at most the attempt limit of them.
+	readonly crawlQueued: Set<string>;
+	// Absolute links already weighed. Pages repeat their site's navigation,
+	// and each page's links arrive both from its Markdown and from
+	// discovery, so most links come back many times; what became of a link
+	// never changes, and a lookup costs less than normalizing it again.
+	readonly weighed: Set<string>;
+	truncated: boolean;
+};
+
 // Seed first, then index URLs, then the seed page's links and navigation
 // in topic order, then links harvested from fetched pages, each admitted
 // once and only when in scope, allowed by filters, and allowed by robots.
 export function createDiscoveryFrontier(
 	input: DiscoveryFrontierInput,
 ): DiscoveryFrontier {
-	const { config, attemptLimit } = input;
-	const out: DiscoveredUrl[] = [];
-	const seen = new Set(input.finalSeed ? [] : [input.inputSeed]);
-	const accepted = (url: string) =>
-		inScope(url, input.seed, input.scope) &&
-		pathAllowed(url, config) &&
-		input.robots.allowed(url);
-	const prioritize = (urls: string[]) =>
-		orderByTopic(urls, input.seed, input.scope);
-	const crawl: LinkStream = { urls: [], source: "crawl", index: 0 };
-	const streams: LinkStream[] = [
-		{ urls: prioritize(input.seedResources.links), source: "crawl", index: 0 },
-		{
-			urls: prioritize(input.seedResources.nav ?? []),
-			source: "nav",
-			index: 0,
+	const frontier = startFrontier(input);
+	return {
+		expand: true,
+		get truncated() {
+			return frontier.truncated;
 		},
+		take: (limit) => take(frontier, limit),
+		observe: (result, resources) => observe(frontier, result, resources),
+		observeLinks: (base, links) => observeLinks(frontier, base, links),
+		addIndex: (urls, truncated) => addIndex(frontier, urls, truncated),
+	};
+}
+
+// A frontier holding the seed and the index URLs, having observed the
+// seed page.
+function startFrontier(input: DiscoveryFrontierInput): Frontier {
+	const { seed, scope, seedResources } = input;
+	const crawl: LinkStream = { urls: [], source: "crawl", index: 0 };
+	const frontier: Frontier = {
+		input,
+		out: [],
+		emitted: 0,
+		seen: new Set(input.finalSeed ? [] : [input.inputSeed]),
+		streams: [
+			{
+				urls: orderByTopic(seedResources.links, seed, scope),
+				source: "crawl",
+				index: 0,
+			},
+			{
+				urls: orderByTopic(seedResources.nav ?? [], seed, scope),
+				source: "nav",
+				index: 0,
+			},
+			crawl,
+		],
 		crawl,
-	];
-	const crawlQueued = new Set<string>();
-	let emitted = 0;
-	let truncated = Boolean(input.seedResources.truncated);
-
-	const add = (
-		raw: string,
-		source: DiscoverySource,
-		limit: number,
-		fetched?: DiscoveredUrl["fetched"],
-	) => {
-		const url = normalizeUrl(raw);
-		if (!url || out.length >= limit || seen.has(url) || !accepted(url)) return;
-		addDiscovered(out, seen, url, source, input.seed, input.scope, fetched);
+		crawlQueued: new Set(),
+		weighed: new Set(),
+		truncated: Boolean(seedResources.truncated),
 	};
-
-	const pump = (limit: number) => {
-		for (const stream of streams) {
-			for (
-				let raw = stream.urls[stream.index];
-				raw !== undefined && out.length < limit;
-				raw = stream.urls[++stream.index]
-			)
-				add(raw, stream.source, limit);
-		}
-	};
-
-	// Absolute links already weighed. Pages repeat their site's navigation,
-	// and each page's links arrive both from its Markdown and from
-	// discovery, so most links come back many times; what became of a link
-	// never changes, and a lookup costs less than normalizing it again.
-	const weighed = new Set<string>();
-	const queue = (raw: string, base?: string) => {
-		if (/^https?:\/\//i.test(raw)) {
-			if (weighed.has(raw)) return;
-			if (weighed.size < maxWeighedLinks) weighed.add(raw);
-		}
-		const url = normalizeUrl(raw, base);
-		if (!url || seen.has(url) || crawlQueued.has(url) || !accepted(url)) {
-			return;
-		}
-		if (crawlQueued.size >= attemptLimit) {
-			truncated = true;
-			return;
-		}
-		crawlQueued.add(url);
-		crawl.urls.push(url);
-	};
-
-	const observe = (
-		result: FetchResult,
-		page: PageResources = discoverFetchedResources(result),
-	) => {
-		truncated ||= Boolean(page.truncated);
-		if (input.seedIsLanguageSelector) return;
-		for (const url of page.links) queue(url);
-		if (isHtmlResponse(result) && page.next) queue(page.next);
-	};
-
 	if (input.finalSeed) {
 		addDiscovered(
-			out,
-			seen,
-			input.seed,
+			frontier.out,
+			frontier.seen,
+			seed,
 			"seed",
-			input.seed,
-			input.scope,
+			seed,
+			scope,
 			input.seedResponse,
 		);
 	} else {
-		out.push({
+		frontier.out.push({
 			url: input.inputSeed,
 			source: "seed",
 			wasSeed: true,
 			fetched: filteredNonPageResult(input.seedResponse),
 		});
 	}
-	for (const item of input.indexUrls) {
-		add(item.url, item.source, attemptLimit, item.fetched);
-	}
-	observe(input.seedResponse, input.seedResources);
+	for (const item of input.indexUrls)
+		add(frontier, item.url, item.source, input.attemptLimit, item.fetched);
+	observe(frontier, input.seedResponse, seedResources);
+	return frontier;
+}
 
-	return {
-		expand: true,
-		get truncated() {
-			return truncated;
-		},
-		// Candidates already listed (seed, index URLs, harvested links) go out
-		// before the seed page's own links are pumped, so index pages are
-		// fetched and observed first.
-		take(limit) {
-			if (limit <= 0) return [];
-			let batch = out.slice(emitted, emitted + limit);
-			if (batch.length === 0) {
-				pump(Math.min(attemptLimit, emitted + limit));
-				batch = out.slice(emitted, emitted + limit);
-			}
-			emitted += batch.length;
-			return batch;
-		},
-		observe,
-		observeLinks(base, links) {
-			if (input.seedIsLanguageSelector) return;
-			for (const link of links) queue(link, base);
-		},
-		addIndex(urls, moreTruncated) {
-			truncated ||= moreTruncated;
-			for (const item of urls)
-				add(item.url, item.source, attemptLimit, item.fetched);
-		},
-	};
+// Candidates already listed (seed, index URLs, harvested links) go out
+// before the seed page's own links are pumped, so index pages are fetched
+// and observed first.
+function take(frontier: Frontier, limit: number): DiscoveredUrl[] {
+	if (limit <= 0) return [];
+	const { out, emitted } = frontier;
+	let batch = out.slice(emitted, emitted + limit);
+	if (batch.length === 0) {
+		pump(frontier, Math.min(frontier.input.attemptLimit, emitted + limit));
+		batch = out.slice(emitted, emitted + limit);
+	}
+	frontier.emitted += batch.length;
+	return batch;
+}
+
+function observe(
+	frontier: Frontier,
+	result: FetchResult,
+	page: PageResources = discoverFetchedResources(result),
+) {
+	frontier.truncated ||= Boolean(page.truncated);
+	if (frontier.input.seedIsLanguageSelector) return;
+	queue(frontier, page.links);
+	if (isHtmlResponse(result) && page.next) queue(frontier, [page.next]);
+}
+
+function observeLinks(frontier: Frontier, base: string, links: string[]) {
+	if (!frontier.input.seedIsLanguageSelector) queue(frontier, links, base);
+}
+
+function addIndex(
+	frontier: Frontier,
+	urls: DiscoveredUrl[],
+	truncated: boolean,
+) {
+	frontier.truncated ||= truncated;
+	for (const item of urls)
+		add(
+			frontier,
+			item.url,
+			item.source,
+			frontier.input.attemptLimit,
+			item.fetched,
+		);
+}
+
+// Admits a URL to go out, up to limit, unless it was seen or is not
+// accepted.
+function add(
+	frontier: Frontier,
+	raw: string,
+	source: DiscoverySource,
+	limit: number,
+	fetched?: DiscoveredUrl["fetched"],
+) {
+	const { input, out, seen } = frontier;
+	const url = normalizeUrl(raw);
+	if (!url || out.length >= limit || seen.has(url) || !accepted(input, url))
+		return;
+	addDiscovered(out, seen, url, source, input.seed, input.scope, fetched);
+}
+
+// Admits each stream's links in turn until limit URLs have been admitted.
+function pump(frontier: Frontier, limit: number) {
+	const { out } = frontier;
+	for (const stream of frontier.streams) {
+		for (
+			let raw = stream.urls[stream.index];
+			raw !== undefined && out.length < limit;
+			raw = stream.urls[++stream.index]
+		)
+			add(frontier, raw, stream.source, limit);
+	}
+}
+
+// Queues links harvested from a page for the crawl stream, each once,
+// when accepted and within the attempt limit.
+function queue(frontier: Frontier, links: readonly string[], base?: string) {
+	const { input, seen, crawlQueued, weighed, crawl } = frontier;
+	for (const raw of links) {
+		if (/^https?:\/\//i.test(raw)) {
+			if (weighed.has(raw)) continue;
+			if (weighed.size < maxWeighedLinks) weighed.add(raw);
+		}
+		const url = normalizeUrl(raw, base);
+		if (!url || seen.has(url) || crawlQueued.has(url) || !accepted(input, url))
+			continue;
+		if (crawlQueued.size >= input.attemptLimit) {
+			frontier.truncated = true;
+			continue;
+		}
+		crawlQueued.add(url);
+		crawl.urls.push(url);
+	}
+}
+
+function accepted(input: DiscoveryFrontierInput, url: string) {
+	return (
+		inScope(url, input.seed, input.scope) &&
+		pathAllowed(url, input.config) &&
+		input.robots.allowed(url)
+	);
 }
