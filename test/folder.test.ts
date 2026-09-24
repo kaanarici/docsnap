@@ -1,7 +1,10 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
+import { fstatSync, statSync } from "node:fs";
 import {
 	chmod,
+	type FileHandle,
 	mkdir,
+	open,
 	readdir,
 	readFile,
 	stat,
@@ -519,6 +522,57 @@ describe("folder commits", () => {
 				"old.md",
 			),
 		);
+	});
+
+	test("the journal and the index reach the disk before anything relies on them", async () => {
+		const dir = await folderDir("folder-sync");
+		await mkdir(dir);
+		const folder = (await stat(dir)).ino;
+		const index = join(dir, folderIndexName);
+		// What each sync was of, and which file the index was at the time.
+		const syncs: Array<{ ino: number; directory: boolean; index?: number }> =
+			[];
+		const probe = await open(dir, "r");
+		const handles = Object.getPrototypeOf(probe);
+		await probe.close();
+		const sync = handles.sync;
+		const spy = spyOn(handles, "sync").mockImplementation(function (
+			this: FileHandle,
+		) {
+			const info = fstatSync(this.fd);
+			const current = statSync(index, { throwIfNoEntry: false })?.ino;
+			syncs.push({
+				ino: info.ino,
+				directory: info.isDirectory(),
+				...(current === undefined ? {} : { index: current }),
+			});
+			return sync.call(this);
+		});
+		try {
+			await write(dir, [page("guide"), page("api/client")]);
+		} finally {
+			spy.mockRestore();
+		}
+		const written = (await stat(index)).ino;
+		// Pages are not synced one by one.
+		expect(
+			syncs.map(({ ino, directory, index: current }) =>
+				directory
+					? ino === folder
+						? "folder"
+						: "state directory"
+					: ino !== written
+						? "journal"
+						: current === written
+							? "index after its rename"
+							: "index before its rename",
+			),
+		).toEqual([
+			"journal",
+			"state directory",
+			"index before its rename",
+			"folder",
+		]);
 	});
 
 	test("gives a page with a very long URL a short path", async () => {

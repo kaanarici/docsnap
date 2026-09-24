@@ -2,13 +2,13 @@ import { randomUUID } from "node:crypto";
 import {
 	lstat,
 	mkdir,
+	open,
 	readFile,
 	realpath,
 	rename,
 	rmdir,
 	stat,
 	unlink,
-	writeFile,
 } from "node:fs/promises";
 import { dirname, join, sep } from "node:path";
 import { z } from "zod";
@@ -114,14 +114,37 @@ async function writeIfChanged(path: string, content: string) {
 	if (!current?.equals(Buffer.from(content))) await writeAtomic(path, content);
 }
 
+// Replaces target through a temporary file, syncing the file before the
+// rename and the directory after it: the journal and the indexes are what
+// the next run trusts after a crash. Page files are not synced one by one.
 async function writeAtomic(target: string, content: string) {
 	const temp = `${target}.${randomUUID()}.tmp`;
-	await writeFile(temp, content, { flag: "wx", mode: 0o644 });
+	const file = await open(temp, "wx", 0o644);
 	try {
+		try {
+			await file.writeFile(content);
+			await file.sync();
+		} finally {
+			await file.close();
+		}
 		await rename(temp, target);
 	} catch (error) {
 		await unlink(temp).catch(() => undefined);
 		throw error;
+	}
+	await syncDirectory(dirname(target));
+}
+
+async function syncDirectory(path: string) {
+	try {
+		const directory = await open(path, "r");
+		try {
+			await directory.sync();
+		} finally {
+			await directory.close();
+		}
+	} catch {
+		// A file system that cannot sync a directory has still renamed.
 	}
 }
 
