@@ -24,8 +24,13 @@ function site() {
 			const path = new URL(request.url).pathname;
 			if (path === "/robots.txt")
 				return new Response("User-agent: *\nAllow: /\n");
+			// An outage that asks to be retried at once, so tests do not
+			// wait out the retry backoff.
 			if (state.failing.has(path))
-				return new Response("unavailable", { status: 503 });
+				return new Response("unavailable", {
+					status: 503,
+					headers: { "retry-after": "0" },
+				});
 			const title = state.pages.get(path);
 			if (!title) return new Response("missing", { status: 404 });
 			const links =
@@ -130,14 +135,22 @@ describe("archive", () => {
 	test("history lists a page's versions and at reads one by date or commit", async () => {
 		const { origin, state } = site();
 		const repoDir = await repo();
+		// Each archive commits at a date of the test's choosing.
+		const commitAt = (date: string) => {
+			process.env["GIT_AUTHOR_DATE"] = date;
+			process.env["GIT_COMMITTER_DATE"] = date;
+		};
+		onTestFinished(() => {
+			delete process.env["GIT_AUTHOR_DATE"];
+			delete process.env["GIT_COMMITTER_DATE"];
+		});
+		commitAt("2026-09-01T09:00:00Z");
 		const first = await archive(`${origin}/docs/`, {
 			...options,
 			repo: repoDir,
 		});
-		// git dates have one-second resolution.
-		await Bun.sleep(1_100);
-		const between = new Date().toISOString();
-		await Bun.sleep(1_100);
+		const between = "2026-09-02";
+		commitAt("2026-09-03T09:00:00Z");
 		state.pages.set("/docs/a", "Alpha two");
 		const second = await archive(`${origin}/docs/`, {
 			...options,
