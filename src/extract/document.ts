@@ -195,6 +195,7 @@ async function loadPdfInspector() {
 // generated with; this cast is the one place they are taken on trust.
 function loadNative<T>(base: string): T {
 	const packageRequire = createRequire(requireFromHere.resolve(base));
+	// oxlint-disable-next-line typescript/consistent-type-assertions
 	return packageRequire(nativePackage(base)) as T;
 }
 
