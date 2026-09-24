@@ -149,7 +149,7 @@ export function createChromiumRenderer(
 		try {
 			await prepare(run.signal);
 			await tab.navigate(startUrl, run.signal);
-			const rendered = await render(tab, run, options, config);
+			const rendered = await readLoadedPage(tab, run, options, config);
 			return { ok: true, ...rendered, metrics: metrics(run.report) };
 		} catch (error) {
 			const timeout = run.signal.aborted;
@@ -205,7 +205,7 @@ export function createChromiumRenderer(
 // Settles the page Chrome loaded, reveals its lazy content, and reads it,
 // with a screenshot or PDF when asked. Throws when the page ends somewhere
 // DocSnap may not keep.
-async function render(
+async function readLoadedPage(
 	tab: Tab,
 	run: Run,
 	options: RenderOptions,

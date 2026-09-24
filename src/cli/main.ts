@@ -18,7 +18,7 @@ export async function runCli(argv: readonly string[]): Promise<void> {
 	process.once("SIGINT", onSignal);
 	process.once("SIGTERM", onSignal);
 	try {
-		await run(parseArgs(argv), signal);
+		await dispatch(parseArgs(argv), signal);
 	} catch (error) {
 		const message = errorMessage(error);
 		if (signal.aborted)
@@ -46,7 +46,7 @@ export async function runCli(argv: readonly string[]): Promise<void> {
 }
 
 // Each command loads only the modules it needs.
-async function run(invocation: Invocation, signal: AbortSignal) {
+async function dispatch(invocation: Invocation, signal: AbortSignal) {
 	switch (invocation.command) {
 		case "help":
 			return succeed(

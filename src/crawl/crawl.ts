@@ -89,7 +89,7 @@ export function crawl(url: string, options: CrawlOptions = {}): CrawlRun {
 		let settled = false;
 		try {
 			const cache = await openCache?.(extractionIdentity(settings));
-			settle(yield* run(settings, await session, cache));
+			settle(yield* readPages(settings, await session, cache));
 			settled = true;
 		} catch (error) {
 			settled = true;
@@ -136,7 +136,7 @@ type Read = { id: number; item: DiscoveredUrl; inspection: Inspection };
 
 // Reads pages as the queue releases them, up to the concurrency and the
 // page limit, and yields each one as it settles.
-async function* run(
+async function* readPages(
 	settings: CrawlSettings,
 	session: DiscoverySession,
 	cache: PageCache | undefined,

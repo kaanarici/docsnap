@@ -182,7 +182,7 @@ async function vision(
 	signal: AbortSignal | undefined,
 	pageCount = 1,
 ): Promise<OcrResult> {
-	const output = await helper(
+	const output = await runOcrHelper(
 		[
 			sandboxExec,
 			"-p",
@@ -212,7 +212,7 @@ async function tesseract(
 ): Promise<OcrResult> {
 	// Leptonica's readers vary by build; PNG is the one every build has.
 	const png = await new Bun.Image(bytes).png().bytes();
-	const tsv = await helper(
+	const tsv = await runOcrHelper(
 		["tesseract", "stdin", "stdout", "tsv"],
 		png,
 		1,
@@ -230,7 +230,7 @@ const maxHelpers = Math.max(
 let helpers = 0;
 const waiting: Array<() => void> = [];
 
-async function helper(
+async function runOcrHelper(
 	argv: string[],
 	input: Uint8Array,
 	pages: number,
