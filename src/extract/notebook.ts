@@ -55,10 +55,9 @@ export function readNotebook(result: FetchSuccess): ExtractedBody | undefined {
 	}
 	const markdown = blocks.join("\n\n");
 	const extracted: ExtractedBody = {
+		origin: "generated",
 		markdown,
-		extractor: "text",
 		title: titleFromMarkdown(markdown, fileTitle(result.finalUrl)),
-		generated: true,
 	};
 	if (truncated) extracted.truncated = true;
 	return extracted;

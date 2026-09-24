@@ -8,7 +8,6 @@ import type {
 	FetchedUrl,
 	FetchResult,
 	FetchSuccess,
-	PageExtractor,
 	PageKind,
 	PageRecord,
 	PageResources,
@@ -120,8 +119,8 @@ export async function extractPage(
 				recordFromExtracted(
 					input,
 					{
+						origin: "plugin",
 						markdown: plugged.page.markdown,
-						extractor: "plugin",
 						plugin: plugged.name,
 						...(title ? { title } : {}),
 						...(plugged.page.data !== undefined
@@ -164,7 +163,7 @@ export async function extractPage(
 			);
 			const extracted: ExtractedBody = {
 				...fragment,
-				extractor: "structured",
+				origin: "selection",
 			};
 			const title = documentTitle(document);
 			if (title) extracted.title = title;
@@ -177,8 +176,9 @@ export async function extractPage(
 		}
 
 		const extracted = await extractBody(result, document, classified.kind);
-		extracted.jsonLd = jsonLd;
-		return withLinks(recordFromExtracted(input, extracted, classified.kind));
+		return withLinks(
+			recordFromExtracted(input, { ...extracted, jsonLd }, classified.kind),
+		);
 	} catch (error) {
 		return failedRecord(
 			result,
@@ -250,7 +250,7 @@ async function extractBody(
 	result: FetchResult,
 	document: Document,
 	kind: HtmlExtractKind,
-): Promise<ExtractedBody> {
+): Promise<HtmlBody> {
 	removeScriptsAndStyles(document);
 	removeHiddenElements(document);
 	const canonical = resolveCanonical(
@@ -260,7 +260,7 @@ async function extractBody(
 	const title = documentTitle(document);
 	switch (kind) {
 		case "app-shell":
-			return extractedBody("", "fallback", title, canonical);
+			return htmlBody("", "fallback", title, canonical);
 		case "docs-html": {
 			const extracted = htmlFallback(document, result, title, canonical);
 			if (extracted.markdown.trim()) return extracted;
@@ -296,7 +296,7 @@ async function extractArticleHtml(
 		const parsedTitle = title || parsed.title;
 		const markdown = parsed.content.trim();
 		if (isTitleOnly(markdown, parsedTitle)) {
-			return extractedBody("", "fallback", parsedTitle, canonical);
+			return htmlBody("", "fallback", parsedTitle, canonical);
 		}
 		if (linkOnlyMarkdown(markdown)) {
 			const fallback = structuredOrFlat(
@@ -304,7 +304,7 @@ async function extractArticleHtml(
 				result.finalUrl,
 			);
 			if (wordCount(fallback.markdown) > 20) {
-				return extractedBody(
+				return htmlBody(
 					fallback.markdown,
 					fallback.extractor,
 					parsedTitle,
@@ -313,9 +313,9 @@ async function extractArticleHtml(
 				);
 			}
 		}
-		const article = extractedBody(markdown, "html", parsedTitle, canonical);
-		article.engine = "defuddle";
-		article.headingIds = headingIds;
+		const article: HtmlBody = { origin: "article", markdown, headingIds };
+		if (parsedTitle) article.title = parsedTitle;
+		if (canonical) article.canonicalUrl = canonical;
 		return article;
 	}
 	return htmlFallback(freshDocument(result.body), result, title, canonical);
@@ -329,7 +329,7 @@ function htmlFallback(
 ) {
 	const fallback = structuredOrFlat(document, result.finalUrl);
 	const shell = isTitleOnly(fallback.markdown, title);
-	return extractedBody(
+	return htmlBody(
 		shell ? "" : fallback.markdown,
 		fallback.extractor,
 		title,
@@ -379,17 +379,23 @@ function markdownAssetBody(result: FetchResult): ExtractedBody {
 	const truncated = body.length > maxOutputChars;
 	const markdown = truncated ? body.slice(0, maxOutputChars) : body;
 	const title = titleFromMarkdown(markdown, new URL(result.finalUrl).pathname);
-	return extractedBody(markdown, "markdown", title, undefined, truncated);
+	const extracted: ExtractedBody = { origin: "markdown", markdown };
+	if (title) extracted.title = title;
+	if (truncated) extracted.truncated = true;
+	return extracted;
 }
 
-function extractedBody(
+// What the HTML extractors make of a whole page.
+type HtmlBody = Extract<ExtractedBody, { origin: "article" | "html" }>;
+
+function htmlBody(
 	markdown: string,
-	extractor: PageExtractor,
+	extractor: "structured" | "fallback",
 	title?: string,
 	canonicalUrl?: string,
 	truncated = false,
-): ExtractedBody {
-	const extracted: ExtractedBody = { markdown, extractor };
+): HtmlBody {
+	const extracted: HtmlBody = { origin: "html", extractor, markdown };
 	if (title) extracted.title = title;
 	if (canonicalUrl) extracted.canonicalUrl = canonicalUrl;
 	if (truncated) extracted.truncated = true;

@@ -64,10 +64,9 @@ export function readData(
 			: text;
 	const body = rows ? markdownTable(rows) : fenced(source, format);
 	const extracted: ExtractedBody = {
+		origin: "generated",
 		markdown: `# ${sanitizeText(title)}\n\n${body.markdown}`,
-		extractor: "text",
 		title,
-		generated: true,
 	};
 	if (body.truncated) extracted.truncated = true;
 	if (value !== undefined) extracted.data = value;
@@ -99,8 +98,8 @@ export function readCode(result: FetchSuccess): ExtractedBody {
 		languageFromContentType(result.contentType);
 	const body = fenced(result.body, language);
 	const extracted: ExtractedBody = {
+		origin: "code",
 		markdown: `# ${sanitizeText(title)}\n\n${body.markdown}`,
-		extractor: "text",
 		title,
 	};
 	if (body.truncated) extracted.truncated = true;

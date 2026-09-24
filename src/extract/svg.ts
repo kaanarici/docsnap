@@ -39,10 +39,9 @@ export function readSvg(result: FetchSuccess): ExtractedBody | undefined {
 		.filter(Boolean)
 		.join("\n\n");
 	const extracted: ExtractedBody = {
+		origin: "generated",
 		markdown: markdown.slice(0, maxOutputChars),
-		extractor: "text",
 		title,
-		generated: true,
 		data: Object.fromEntries(
 			["width", "height", "viewBox"].flatMap((name) => {
 				const value = root.getAttribute(name);

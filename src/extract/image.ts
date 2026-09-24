@@ -69,10 +69,9 @@ export async function readImage(
 	return recordFromExtracted(
 		input,
 		{
+			origin: "generated",
 			markdown: `# ${sanitizeText(title)}\n\n${image}${text ? `\n\n${text}` : ""}`,
-			extractor: "text",
 			title,
-			generated: true,
 			data: {
 				format: metadata.format,
 				width: metadata.width,

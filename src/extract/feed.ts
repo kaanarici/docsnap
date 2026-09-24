@@ -104,11 +104,10 @@ export function readFeed(feed: Feed, result: FetchSuccess): ExtractedBody {
 		if (entry.summary) blocks.push(paragraph(entry.summary));
 	}
 	const extracted: ExtractedBody = {
+		origin: "generated",
 		markdown: blocks.join("\n\n"),
-		extractor: "text",
 		title,
 		data: { ...feed, entries: feed.entries.slice(0, maxEntries) },
-		generated: true,
 	};
 	if (feed.entries.length > maxEntries)
 		extracted.warnings = [
