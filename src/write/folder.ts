@@ -164,12 +164,8 @@ async function writePages(
 		cache = await openFolderCache(root, staging, extraction);
 		return cache;
 	});
-	const { entries, staged, failure } = await stagePages(
-		pages,
-		staging,
-		options,
-	);
-	if (entries.size === 0) {
+	const { arrived, failure } = await stagePages(pages, staging, options);
+	if (arrived.size === 0) {
 		// Nothing to commit: every earlier page stays as it was.
 		if (failure) throw failure.error;
 		return {
@@ -178,9 +174,27 @@ async function writePages(
 		};
 	}
 	// A run that failed or was cancelled still commits the pages it read,
-	// and removes nothing.
+	// and removes nothing: earlier pages it did not read stay.
 	const complete = !failure && (await options.complete());
-	const { summary, removals } = compare(root, previous, entries, complete);
+	const kept = new Set(
+		complete
+			? []
+			: (previous?.pages ?? []).filter((entry) => !arrived.has(entry.url)),
+	);
+	const { entries, files } = settle(
+		root,
+		[...arrived.values()],
+		previous,
+		kept,
+		options.scope,
+	);
+	const { summary, removals } = compare(
+		root,
+		previous,
+		entries,
+		kept,
+		complete,
+	);
 	const index: FolderIndex = {
 		docsnap: 1,
 		seed: options.seedUrl,
@@ -189,11 +203,14 @@ async function writePages(
 			a.path < b.path ? -1 : a.path > b.path ? 1 : 0,
 		),
 	};
-	await linkStaged(staging, staged, index);
+	await linkStaged(staging, files, index);
 	const cached = cache?.plan(new Set(index.pages.map((entry) => entry.url)));
 	await commit(root, {
 		index,
-		files: [...staged, ...(cached?.files ?? [])],
+		files: [
+			...files,
+			...(cached?.files ?? []).map((file): [string, string] => [file, file]),
+		],
 		removals: [...removals, ...(cached?.removals ?? [])],
 		...(cached?.index ? { cache: cached.index } : {}),
 	});
@@ -201,8 +218,15 @@ async function writePages(
 	return summary;
 }
 
-// Stages each page's files as the page arrives. A failure ends staging but
-// keeps what was staged.
+// A page as this run staged it: what its index entry will say, and each of
+// its files by its name in staging and the extension it takes in the folder.
+type StagedPage = Omit<IndexEntry, "path" | "files"> & {
+	files: Array<{ staged: string; extension: string }>;
+};
+
+// Stages each page's files as the page arrives, under a name of its own:
+// where a page lives is settled once every page is known. A URL read twice
+// keeps its last read. A failure ends staging but keeps what was staged.
 async function stagePages(
 	pages: AsyncIterable<ReadResult>,
 	staging: string,
@@ -211,44 +235,98 @@ async function stagePages(
 	const formats = options.formats?.length
 		? options.formats
 		: ["markdown" as const];
-	const entries = new Map<string, IndexEntry>();
-	const staged: string[] = [];
+	const arrived = new Map<string, StagedPage>();
+	let count = 0;
 	try {
 		for await (const page of pages) {
 			if (!page.ok) continue;
-			let base = pageBasePath(page.finalUrl, options.scope);
-			if (entries.has(base)) base = `${base}-${shortHash(page.finalUrl)}`;
-			const entry: IndexEntry = {
-				path: base,
-				url: page.finalUrl,
-				...(page.title ? { title: page.title } : {}),
-				contentHash: page.contentHash,
-				files: [],
-			};
-			entries.set(base, entry);
+			const name = `pages/${count++}`;
+			const files: StagedPage["files"] = [];
 			for (const format of formats) {
 				const content =
 					format === "markdown" ? markdownFile(page) : render(page, format);
 				if (content === undefined) continue;
-				const file = `${base}${formatExtensions[format]}`;
-				await writeStaged(staging, file, content);
-				entry.files.push(file);
-				staged.push(file);
+				const extension = formatExtensions[format];
+				await writeStaged(staging, `${name}${extension}`, content);
+				files.push({ staged: `${name}${extension}`, extension });
 			}
+			arrived.set(page.finalUrl, {
+				url: page.finalUrl,
+				...(page.title ? { title: page.title } : {}),
+				contentHash: page.contentHash,
+				files,
+			});
 		}
-		return { entries, staged };
+		return { arrived };
 	} catch (error) {
-		return { entries, staged, failure: { error } };
+		return { arrived, failure: { error } };
 	}
 }
 
+// Where each page read this run lives. A page keeps the path the folder's
+// index gave it. A page new to the folder takes the path its URL maps to,
+// and when several map to one path, the lexicographically first URL takes
+// it and the others add a hash of their URL. The order pages arrive in is
+// network timing and never decides, so a rerun does not swap files. Returns
+// the pages' index entries by path, and each staged file with its path.
+function settle(
+	root: string,
+	pages: readonly StagedPage[],
+	previous: FolderIndex | undefined,
+	kept: ReadonlySet<IndexEntry>,
+	scope: string,
+) {
+	const taken = new Set([...kept].map((entry) => entry.path));
+	const earlier = new Map<string, string>();
+	for (const entry of previous?.pages ?? [])
+		if (!earlier.has(entry.url)) earlier.set(entry.url, entry.path);
+	const byUrl = [...pages].sort((a, b) =>
+		a.url < b.url ? -1 : a.url > b.url ? 1 : 0,
+	);
+	const paths = new Map<StagedPage, string>();
+	for (const page of byUrl) {
+		const path = earlier.get(page.url);
+		if (
+			path !== undefined &&
+			!taken.has(path) &&
+			resolveSafeRelativePath(root, path)
+		) {
+			paths.set(page, path);
+			taken.add(path);
+		}
+	}
+	for (const page of byUrl) {
+		if (paths.has(page)) continue;
+		const base = pageBasePath(page.url, scope);
+		let path = base;
+		for (let n = 1; taken.has(path); n++)
+			path = `${base}-${shortHash(page.url)}${n > 1 ? `-${n}` : ""}`;
+		paths.set(page, path);
+		taken.add(path);
+	}
+	const entries = new Map<string, IndexEntry>();
+	const files: Array<[string, string]> = [];
+	for (const [page, path] of paths) {
+		entries.set(path, {
+			path,
+			url: page.url,
+			...(page.title ? { title: page.title } : {}),
+			contentHash: page.contentHash,
+			files: page.files.map((file) => `${path}${file.extension}`),
+		});
+		for (const file of page.files)
+			files.push([file.staged, `${path}${file.extension}`]);
+	}
+	return { entries, files };
+}
+
 // How this run's pages compare to the folder's: what changed, and the
-// files to remove. Earlier pages this run did not read stay unless the
-// crawl was complete; they join entries.
+// files to remove. The earlier pages kept join entries.
 function compare(
 	root: string,
 	previous: FolderIndex | undefined,
 	entries: Map<string, IndexEntry>,
+	kept: ReadonlySet<IndexEntry>,
 	complete: boolean,
 ) {
 	const summary: FolderSummary = {
@@ -273,12 +351,12 @@ function compare(
 			)
 				summary.changed.push(old.path);
 			else summary.unchanged++;
-		} else if (complete) {
-			removals.push(...old.files);
-			summary.removed.push(old.path);
-		} else {
+		} else if (kept.has(old)) {
 			entries.set(old.path, old);
 			summary.kept++;
+		} else {
+			removals.push(...old.files);
+			summary.removed.push(old.path);
 		}
 	}
 	for (const path of entries.keys())

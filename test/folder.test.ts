@@ -59,6 +59,16 @@ async function files(dir: string) {
 		.sort();
 }
 
+// Each page's path in the folder's index, by its URL.
+async function pathsByUrl(dir: string) {
+	return Object.fromEntries(
+		(await readFolderIndex(dir))?.pages.map((entry) => [
+			entry.url,
+			entry.path,
+		]) ?? [],
+	);
+}
+
 describe("folder writer", () => {
 	test("writes one file per page and format plus an index of what it owns", async () => {
 		const dir = await folderDir("folder-write");
@@ -320,6 +330,54 @@ describe("folder writer", () => {
 		expect(await files(dir)).toHaveLength(3);
 	});
 
+	test("settles a path several URLs map to by URL, never by which arrived first", async () => {
+		const plain = page("guide");
+		const html = testPage(`${seedUrl}guide.html`, "# HTML guide");
+		const slash = testPage(`${seedUrl}guide/`, "# Guide index");
+		// The first URL by code point takes the plain path.
+		const expected = {
+			[plain.url]: "guide",
+			[html.url]: `guide-${shortHash(html.url)}`,
+			[slash.url]: `guide-${shortHash(slash.url)}`,
+		};
+		const orders = [
+			[plain, html, slash],
+			[plain, slash, html],
+			[html, plain, slash],
+			[html, slash, plain],
+			[slash, plain, html],
+			[slash, html, plain],
+		];
+		for (const order of orders) {
+			const dir = await folderDir("folder-collision-order");
+			await write(dir, order);
+			expect(await pathsByUrl(dir)).toEqual(expected);
+			// A rerun whose pages arrive in another order changes nothing.
+			expect(await write(dir, [...order].reverse())).toMatchObject({
+				added: [],
+				changed: [],
+				removed: [],
+				unchanged: 3,
+			});
+			expect(await pathsByUrl(dir)).toEqual(expected);
+		}
+	});
+
+	test("a page keeps its path when a URL that sorts first joins it", async () => {
+		const dir = await folderDir("folder-collision-kept");
+		const plain = page("guide");
+		const html = testPage(`${seedUrl}guide.html`, "# HTML guide");
+		await write(dir, [html]);
+		expect(await write(dir, [plain, html])).toMatchObject({
+			added: [`guide-${shortHash(plain.url)}`],
+			changed: [],
+			unchanged: 1,
+		});
+		expect(await readFile(join(dir, "guide.md"), "utf8")).toContain(
+			"# HTML guide",
+		);
+	});
+
 	test("an interrupted run removes nothing and indexes what it rewrote", async () => {
 		const dir = await folderDir("folder-interrupted");
 		await write(dir, [page("guide"), page("a")]);
@@ -472,14 +530,20 @@ describe("folder commits", () => {
 				},
 			],
 		};
-		await mkdir(join(dir, ".docsnap", "staging"), { recursive: true });
-		await writeFile(join(dir, ".docsnap", "staging", "new.md"), "new page");
+		await mkdir(join(dir, ".docsnap", "staging", "pages"), { recursive: true });
+		await writeFile(
+			join(dir, ".docsnap", "staging", "pages", "1.md"),
+			"new page",
+		);
 		await writeFile(join(dir, "guide.md"), "moved before the crash");
 		await writeFile(
 			join(dir, ".docsnap", "commit.json"),
 			JSON.stringify({
 				index,
-				files: ["guide.md", "new.md"],
+				files: [
+					["pages/0.md", "guide.md"],
+					["pages/1.md", "new.md"],
+				],
 				removals: ["old.md"],
 			}),
 		);

@@ -35,7 +35,8 @@ import {
 // can run again, so the next run finishes a commit a crash interrupted.
 const journal = z.object({
 	index: folderIndex,
-	files: z.array(z.string()),
+	// Each staged file: its name in staging, and its path in the folder.
+	files: z.array(z.tuple([z.string(), z.string()])),
 	removals: z.array(z.string()),
 	cache: cacheIndex.exactOptional(),
 });
@@ -84,8 +85,8 @@ export async function replayCommit(root: string): Promise<void> {
 async function applyCommit(root: string, plan: CommitPlan) {
 	const staging = stagingDir(root);
 	const directories = new Set<string>([root]);
-	for (const file of plan.files) {
-		const from = resolveSafeRelativePath(staging, file);
+	for (const [name, file] of plan.files) {
+		const from = resolveSafeRelativePath(staging, name);
 		const target = resolveSafeRelativePath(root, file);
 		if (!from || !target)
 			throw new Error(`Refusing to write outside the folder: ${file}`);
