@@ -71,6 +71,7 @@ describe("crawl", () => {
 			seedUrl: `${origin}/docs/`,
 			scope: "/docs/",
 			pages: 3,
+			reused: 0,
 			failed: 0,
 			duplicates: 0,
 			byFailureKind: {},
@@ -250,7 +251,12 @@ describe("crawl", () => {
 		// A rerun into the same folder finds nothing to rewrite.
 		const before = await index(first);
 		const rerun = await crawlInto(first, `${origin}/docs/`, options);
-		expect(rerun.folder).toMatchObject({ pages: 8, written: 0, unchanged: 8 });
+		expect(rerun.folder).toMatchObject({
+			pages: 8,
+			added: [],
+			changed: [],
+			unchanged: 8,
+		});
 		expect(await index(first)).toBe(before);
 	});
 
@@ -549,7 +555,7 @@ describe("crawling into a folder", () => {
 		expect(await second.run.summary).toMatchObject({ complete: false });
 		expect(second.folder).toMatchObject({
 			pages: 1,
-			removed: 0,
+			removed: [],
 			kept: 3,
 			complete: false,
 		});
@@ -578,7 +584,13 @@ describe("crawling into a folder", () => {
 		await crawlInto(dir, `${origin}/docs/`);
 		removed = true;
 		const { folder } = await crawlInto(dir, `${origin}/docs/`);
-		expect(folder).toMatchObject({ pages: 4, removed: 1, complete: true });
+		expect(folder).toMatchObject({
+			pages: 4,
+			added: ["c"],
+			changed: ["hub"],
+			removed: ["b"],
+			complete: true,
+		});
 		const index = JSON.parse(await readFile(join(dir, "docsnap.json"), "utf8"));
 		expect(index.pages.map((entry: { path: string }) => entry.path)).toEqual([
 			"a",
@@ -603,6 +615,6 @@ describe("crawling into a folder", () => {
 		await crawlInto(dir, `${origin}/docs/`);
 		down = true;
 		const { folder } = await crawlInto(dir, `${origin}/docs/`);
-		expect(folder).toMatchObject({ pages: 0, removed: 0, kept: 2 });
+		expect(folder).toMatchObject({ pages: 0, removed: [], kept: 2 });
 	});
 });

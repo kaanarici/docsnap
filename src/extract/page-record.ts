@@ -125,6 +125,7 @@ export function recordFromExtracted(
 	};
 	if (extracted.selection) page.selection = extracted.selection;
 	if (result.sourceUrl) page.sourceUrl = result.sourceUrl;
+	if (result.validators) page.validators = result.validators;
 	const plugin = extracted.plugin ?? result.plugin;
 	if (plugin) page.plugin = plugin;
 	if (extracted.jsonLd?.length) page.jsonLd = extracted.jsonLd;

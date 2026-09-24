@@ -2,21 +2,24 @@ import { InputError } from "../core/errors.ts";
 import { hashContent } from "../core/hash.ts";
 import { maxLinksPerPage } from "../core/limits.ts";
 import { markdownImages } from "../core/markdown.ts";
-import type {
-	CrawlSettings,
-	DiscoveredUrl,
-	FetchedUrl,
-	FetchResult,
-	Page,
-	PageRecord,
-	ReadResult,
-	Settings,
+import {
+	type CrawlSettings,
+	type DiscoveredUrl,
+	type FetchedUrl,
+	type FetchResult,
+	isNotModified,
+	type NotModified,
+	type Page,
+	type PageCache,
+	type PageRecord,
+	type PageResources,
+	type ReadResult,
+	type Settings,
 } from "../core/types.ts";
 import { normalizeUrl } from "../core/url.ts";
 import { pathAllowed } from "../discover/scope.ts";
 import { sectionMarkdown, sectionsOf } from "../extract/headings.ts";
 import { type ExtractionOptions, extractPage } from "../extract/html.ts";
-import type { PageResources } from "../extract/links.ts";
 import { markdownPublicLinks, publicHrefs } from "../extract/page-record.ts";
 import { isMarkdownLike } from "../fetch/body.ts";
 import { fetchCandidate } from "../fetch/candidate.ts";
@@ -59,6 +62,8 @@ export type Inspection = {
 	capture?: RenderCapture;
 	// Why the Chrome render behind a requested capture failed.
 	captureError?: string;
+	// The page, whole from the cache: its server said it had not changed.
+	reused?: Page;
 };
 
 type InspectContext = {
@@ -73,6 +78,8 @@ type InspectContext = {
 	extraction?: ExtractionOptions;
 	keepRaw?: boolean;
 	capture?: CaptureRequest;
+	// Pages an earlier crawl read: an unchanged one is reused, not fetched.
+	cache?: PageCache;
 };
 
 // Reads one URL into a page: Markdown plus the sections, links, and images
@@ -161,9 +168,23 @@ export async function inspect(
 	settings: Settings,
 	context: InspectContext,
 ): Promise<Inspection> {
-	const result =
-		item.fetched ??
-		(await fetchCandidate(item, settings, { gate: context.gate }));
+	let result = item.fetched;
+	const { cache } = context;
+	if (!result && cache) {
+		const fetched = await fetchCandidate(
+			item,
+			settings,
+			{ gate: context.gate },
+			(url) => cache.validators(url),
+		);
+		if (!isNotModified(fetched)) result = fetched;
+		else {
+			const reused = await reuse(cache, fetched, item, context.filters);
+			if (reused) return reused;
+		}
+	}
+	// A page the cache could not give back is fetched in full.
+	result ??= await fetchCandidate(item, settings, { gate: context.gate });
 	const input: FetchedUrl = {
 		source: item.source,
 		...(item.wasSeed ? { wasSeed: true as const } : {}),
@@ -262,6 +283,36 @@ export async function inspect(
 			}
 	}
 	return inspection;
+}
+
+// The cached page, as this run found it: the server says its source has
+// not changed since the page was read.
+async function reuse(
+	cache: PageCache,
+	unchanged: NotModified,
+	item: DiscoveredUrl,
+	filters: InspectContext["filters"],
+): Promise<Inspection | undefined> {
+	const cached = await cache.recover(unchanged.finalUrl);
+	if (!cached) return undefined;
+	// Where it landed may be outside this crawl's filters.
+	if (filters && !item.wasSeed && !pathAllowed(cached.page.finalUrl, filters))
+		return undefined;
+	const page: Page = {
+		...cached.page,
+		url: unchanged.url,
+		source: item.source,
+		...(item.wasSeed ? { wasSeed: true } : {}),
+		redirects: unchanged.redirects,
+		fetchedAt: unchanged.fetchedAt,
+		validators: unchanged.validators,
+	};
+	// The page's links hold every link found on it.
+	return {
+		record: page,
+		resources: { links: [], ...cached.resources },
+		reused: page,
+	};
 }
 
 async function extractInput(

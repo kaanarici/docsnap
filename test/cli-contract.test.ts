@@ -369,9 +369,14 @@ test("crawl -o returns one structured result", async () => {
 		]);
 		expect(result).toMatchObject({
 			ok: true,
-			message: `Read 2 pages into ${dir}: 2 files written, 0 unchanged.`,
+			message: `Read 2 pages into ${dir}: 2 added.`,
 			data: {
-				folder: { pages: 2, written: 2, complete: true },
+				folder: {
+					pages: 2,
+					added: ["guide", "index"],
+					counts: { added: 2, changed: 0, removed: 0 },
+					complete: true,
+				},
 				crawl: { pages: 2, failed: 0, complete: true },
 			},
 			warnings: [],

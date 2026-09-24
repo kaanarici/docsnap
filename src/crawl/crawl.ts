@@ -1,11 +1,18 @@
 import { candidateKey, identityKeys } from "../core/identity.ts";
 import type {
+	CachedPage,
 	CrawlSettings,
 	DiscoveredUrl,
 	FailureKind,
+	OpenPageCache,
+	Page,
+	PageCache,
+	PageResources,
+	PageSuccess,
 	ReadResult,
 } from "../core/types.ts";
 import { type DiscoverySession, startDiscovery } from "../discover/index.ts";
+import { extractionIdentity } from "../extract/versions.ts";
 import { loadedRobots, resourceAllowed } from "../fetch/robots.ts";
 import { type Inspection, inspect, toPage } from "../read/read.ts";
 import {
@@ -22,6 +29,8 @@ export type CrawlSummary = {
 	// The path prefix the crawl stayed under.
 	scope: string;
 	pages: number;
+	// Pages whose server said they had not changed, reused from the cache.
+	reused: number;
 	failed: number;
 	duplicates: number;
 	byFailureKind: Partial<Record<FailureKind, number>>;
@@ -47,6 +56,10 @@ export type CrawlRun = AsyncIterable<ReadResult> & {
 	// Settles once discovery has read the seed, before any page arrives.
 	readonly discovery: Promise<{ seed: string; scope: string }>;
 	readonly summary: Promise<CrawlSummary>;
+	// Before iterating: pages an earlier crawl read. The crawl asks their
+	// servers whether they changed instead of downloading them again, and
+	// stores every page it reads.
+	useCache(open: OpenPageCache): void;
 };
 
 // Failures that say nothing about whether the page still exists.
@@ -65,10 +78,12 @@ export function crawl(url: string, options: CrawlOptions = {}): CrawlRun {
 		fail = reject;
 	});
 	summary.catch(() => {});
+	let openCache: OpenPageCache | undefined;
 	const pages = (async function* () {
 		let settled = false;
 		try {
-			settle(yield* run(settings, await session));
+			const cache = await openCache?.(extractionIdentity(settings));
+			settle(yield* run(settings, await session, cache));
 			settled = true;
 		} catch (error) {
 			settled = true;
@@ -84,6 +99,9 @@ export function crawl(url: string, options: CrawlOptions = {}): CrawlRun {
 		settings,
 		discovery,
 		summary,
+		useCache: (open) => {
+			openCache = open;
+		},
 		[Symbol.asyncIterator]: () => pages,
 	};
 }
@@ -91,6 +109,7 @@ export function crawl(url: string, options: CrawlOptions = {}): CrawlRun {
 async function* run(
 	settings: CrawlSettings,
 	session: DiscoverySession,
+	cache: PageCache | undefined,
 ): AsyncGenerator<ReadResult, CrawlSummary> {
 	const chrome = createChromeSession(
 		crawlChromeBudgetMs(settings, Math.min(settings.max, 100)),
@@ -103,6 +122,7 @@ async function* run(
 		seedUrl: settings.seedUrl,
 		scope: session.scope,
 		pages: 0,
+		reused: 0,
 		failed: 0,
 		duplicates: 0,
 		byFailureKind: {},
@@ -158,6 +178,7 @@ async function* run(
 			alternateGate: gate,
 			filters: settings,
 			extraction: { purpose: "crawl" },
+			...(cache ? { cache } : {}),
 		}).then((inspection) => ({ id, item, inspection }));
 		active.set(id, { origin: originOf(item), task });
 	};
@@ -221,7 +242,11 @@ async function* run(
 			}
 			for (const key of keys) captured.add(key);
 			summary.pages++;
-			yield toPage(record, inspection);
+			if (inspection.reused) summary.reused++;
+			const page = inspection.reused ?? toPage(record, inspection);
+			if (cache && revalidatable(page))
+				await cache.store(cachedPage(page, resources));
+			yield page;
 		}
 	} finally {
 		// Abandoned iteration: let in-flight reads finish before Chrome closes.
@@ -247,4 +272,36 @@ async function* run(
 		!render?.truncated &&
 		!render?.unavailable;
 	return summary;
+}
+
+// A page one response made can be revalidated with that response's
+// validators; a Chrome render or a plugin's page drew on other requests.
+function revalidatable(record: PageSuccess) {
+	return (
+		record.validators !== undefined &&
+		record.byteSource !== "chrome" &&
+		record.plugin === undefined
+	);
+}
+
+// The page without what belongs to this run, or to a read's captures.
+function cachedPage(page: Page, resources: PageResources): CachedPage {
+	const {
+		source: _,
+		wasSeed: __,
+		fetchedAt: ___,
+		raw: ____,
+		screenshot: _____,
+		pdf: ______,
+		section: _______,
+		...kept
+	} = page;
+	const { next, truncated } = resources;
+	return {
+		page: kept,
+		resources: {
+			...(next ? { next } : {}),
+			...(truncated ? { truncated } : {}),
+		},
+	};
 }

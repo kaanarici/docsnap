@@ -45,7 +45,7 @@ export async function runCrawl(
 				: "The crawl was incomplete; pages from earlier runs were kept. Rerun to fill gaps.",
 			warnings: crawlWarnings(summary),
 		},
-		{ folder, crawl: summary },
+		{ folder: folderReport(folder), crawl: summary },
 	);
 }
 
@@ -65,13 +65,36 @@ export async function runMap(
 }
 
 function folderChanges(folder: FolderSummary) {
-	const parts = [
-		`${folder.written} files written`,
-		`${folder.unchanged} unchanged`,
+	const counts: Array<[number, string]> = [
+		[folder.added.length, "added"],
+		[folder.changed.length, "changed"],
+		[folder.unchanged, "unchanged"],
+		[folder.removed.length, "removed"],
+		[folder.kept, "earlier pages kept"],
 	];
-	if (folder.removed) parts.push(`${folder.removed} pages removed`);
-	if (folder.kept) parts.push(`${folder.kept} earlier pages kept`);
-	return parts.join(", ");
+	return counts
+		.filter(([count]) => count > 0)
+		.map(([count, label]) => `${count} ${label}`)
+		.join(", ");
+}
+
+// Paths of what changed, up to this many of each kind; docsnap.json lists
+// every page.
+const listedChanges = 100;
+
+function folderReport(folder: FolderSummary) {
+	const listed = (paths: string[]) => paths.slice(0, listedChanges);
+	return {
+		...folder,
+		added: listed(folder.added),
+		changed: listed(folder.changed),
+		removed: listed(folder.removed),
+		counts: {
+			added: folder.added.length,
+			changed: folder.changed.length,
+			removed: folder.removed.length,
+		},
+	};
 }
 
 // A crawl or archive that read no page failed, whatever else it did; it

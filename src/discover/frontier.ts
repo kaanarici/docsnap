@@ -3,13 +3,10 @@ import type {
 	DiscoveredUrl,
 	DiscoverySource,
 	FetchResult,
+	PageResources,
 } from "../core/types.ts";
 import { normalizeUrl } from "../core/url.ts";
-import {
-	discoverFetchedResources,
-	isHtmlResponse,
-	type PageResources,
-} from "../extract/links.ts";
+import { discoverFetchedResources, isHtmlResponse } from "../extract/links.ts";
 import { filteredNonPageResult } from "../fetch/result.ts";
 import type { Robots } from "../fetch/robots.ts";
 import { addDiscovered, inScope, pathAllowed } from "./scope.ts";

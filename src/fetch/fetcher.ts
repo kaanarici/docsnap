@@ -3,15 +3,18 @@ import { hashContent } from "../core/hash.ts";
 import { artifactUrl } from "../core/identity.ts";
 import { awaitWithSignal } from "../core/parallel.ts";
 import { hasMarkdownBody } from "../core/text.ts";
-import type {
-	FailureKind,
-	FetchResult,
-	FetchSuccess,
-	HeaderMap,
-	HttpResponse,
-	PluginContext,
-	RedirectHop,
-	Settings,
+import {
+	type FailureKind,
+	type FetchResult,
+	type FetchSuccess,
+	type HeaderMap,
+	type HttpResponse,
+	isNotModified,
+	type NotModified,
+	type PluginContext,
+	type RedirectHop,
+	type Settings,
+	type Validators,
 } from "../core/types.ts";
 import { validatePublicHttpUrl } from "../security/url.ts";
 import { decodeResponseBody, documentPayload } from "./body.ts";
@@ -35,7 +38,13 @@ type RequestHeaders = {
 	accept: string;
 	"user-agent": string;
 	cookie?: string;
+	"if-none-match"?: string;
+	"if-modified-since"?: string;
 };
+
+// The validators to send with a request for a URL, which make it
+// conditional.
+export type Conditional = (url: string) => Validators | undefined;
 
 export function responseHeadersFor(result: FetchResult) {
 	return responseHeaders.get(result);
@@ -52,11 +61,24 @@ export type FetchOptions = {
 	maxBytes?: number;
 };
 
+export function fetchText(
+	url: string,
+	settings: Settings,
+	options?: FetchOptions,
+): Promise<FetchResult>;
+// A conditional fetch may learn that the source has not changed.
+export function fetchText(
+	url: string,
+	settings: Settings,
+	options: FetchOptions,
+	conditional: Conditional | undefined,
+): Promise<FetchResult | NotModified>;
 export async function fetchText(
 	url: string,
 	settings: Settings,
 	options: FetchOptions = {},
-): Promise<FetchResult> {
+	conditional?: Conditional,
+): Promise<FetchResult | NotModified> {
 	const allowUrl = options.gate;
 	const signal = combinedSignal([options.signal, settings.signal]);
 	const request: FetchRequest = {
@@ -73,6 +95,7 @@ export async function fetchText(
 			options.maxBytes ?? settings.maxBytes,
 		),
 		budget: { remaining: 16 },
+		conditional,
 	};
 	let currentUrl = url;
 	let redirects: RedirectHop[] = [];
@@ -80,6 +103,7 @@ export async function fetchText(
 	const seenRefreshes = new Set<string>();
 	for (let refresh = 0; refresh < 8; refresh++) {
 		const result = await fetchOnce(request, currentUrl, redirects);
+		if (isNotModified(result)) return result;
 		const fallback =
 			options.followRouteFallbacks !== false
 				? routeFallback(result, currentUrl)
@@ -153,13 +177,14 @@ type FetchRequest = {
 	plugins: boolean;
 	maxBytes: number;
 	budget: RequestBudget;
+	conditional: Conditional | undefined;
 };
 
 async function fetchOnce(
 	request: FetchRequest,
 	currentUrl: string,
 	redirectsSoFar: RedirectHop[],
-): Promise<FetchResult> {
+): Promise<FetchResult | NotModified> {
 	const { url, settings, accept, allowUrl, signal, maxBytes, budget } = request;
 	let requestUrl = currentUrl;
 	const redirects = [...redirectsSoFar];
@@ -181,12 +206,28 @@ async function fetchOnce(
 			};
 			const cookie = cookieHeader(cookies, requestUrl);
 			if (cookie) headers.cookie = cookie;
+			const validators = request.conditional?.(requestUrl);
+			if (validators?.etag) headers["if-none-match"] = validators.etag;
+			if (validators?.lastModified)
+				headers["if-modified-since"] = validators.lastModified;
 			const response = await requestPublicHttp(requestUrl, headers, settings, {
 				...(signal ? { signal } : {}),
 				maxBytes,
 				budget,
 			});
 			storeCookies(cookies, requestUrl, response);
+			if (response.status === 304 && validators)
+				return {
+					notModified: true,
+					url,
+					finalUrl: artifactFinalUrl(requestUrl, url),
+					redirects,
+					fetchedAt: new Date().toISOString(),
+					validators: {
+						...validators,
+						...responseValidators(response.headers),
+					},
+				};
 			const redirect = redirectUrl(response, requestUrl);
 			if (redirect) {
 				if (redirect instanceof Error) {
@@ -256,6 +297,7 @@ async function fetchOnce(
 					"blocked by client challenge",
 					"blocked",
 				);
+			const fresh = responseValidators(response.headers);
 			const base = {
 				url,
 				finalUrl: artifactFinalUrl(requestUrl, url),
@@ -264,6 +306,7 @@ async function fetchOnce(
 				body: "",
 				redirects,
 				fetchedAt: new Date().toISOString(),
+				...(fresh ? { validators: fresh } : {}),
 			};
 			const success = response.status >= 200 && response.status <= 299;
 			const document = success
@@ -331,6 +374,25 @@ async function applyPlugins(
 		} catch {}
 	}
 	return result;
+}
+
+// Validators go back to the server verbatim, so only short printable ones
+// are kept.
+export function isValidatorValue(value: string) {
+	return (
+		value.length <= 256 &&
+		/^[\x21-\x7e](?:[\x20-\x7e]*[\x21-\x7e])?$/.test(value)
+	);
+}
+
+function responseValidators(headers: HeaderMap): Validators | undefined {
+	const etag = headers.get("etag")?.trim();
+	const lastModified = headers.get("last-modified")?.trim();
+	const validators: Validators = {};
+	if (etag && isValidatorValue(etag)) validators.etag = etag;
+	if (lastModified && isValidatorValue(lastModified))
+		validators.lastModified = lastModified;
+	return validators.etag || validators.lastModified ? validators : undefined;
 }
 
 async function urlAllowed(

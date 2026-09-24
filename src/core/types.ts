@@ -133,7 +133,30 @@ type FetchBase = {
 	plugin?: string;
 	redirects?: RedirectHop[];
 	fetchedAt?: string;
+	// What the server sent to ask next time whether the source changed.
+	validators?: Validators;
 };
+
+// A response's ETag and Last-Modified, sent back as If-None-Match and
+// If-Modified-Since.
+export type Validators = { etag?: string; lastModified?: string };
+
+// A conditional request the server answered with 304 Not Modified: the
+// source at finalUrl is what it was when the validators were issued.
+export type NotModified = {
+	notModified: true;
+	url: string;
+	finalUrl: string;
+	redirects: RedirectHop[];
+	fetchedAt: string;
+	validators: Validators;
+};
+
+export function isNotModified(
+	result: FetchResult | NotModified,
+): result is NotModified {
+	return "notModified" in result;
+}
 
 export type RedirectHop = {
 	from: string;
@@ -215,6 +238,7 @@ export type PageSuccess = PageBase & {
 	// Structured data the source carries: parsed JSON, YAML, TOML, or XML,
 	// or what a plugin extracted.
 	data?: unknown;
+	validators?: Validators;
 };
 
 // One heading and the text beneath it, with an estimated token count.
@@ -256,6 +280,46 @@ export type Page = PageSuccess & {
 export type ReadFailure = PageFailure & { contentTrust: "unverified_web" };
 
 export type ReadResult = Page | ReadFailure;
+
+// The URLs a page leads to, beyond the links in its Markdown: navigation,
+// its rel=next page, and on the seed, the site's menus.
+export type PageResources = {
+	links: string[];
+	next?: string;
+	nav?: string[];
+	truncated?: boolean;
+};
+
+// A page an earlier crawl read, without what belongs to that run: how it
+// was found and when. Its links include every link discovery found on it;
+// resources keep the rest.
+export type CachedPage = {
+	page: Omit<
+		Page,
+		| "source"
+		| "wasSeed"
+		| "fetchedAt"
+		| "raw"
+		| "screenshot"
+		| "pdf"
+		| "section"
+	>;
+	resources: Pick<PageResources, "next" | "truncated">;
+};
+
+// Pages an earlier crawl read, for one extraction setup. A crawl asks each
+// page's server whether it changed since, reuses the pages that did not,
+// and stores every page it reads.
+export type PageCache = {
+	// The validators of the response a cached page was read from.
+	validators(url: string): Validators | undefined;
+	recover(url: string): Promise<CachedPage | undefined>;
+	store(page: CachedPage): Promise<void>;
+};
+
+// Opens the cache for pages extracted the way extraction describes: DocSnap
+// and extractor versions and the settings that change what a page yields.
+export type OpenPageCache = (extraction: string) => Promise<PageCache>;
 
 // A plugin adapts one kind of site. afterFetch may replace a successful
 // response before extraction (for example, fill an app shell from the data

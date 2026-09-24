@@ -1,7 +1,7 @@
 import { parseHTML } from "linkedom";
 import { maxLinksPerPage } from "../core/limits.ts";
 import { markdownLinkHrefs } from "../core/markdown.ts";
-import type { FetchResult } from "../core/types.ts";
+import type { FetchResult, PageResources } from "../core/types.ts";
 import { normalizeResourceUrl, normalizeUrl } from "../core/url.ts";
 import { feedLinks, isFeedResponse } from "./feed.ts";
 
@@ -13,12 +13,6 @@ const selectors = [
 	'[class*="toc" i] a[href]',
 	'[role="navigation"] a[href]',
 ];
-export type PageResources = {
-	links: string[];
-	next?: string;
-	nav?: string[];
-	truncated?: boolean;
-};
 
 export function discoverPageResources(
 	html: string,

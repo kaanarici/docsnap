@@ -1,9 +1,16 @@
 import { awaitWithSignal } from "../core/parallel.ts";
 import { hasMarkdownBody } from "../core/text.ts";
-import type { DiscoveredUrl, FetchResult, Settings } from "../core/types.ts";
+import {
+	type DiscoveredUrl,
+	type FetchResult,
+	isNotModified,
+	type NotModified,
+	type Settings,
+} from "../core/types.ts";
 import { isDocumentPath, normalizeUrl } from "../core/url.ts";
 import { isMarkdownLike } from "./body.ts";
 import {
+	type Conditional,
 	type FetchUrlGate,
 	fetchText,
 	preferredMarkdownAccept,
@@ -50,14 +57,27 @@ export type CandidateOptions = {
 // Fetch the requested URL directly unless Markdown preference is explicit.
 // Recovery may probe an alternate while retaining the already-fetched fallback;
 // a failed probe must not download the original response a second time.
+export function fetchCandidate(
+	item: Pick<DiscoveredUrl, "url">,
+	settings: Settings,
+	options?: CandidateOptions,
+): Promise<FetchResult>;
+// A conditional fetch may learn that the source has not changed.
+export function fetchCandidate(
+	item: Pick<DiscoveredUrl, "url">,
+	settings: Settings,
+	options: CandidateOptions,
+	conditional: Conditional | undefined,
+): Promise<FetchResult | NotModified>;
 export async function fetchCandidate(
 	item: Pick<DiscoveredUrl, "url">,
 	settings: Settings,
 	options: CandidateOptions = {},
-): Promise<FetchResult> {
+	conditional?: Conditional,
+): Promise<FetchResult | NotModified> {
 	const { gate, alternateGate = gate, fallback } = options;
 	if (!settings.preferMarkdown && !fallback)
-		return fetchNegotiated(item.url, settings, gate);
+		return fetchNegotiated(item.url, settings, gate, conditional);
 	const alternate = markdownAlternateUrl(item.url);
 	if (alternate) {
 		const origin = new URL(item.url).origin;
@@ -65,7 +85,7 @@ export async function fetchCandidate(
 		const pending = support.get(origin);
 		if (pending instanceof Promise) {
 			await awaitWithSignal(pending, settings.signal);
-			return fetchCandidate(item, settings, options);
+			return fetchCandidate(item, settings, options, conditional);
 		}
 		if (pending !== "unsupported") {
 			let release = () => {};
@@ -79,11 +99,21 @@ export async function fetchCandidate(
 			}
 			try {
 				if (await allowed(alternate, alternateGate)) {
-					const probe = await fetchText(alternate, settings, {
-						accept: preferredMarkdownAccept,
-						gate,
-						followRouteFallbacks: false,
-					});
+					const probe = await fetchText(
+						alternate,
+						settings,
+						{
+							accept: preferredMarkdownAccept,
+							gate,
+							followRouteFallbacks: false,
+						},
+						conditional,
+					);
+					if (isNotModified(probe)) {
+						if (support.get(origin) !== "unsupported")
+							support.set(origin, "supported");
+						return { ...probe, url: item.url };
+					}
 					if (usableAlternate(probe)) {
 						if (support.get(origin) !== "unsupported")
 							support.set(origin, "supported");
@@ -102,27 +132,32 @@ export async function fetchCandidate(
 			}
 		}
 	}
-	return fallback ?? fetchNegotiated(item.url, settings, gate);
+	return fallback ?? fetchNegotiated(item.url, settings, gate, conditional);
 }
 
 async function fetchNegotiated(
 	url: string,
 	settings: Settings,
 	gate: FetchUrlGate | undefined,
-): Promise<FetchResult> {
+	conditional: Conditional | undefined,
+): Promise<FetchResult | NotModified> {
 	// Rendering every page in Chrome needs the HTML page itself.
-	if (settings.render === "always") return fetchText(url, settings, { gate });
-	let result = await fetchText(url, settings, {
-		gate,
-		accept: preferredMarkdownAccept,
-	});
+	if (settings.render === "always")
+		return fetchText(url, settings, { gate }, conditional);
+	let result = await fetchText(
+		url,
+		settings,
+		{ gate, accept: preferredMarkdownAccept },
+		conditional,
+	);
 	if (
+		!isNotModified(result) &&
 		result.ok &&
 		!result.document &&
 		isMarkdownLike(result) &&
 		!hasMarkdownBody(result.body)
 	) {
-		result = await fetchText(url, settings, { gate });
+		result = await fetchText(url, settings, { gate }, conditional);
 	}
 	return result;
 }

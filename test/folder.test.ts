@@ -15,6 +15,7 @@ import {
 	assertSafeRoot,
 	resolveSafeRelativePath,
 } from "../src/core/fs-safety.ts";
+import { shortHash } from "../src/core/hash.ts";
 import type { ReadResult } from "../src/core/types.ts";
 import {
 	type FolderOptions,
@@ -70,9 +71,10 @@ describe("folder writer", () => {
 		expect(summary).toEqual({
 			dir,
 			pages: 2,
-			written: 4,
+			added: ["api/client", "guide"],
+			changed: [],
+			removed: [],
 			unchanged: 0,
-			removed: 0,
 			kept: 0,
 			complete: true,
 		});
@@ -158,8 +160,9 @@ describe("folder writer", () => {
 			await write(dir, again, { formats: ["markdown", "text"] }),
 		).toMatchObject({
 			pages: 2,
-			written: 0,
-			unchanged: 4,
+			added: [],
+			changed: [],
+			unchanged: 2,
 		});
 		const after = await Promise.all(
 			(await files(dir)).map(async (file) => [
@@ -177,7 +180,11 @@ describe("folder writer", () => {
 			page("guide", "Updated guide content."),
 			page("other"),
 		]);
-		expect(summary).toMatchObject({ written: 1, unchanged: 1 });
+		expect(summary).toMatchObject({
+			added: [],
+			changed: ["guide"],
+			unchanged: 1,
+		});
 		expect(await readFile(join(dir, "guide.md"), "utf8")).toContain(
 			"Updated guide content.",
 		);
@@ -192,7 +199,7 @@ describe("folder writer", () => {
 		const summary = await write(dir, [page("guide"), page("kept")]);
 		expect(summary).toMatchObject({
 			pages: 2,
-			removed: 1,
+			removed: ["old/deep/page"],
 			kept: 0,
 			complete: true,
 		});
@@ -213,7 +220,7 @@ describe("folder writer", () => {
 		const summary = await write(dir, [page("guide")], { complete: false });
 		expect(summary).toMatchObject({
 			pages: 1,
-			removed: 0,
+			removed: [],
 			kept: 2,
 			complete: false,
 		});
@@ -241,7 +248,7 @@ describe("folder writer", () => {
 		const summary = await write(dir, [failure], { complete: true });
 		expect(summary).toMatchObject({
 			pages: 0,
-			removed: 0,
+			removed: [],
 			kept: 2,
 			complete: false,
 		});
@@ -288,7 +295,7 @@ describe("folder writer", () => {
 		const summary = await write(dir, [page("guide")], {
 			formats: ["markdown", "tables", "screenshot"],
 		});
-		expect(summary).toMatchObject({ written: 1 });
+		expect(summary).toMatchObject({ added: ["guide"] });
 		expect((await readFolderIndex(dir))?.pages[0]?.files).toEqual(["guide.md"]);
 	});
 
@@ -304,7 +311,7 @@ describe("folder writer", () => {
 		);
 		expect(await write(dir, [plain, html])).toMatchObject({
 			pages: 2,
-			written: 2,
+			added: ["guide", `guide-${shortHash(html.finalUrl)}`],
 		});
 		const index = await readFolderIndex(dir);
 		expect(index?.pages.map((entry) => entry.url).sort()).toEqual([
@@ -397,7 +404,7 @@ describe("folder commits", () => {
 	test("a first run that reads nothing leaves no folder behind", async () => {
 		const dir = await folderDir("folder-nothing");
 		const summary = await write(dir, []);
-		expect(summary).toMatchObject({ pages: 0, written: 0 });
+		expect(summary).toMatchObject({ pages: 0, added: [] });
 		expect(await stat(dir).catch(() => undefined)).toBeUndefined();
 	});
 
@@ -659,7 +666,9 @@ describe("folder safety", () => {
 			files: [join(outside, "victim.md"), `../${basename(outside)}/victim.md`],
 		});
 		await writeFile(join(dir, folderIndexName), JSON.stringify(index));
-		expect(await write(dir, [page("guide")])).toMatchObject({ removed: 2 });
+		expect(await write(dir, [page("guide")])).toMatchObject({
+			removed: ["escape", "stale"],
+		});
 		expect(await readFile(join(dir, "keep.md"), "utf8")).toBe("keep");
 		expect(await readFile(join(outside, "victim.md"), "utf8")).toBe("victim");
 	});

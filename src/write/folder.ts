@@ -26,7 +26,13 @@ import { identityKeys, unambiguousIndex } from "../core/identity.ts";
 import { parseWith } from "../core/json.ts";
 import { acquireLock } from "../core/lock.ts";
 import { replaceMarkdownLinks } from "../core/markdown.ts";
-import type { Page, ReadResult } from "../core/types.ts";
+import type { OpenPageCache, Page, ReadResult } from "../core/types.ts";
+import {
+	cacheIndex,
+	cacheIndexFile,
+	type FolderCache,
+	openFolderCache,
+} from "./cache.ts";
 import { type Format, formatExtensions, render } from "./formats.ts";
 import { pageBasePath } from "./paths.ts";
 
@@ -50,11 +56,12 @@ const folderIndex = z.object({
 });
 // What a commit does, written before it starts so a crash can be replayed:
 // move each staged file into place, remove files no page owns any more,
-// then write the index.
+// then write the index and the page cache's index.
 const journal = z.object({
 	index: folderIndex,
 	files: z.array(z.string()),
 	removals: z.array(z.string()),
+	cache: cacheIndex.optional(),
 });
 
 type IndexEntry = z.infer<typeof indexEntry>;
@@ -75,13 +82,21 @@ export type FolderSummary = {
 	dir: string;
 	// Pages this run read.
 	pages: number;
-	// Files replaced or created, and files already as this run found them.
-	written: number;
+	// Paths of pages new to the folder, pages whose content, title, or URL
+	// changed, and pages gone from the site; how many were as they were.
+	added: string[];
+	changed: string[];
+	removed: string[];
 	unchanged: number;
-	removed: number;
 	// Pages from an earlier run kept because this crawl was incomplete.
 	kept: number;
 	complete: boolean;
+};
+
+// A crawl can revalidate the pages the folder holds instead of reading
+// them again.
+type PageSource = AsyncIterable<ReadResult> & {
+	useCache?(open: OpenPageCache): void;
 };
 
 // Writes pages into a folder: one file per page and format, and
@@ -92,10 +107,11 @@ export type FolderSummary = {
 // content changed. Links between pages in the folder point at each other's
 // Markdown files. The folder must be empty or one DocSnap wrote, and files
 // DocSnap did not write are never touched. A run that reads nothing leaves
-// the folder as it was.
+// the folder as it was. A crawl written into the folder asks each page's
+// server whether it changed since the last run, and reuses what did not.
 export async function writeFolder(
 	dir: string,
-	pages: AsyncIterable<ReadResult>,
+	pages: PageSource,
 	options: FolderOptions,
 ): Promise<FolderSummary> {
 	const root = resolve(dir);
@@ -149,12 +165,17 @@ export async function writeFolder(
 
 async function writePages(
 	root: string,
-	pages: AsyncIterable<ReadResult>,
+	pages: PageSource,
 	options: FolderOptions,
 ): Promise<FolderSummary> {
 	const previous = await readFolderIndex(root);
 	const staging = join(root, stateDir, "staging");
 	await mkdir(staging, { recursive: true });
+	let cache: FolderCache | undefined;
+	pages.useCache?.(async (extraction) => {
+		cache = await openFolderCache(root, staging, extraction);
+		return cache;
+	});
 	const formats = options.formats?.length
 		? options.formats
 		: ["markdown" as const];
@@ -163,9 +184,10 @@ async function writePages(
 	const summary: FolderSummary = {
 		dir: root,
 		pages: 0,
-		written: 0,
+		added: [],
+		changed: [],
+		removed: [],
 		unchanged: 0,
-		removed: 0,
 		kept: 0,
 		complete: false,
 	};
@@ -207,21 +229,34 @@ async function writePages(
 	}
 	summary.complete = !failure && (await options.complete());
 	const removals: string[] = [];
+	const earlier = new Set<string>();
 	for (const old of previous?.pages ?? []) {
+		earlier.add(old.path);
 		const current = entries.get(old.path);
 		if (current) {
 			// Formats this run no longer writes.
 			removals.push(
 				...old.files.filter((file) => !current.files.includes(file)),
 			);
+			if (
+				current.contentHash !== old.contentHash ||
+				current.title !== old.title ||
+				current.url !== old.url
+			)
+				summary.changed.push(old.path);
+			else summary.unchanged++;
 		} else if (summary.complete) {
 			removals.push(...old.files);
-			summary.removed++;
+			summary.removed.push(old.path);
 		} else {
 			entries.set(old.path, old);
 			summary.kept++;
 		}
 	}
+	for (const path of entries.keys())
+		if (!earlier.has(path)) summary.added.push(path);
+	for (const list of [summary.added, summary.changed, summary.removed])
+		list.sort();
 	const index: FolderIndex = {
 		docsnap: 1,
 		seed: options.seedUrl,
@@ -231,12 +266,16 @@ async function writePages(
 		),
 	};
 	await linkStaged(staging, staged, index);
-	const plan: Journal = { index, files: staged, removals };
+	const cached = cache?.plan(new Set(index.pages.map((entry) => entry.url)));
+	const plan: Journal = {
+		index,
+		files: [...staged, ...(cached?.files ?? [])],
+		removals: [...removals, ...(cached?.removals ?? [])],
+		...(cached?.index ? { cache: cached.index } : {}),
+	};
 	await writeAtomic(journalPath(root), `${JSON.stringify(plan)}\n`);
-	const counts = await applyCommit(root, plan);
+	await applyCommit(root, plan);
 	await unlink(journalPath(root));
-	summary.written = counts.written;
-	summary.unchanged = counts.unchanged;
 	if (failure) throw failure.error;
 	return summary;
 }
@@ -331,12 +370,11 @@ async function replayCommit(root: string) {
 }
 
 // Every step can run again: a staged file already moved is gone, a removed
-// file stays removed, and the index is rewritten whole.
+// file stays removed, and the indexes are rewritten whole. A file that
+// already holds the staged bytes is left alone.
 async function applyCommit(root: string, plan: Journal) {
 	const staging = join(root, stateDir, "staging");
 	const directories = new Set<string>([root]);
-	let written = 0;
-	let unchanged = 0;
 	for (const file of plan.files) {
 		const from = resolveSafeRelativePath(staging, file);
 		const target = resolveSafeRelativePath(root, file);
@@ -344,20 +382,24 @@ async function applyCommit(root: string, plan: Journal) {
 			throw new Error(`Refusing to write outside the folder: ${file}`);
 		if (!(await exists(from))) continue;
 		await ensureDirectory(root, dirname(target), directories);
-		if (await sameContent(from, target, file)) {
-			await unlink(from);
-			unchanged++;
-		} else {
-			await rename(from, target);
-			written++;
-		}
+		if (await sameContent(from, target, file)) await unlink(from);
+		else await rename(from, target);
 	}
 	for (const file of plan.removals) await removeOwned(root, file);
-	const index = `${JSON.stringify(plan.index, null, 2)}\n`;
-	const indexPath = join(root, folderIndexName);
-	const current = await readFile(indexPath, "utf8").catch(() => undefined);
-	if (current !== index) await writeAtomic(indexPath, index);
-	return { written, unchanged };
+	await writeIfChanged(
+		join(root, folderIndexName),
+		`${JSON.stringify(plan.index, null, 2)}\n`,
+	);
+	if (plan.cache)
+		await writeIfChanged(
+			join(root, cacheIndexFile),
+			`${JSON.stringify(plan.cache)}\n`,
+		);
+}
+
+async function writeIfChanged(path: string, content: string) {
+	const current = await readFile(path, "utf8").catch(() => undefined);
+	if (current !== content) await writeAtomic(path, content);
 }
 
 export async function readFolderIndex(

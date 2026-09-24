@@ -206,7 +206,7 @@ test("crawls a document URL into a folder like any other page", async () => {
 			contentTrust: "unverified_web",
 		}),
 	]);
-	expect(folder).toMatchObject({ pages: 1, written: 1 });
+	expect(folder).toMatchObject({ pages: 1, added: ["index"] });
 	// The seed is the root of its own scope, so it is the folder index.
 	const written = await readFile(join(dir, "index.md"), "utf8");
 	expect(written).toContain("| name | value |");
