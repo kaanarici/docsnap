@@ -19,8 +19,9 @@ export type CaptureRequest = { screenshot?: boolean; pdf?: boolean };
 // PNG and PDF bytes of the rendered page, and what limited them.
 export type RenderCapture = {
 	screenshot?: Uint8Array;
+	// Set when the screenshot stops at the height cap.
+	screenshotTruncated?: { height: number; pageHeight: number };
 	pdf?: Uint8Array;
-	warnings?: string[];
 };
 
 // The page's HTML. What the page's own world cannot reach (cross-origin
@@ -89,12 +90,8 @@ export async function capture(
 			),
 		);
 		if (shot) capture.screenshot = shot;
-		if (pageHeight > height) {
-			capture.warnings ??= [];
-			capture.warnings.push(
-				`Screenshot shows the top ${height} of ${pageHeight} CSS pixels`,
-			);
-		}
+		if (pageHeight > height)
+			capture.screenshotTruncated = { height, pageHeight };
 	}
 	if (wanted.pdf) {
 		const pdf = decoded(

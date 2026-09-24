@@ -3,7 +3,7 @@ import { extname, join } from "node:path";
 import type { ReadFlags } from "../../command/args.ts";
 import { InputError } from "../../core/errors.ts";
 import type { ReadFailure } from "../../core/types.ts";
-import { captureWarnings } from "../../read/page.ts";
+import { captureWarnings, pageWarnings } from "../../read/page.ts";
 import { read } from "../../read/read.ts";
 import {
 	binaryFormats,
@@ -59,7 +59,7 @@ export async function runRead(
 			contentTrust: result.contentTrust,
 			sourceUrl: result.sourceUrl ?? result.finalUrl,
 			...(result.title ? { title: result.title } : {}),
-			warnings: result.qualityReasons,
+			warnings: [...result.qualityReasons, ...pageWarnings(result)],
 			...(result.selection ? { selection: result.selection } : {}),
 		})}\n`,
 	);
@@ -120,7 +120,11 @@ function checkOutput(
 
 function failRead(result: ReadFailure, flags: ReadFlags) {
 	fail(
-		{ message: result.error, next: nextStep(result, flags.render) },
+		{
+			message: result.error,
+			next: nextStep(result, flags.render),
+			warnings: pageWarnings(result),
+		},
 		pageFailure(result, result),
 	);
 }

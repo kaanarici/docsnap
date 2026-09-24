@@ -48,6 +48,8 @@ export type CrawlSummary = {
 	// Set when the seed origin's robots.txt could not be read. Discovered
 	// pages were then never tried, so the crawl cannot be complete.
 	robots?: { origin: string; unavailable: string };
+	// How many pages each plugin threw on; they were read without it.
+	pluginFailures?: Record<string, number>;
 	render?: ChromeSummary;
 };
 
@@ -229,6 +231,10 @@ async function settleRead(
 ): Promise<ReadResult | undefined> {
 	const { summary, captured, cache } = crawl;
 	const { record, resources } = inspection;
+	for (const { plugin } of record.pluginFailures ?? []) {
+		summary.pluginFailures ??= {};
+		summary.pluginFailures[plugin] = (summary.pluginFailures[plugin] ?? 0) + 1;
+	}
 	if (!record.ok) {
 		countFailure(summary, record, item.wasSeed === true);
 		if (record.status === 429) crawl.queue.rateLimited(item);
@@ -310,5 +316,9 @@ function countFailure(
 // A page one response made can be reused while that response is unchanged;
 // a Chrome render or a plugin's page drew on other requests.
 function cacheable(page: Page) {
-	return page.byteSource !== "chrome" && page.plugin === undefined;
+	return (
+		page.byteSource !== "chrome" &&
+		page.plugin === undefined &&
+		page.pluginFailures === undefined
+	);
 }

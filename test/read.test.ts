@@ -225,7 +225,7 @@ test("without OCR, partial document reads return native text with explicit missi
 	expect(result.ok).toBe(true);
 	if (!result.ok) throw new Error(result.error);
 	expect(result.markdown).toContain("Readable native page.");
-	expect(result.qualityReasons).toContain(
+	expect(result.warnings).toContain(
 		"Partial PDF content: PDF pages 2 of 2 require OCR",
 	);
 	expect(result.markdown).not.toContain("require OCR");

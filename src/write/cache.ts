@@ -10,6 +10,7 @@ import {
 	byteSources,
 	pageExtractors,
 	pageKinds,
+	qualityReasonKinds,
 	type Validators,
 } from "../core/types.ts";
 import { isValidatorValue } from "../fetch/validators.ts";
@@ -76,7 +77,8 @@ export const cachedPageSchema = z.object({
 		sourceUrl: z.string().exactOptional(),
 		kind: z.enum(pageKinds).exactOptional(),
 		byteSource: z.enum(byteSources).exactOptional(),
-		qualityReasons: z.array(z.string()),
+		qualityReasons: z.array(z.enum(qualityReasonKinds)),
+		warnings: z.array(z.string()).exactOptional(),
 		jsonLd: z.array(z.unknown()).exactOptional(),
 		data: z.unknown().exactOptional(),
 		validators: validators.exactOptional(),

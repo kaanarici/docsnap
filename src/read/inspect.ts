@@ -288,10 +288,19 @@ async function renderInChrome(
 			...read.resources.links,
 		]),
 	];
+	// Plugins that failed on the response Chrome replaced failed on this read.
+	const pluginFailures = [
+		...(inspection.record.pluginFailures ?? []),
+		...(read.record.pluginFailures ?? []),
+	];
 	return {
 		inspection: {
 			...captured,
-			record: { ...read.record, byteSource: "chrome" },
+			record: {
+				...read.record,
+				byteSource: "chrome",
+				...(pluginFailures.length ? { pluginFailures } : {}),
+			},
 			resources: {
 				...read.resources,
 				links: links.slice(0, maxLinksPerPage),

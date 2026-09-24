@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import type { JsonObject } from "../src/core/json.ts";
 import type { Settings } from "../src/core/types.ts";
 import { inspect } from "../src/read/inspect.ts";
-import { toPage } from "../src/read/page.ts";
+import { pageWarnings, toPage } from "../src/read/page.ts";
 import {
 	closeChromeSession,
 	createChromeSession,
@@ -34,9 +34,10 @@ test("screenshots the whole page at the viewport width, clipped past the cap", a
 		});
 		if (!result.ok) throw new Error(result.error);
 		expect(decoded(result.capture?.screenshot)).toBe("png bytes");
-		expect(result.capture?.warnings).toEqual([
-			"Screenshot shows the top 16384 of 20000 CSS pixels",
-		]);
+		expect(result.capture?.screenshotTruncated).toEqual({
+			height: 16384,
+			pageHeight: 20000,
+		});
 		const methods = view.calls.map((call) => call.method);
 		expect(
 			view.calls.find((call) => call.method === "Page.captureScreenshot")
@@ -62,7 +63,7 @@ test("prints a tagged PDF with an outline and backgrounds", async () => {
 		});
 		if (!result.ok) throw new Error(result.error);
 		expect(decoded(result.capture?.pdf)).toBe("pdf bytes");
-		expect(result.capture?.warnings).toBeUndefined();
+		expect(result.capture?.screenshotTruncated).toBeUndefined();
 		expect(
 			view.calls.find((call) => call.method === "Page.printToPDF")?.params,
 		).toEqual({
@@ -93,9 +94,13 @@ test("a read renders a readable page for its captures and keeps them", async () 
 		expect(decoded(page.screenshot)).toBe("png bytes");
 		expect(decoded(page.pdf)).toBe("pdf bytes");
 		// The capture's limits are the page's too.
-		expect(page.qualityReasons).toContain(
+		expect(page.screenshotTruncated).toEqual({
+			height: 16384,
+			pageHeight: 20000,
+		});
+		expect(pageWarnings(page)).toEqual([
 			"Screenshot shows the top 16384 of 20000 CSS pixels",
-		);
+		]);
 	} finally {
 		await closeChromeSession(chrome);
 	}
@@ -135,12 +140,11 @@ test("a capture that cannot happen says why on the page", async () => {
 		);
 		if (!data.record.ok) throw new Error(data.record.error);
 		expect(data.captureErrors).toEqual({ screenshot: "the page is not HTML" });
-		expect(toPage(data.record, data)).toMatchObject({
-			captureErrors: { screenshot: "the page is not HTML" },
-			qualityReasons: expect.arrayContaining([
-				"Screenshot unavailable: the page is not HTML",
-			]),
-		});
+		const page = toPage(data.record, data);
+		expect(page.captureErrors).toEqual({ screenshot: "the page is not HTML" });
+		expect(pageWarnings(page)).toEqual([
+			"Screenshot unavailable: the page is not HTML",
+		]);
 	} finally {
 		await closeChromeSession(chrome);
 	}

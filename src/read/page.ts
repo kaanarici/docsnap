@@ -5,6 +5,7 @@ import type {
 	Page,
 	PageRecord,
 	PageResources,
+	ReadResult,
 } from "../core/types.ts";
 import { sectionsOf } from "../extract/headings.ts";
 import { publicHrefs } from "../extract/page-record.ts";
@@ -47,18 +48,35 @@ export function toPage(
 		images,
 	};
 	if (found.length > maxLinksPerPage) page.imagesTruncated = true;
-	const warnings = [
-		...(inspection.capture?.warnings ?? []),
-		...captureWarnings(inspection.captureErrors),
-	];
-	if (warnings.length)
-		page.qualityReasons = [...record.qualityReasons, ...warnings];
 	if (inspection.raw !== undefined) page.raw = inspection.raw;
-	if (inspection.capture?.screenshot)
-		page.screenshot = inspection.capture.screenshot;
-	if (inspection.capture?.pdf) page.pdf = inspection.capture.pdf;
+	const { capture } = inspection;
+	if (capture?.screenshot) page.screenshot = capture.screenshot;
+	if (capture?.screenshotTruncated)
+		page.screenshotTruncated = capture.screenshotTruncated;
+	if (capture?.pdf) page.pdf = capture.pdf;
 	if (inspection.captureErrors) page.captureErrors = inspection.captureErrors;
 	return page;
+}
+
+// What a reader should know about how a page was read, beyond its quality:
+// what the extractor noted, plugins that failed, and captures that are
+// missing or cut short.
+export function pageWarnings(result: ReadResult): string[] {
+	const warnings = [
+		...(result.ok ? (result.warnings ?? []) : []),
+		...(result.pluginFailures ?? []).map(
+			({ plugin, hook, error }) =>
+				`Plugin ${plugin} failed in ${hook}, so the page was read without it: ${error}`,
+		),
+	];
+	if (!result.ok) return warnings;
+	warnings.push(...captureWarnings(result.captureErrors));
+	const cut = result.screenshotTruncated;
+	if (cut)
+		warnings.push(
+			`Screenshot shows the top ${cut.height} of ${cut.pageHeight} CSS pixels`,
+		);
+	return warnings;
 }
 
 const captureLabels: Record<CaptureKind, string> = {

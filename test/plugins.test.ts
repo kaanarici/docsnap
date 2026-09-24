@@ -1,8 +1,10 @@
 import { expect, test } from "bun:test";
+import { crawlWarnings } from "../src/cli/commands/crawl.ts";
 import type { FetchResult, Plugin } from "../src/core/types.ts";
 import { crawl } from "../src/crawl/crawl.ts";
 import { defaultPlugins, read } from "../src/index.ts";
 import { writerside } from "../src/plugins/writerside.ts";
+import { pageWarnings } from "../src/read/page.ts";
 import { collect, htmlResponse, serve } from "./fixtures.ts";
 
 const prose = (topic: string) =>
@@ -110,7 +112,7 @@ test("extract takes over the responses it recognizes and falls through otherwise
 	]);
 });
 
-test("the first plugin to act wins and a throwing plugin never fails a read", async () => {
+test("the first plugin to act wins, and one that throws is passed over and reported", async () => {
 	const { origin } = site();
 	const calls: string[] = [];
 	const broken: Plugin = {
@@ -147,9 +149,17 @@ test("the first plugin to act wins and a throwing plugin never fails a read", as
 		"broken.extract",
 		"first.extract",
 	]);
+	expect(page.pluginFailures).toEqual([
+		{ plugin: "broken", hook: "afterFetch", error: "plugin bug" },
+		{ plugin: "broken", hook: "extract", error: "plugin bug" },
+	]);
 	const fallback = await read(`${origin}/plain`, { plugins: [broken] });
 	expect(fallback).toMatchObject({ ok: true, title: "Plain" });
 	expect(fallback.ok && fallback.plugin).toBeUndefined();
+	expect(pageWarnings(fallback)).toEqual([
+		"Plugin broken failed in afterFetch, so the page was read without it: plugin bug",
+		"Plugin broken failed in extract, so the page was read without it: plugin bug",
+	]);
 });
 
 test("plugin fetches keep the public-network checks", async () => {
@@ -192,6 +202,35 @@ test("a crawl runs plugins on every page it reads", async () => {
 			plugin: "data-route",
 			title: "Crawled data",
 		}),
+	);
+});
+
+test("a crawl counts the pages each plugin threw on", async () => {
+	const { origin } = serve((path) => {
+		if (path === "/docs/")
+			return htmlResponse(
+				`<main><h1>Docs</h1><p>${prose("The index")}</p><a href="/docs/guide">Guide</a></main>`,
+			);
+		if (path === "/docs/guide")
+			return htmlResponse(
+				`<main><h1>Guide</h1><p>${prose("A guide")}</p></main>`,
+			);
+		return undefined;
+	});
+	const flaky: Plugin = {
+		name: "flaky",
+		async afterFetch(result) {
+			if (result.finalUrl.endsWith("/guide")) throw new Error("no guide");
+			return undefined;
+		},
+	};
+	const run = crawl(`${origin}/docs/`, { plugins: [flaky] });
+	const pages = await collect(run);
+	expect(pages).toHaveLength(2);
+	const summary = await run.summary;
+	expect(summary.pluginFailures).toEqual({ flaky: 1 });
+	expect(crawlWarnings(summary)).toContain(
+		"Plugin flaky failed on 1 page, which was read without it.",
 	);
 });
 

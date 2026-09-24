@@ -1,10 +1,6 @@
 import { fencedLines, markdownLinkHrefs } from "../core/markdown.ts";
 import { wordCount } from "../core/text.ts";
-
-export type QualityReason =
-	| "missing title"
-	| "thin content"
-	| "unbalanced code fences";
+import type { QualityReason } from "../core/types.ts";
 
 export function qualityReasons(
 	markdown: string,

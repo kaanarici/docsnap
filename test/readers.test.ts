@@ -121,7 +121,7 @@ test("reads JSON Lines, YAML, TOML, and XML with their parsed values", async () 
 		{ t: 2, e: "b" },
 	]);
 	expect(events.markdown).toContain("| t | e |\n| --- | --- |\n| 1 | a |");
-	expect(events.qualityReasons).toEqual(["1 line is not JSON"]);
+	expect(events.warnings).toEqual(["1 line is not JSON"]);
 
 	const yaml = page(await readUrl(`${origin}/ci.yml`));
 	expect(yaml.markdown).toContain("```yaml\nname: CI\non: [push]");
@@ -150,9 +150,7 @@ test("keeps an invalid data file's text and says why it has no data", async () =
 	const broken = page(await readUrl(`${origin}/broken.yaml`));
 	expect(broken.markdown).toContain("```yaml\na: [1, 2\nb\n```");
 	expect(broken.data).toBeUndefined();
-	expect(broken.qualityReasons).toEqual([
-		expect.stringMatching(/^invalid YAML: /),
-	]);
+	expect(broken.warnings).toEqual([expect.stringMatching(/^invalid YAML: /)]);
 });
 
 test("keeps binary bodies as bytes and decodes text whatever the label", () => {
@@ -544,7 +542,7 @@ test("a YAML file whose aliases expand to millions of values keeps only its sour
 	const origin = serve({ "/bomb.yaml": [yaml, "application/yaml"] });
 	const bomb = page(await readUrl(`${origin}/bomb.yaml`));
 	expect(bomb.data).toBeUndefined();
-	expect(bomb.qualityReasons).toEqual([
+	expect(bomb.warnings).toEqual([
 		"data omitted: expands to more than 500000 values",
 	]);
 	expect(bomb.markdown).toContain("a6: &a6 [*a5,");

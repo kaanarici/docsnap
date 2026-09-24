@@ -138,5 +138,9 @@ export function crawlWarnings(summary: CrawlSummary): string[] {
 		);
 	if (summary.render?.unavailable)
 		warnings.push(`Chrome was unavailable: ${summary.render.unavailable}`);
+	for (const [plugin, pages] of Object.entries(summary.pluginFailures ?? {}))
+		warnings.push(
+			`Plugin ${plugin} failed on ${pages === 1 ? "1 page, which was" : `${pages} pages, which were`} read without it.`,
+		);
 	return warnings;
 }

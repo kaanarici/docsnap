@@ -118,7 +118,7 @@ test("partial PDF reads preserve native text and keep OCR warnings out of Markdo
 	expect(record.markdown).toContain("Readable native page.");
 	expect(record.markdown).not.toContain("require OCR");
 	expect(record.markdown).not.toContain("Partial PDF content");
-	expect(record.qualityReasons).toContain(
+	expect(record.warnings).toContain(
 		"Partial PDF content: PDF pages 2 of 2 require OCR",
 	);
 });

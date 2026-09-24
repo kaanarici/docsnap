@@ -69,6 +69,25 @@ const failureKinds = [
 
 export type FailureKind = (typeof failureKinds)[number];
 
+// Why a page that was read may be incomplete or broken.
+export const qualityReasonKinds = [
+	"missing title",
+	"thin content",
+	"unbalanced code fences",
+	// The extractor stopped at a size or node budget.
+	"truncated extraction",
+] as const;
+
+export type QualityReason = (typeof qualityReasonKinds)[number];
+
+// A plugin hook that threw. The response or page it was given is used as
+// if the plugin were absent.
+export type PluginFailure = {
+	plugin: string;
+	hook: "afterFetch" | "extract";
+	error: string;
+};
+
 export function failureCanRetry(
 	cause: FailureKind | "rate_limited" | undefined,
 ): boolean {
@@ -131,6 +150,7 @@ type FetchBase = {
 	sourceUrl?: string;
 	// The plugin that changed the response.
 	plugin?: string;
+	pluginFailures?: PluginFailure[];
 	redirects?: RedirectHop[];
 	fetchedAt?: string;
 	// What the server sent to ask next time whether the source changed.
@@ -205,6 +225,7 @@ type PageBase = {
 	wasSeed?: true;
 	redirects: RedirectHop[];
 	fetchedAt: string;
+	pluginFailures?: PluginFailure[];
 };
 
 export type FragmentSelection = {
@@ -231,7 +252,10 @@ export type PageSuccess = PageBase & {
 	plugin?: string;
 	kind?: PageKind;
 	byteSource?: ByteSource;
-	qualityReasons: string[];
+	qualityReasons: QualityReason[];
+	// What the reader noted about the content, such as text read by OCR or
+	// lines of a data file that did not parse.
+	warnings?: string[];
 	selection?: FragmentSelection;
 	// Structured data the page publishes as JSON-LD.
 	jsonLd?: unknown[];
@@ -274,6 +298,9 @@ export type Page = PageSuccess & {
 	raw?: string | Uint8Array;
 	// PNG and PDF captures from local Chrome, when requested.
 	screenshot?: Uint8Array;
+	// Set when the screenshot shows only the top of a taller page, in CSS
+	// pixels.
+	screenshotTruncated?: { height: number; pageHeight: number };
 	pdf?: Uint8Array;
 	// Why a requested capture is missing.
 	captureErrors?: Partial<Record<CaptureKind, string>>;

@@ -8,6 +8,7 @@ import type {
 	PageResources,
 	Plugin,
 	PluginContext,
+	PluginFailure,
 	PluginPage,
 } from "../core/types.ts";
 import { type DetectedFormat, sourceFormat } from "./content.ts";
@@ -105,10 +106,10 @@ async function readText(
 	const resources =
 		options.fragment === undefined ? parsed.resources() : { links: [] };
 	observe?.(resources);
-	const record = plugged
-		? pluginRecord(source, plugged, parsed)
+	const record = plugged.page
+		? pluginRecord(source, plugged.page, parsed)
 		: await parsed.read();
-	return withLinks(record, resources);
+	return withPluginFailures(withLinks(record, resources), plugged.failures);
 }
 
 // The reader for each format. Adding a format adds its reader here.
@@ -221,26 +222,47 @@ const svgPage: PageReader = (source) => {
 
 type PluginExtraction = { name: string; page: PluginPage };
 
-// The first plugin that recognizes the response extracts it.
+// The first plugin that recognizes the response extracts it. One that
+// throws is recorded and passed over, as if it had declined.
 async function pluginExtract(
 	result: FetchSuccess,
 	document: Document | undefined,
 	plugins: ExtractionOptions["plugins"],
-): Promise<PluginExtraction | undefined> {
-	if (!plugins) return undefined;
+): Promise<{ page?: PluginExtraction; failures: PluginFailure[] }> {
+	const failures: PluginFailure[] = [];
+	if (!plugins) return { failures };
 	const { list, context } = plugins;
+	const { signal } = context.settings;
 	for (const plugin of list) {
 		if (!plugin.extract) continue;
-		context.settings.signal?.throwIfAborted();
+		signal?.throwIfAborted();
 		try {
 			const page = await plugin.extract(
 				document ? { result, document } : { result },
 				context,
 			);
-			if (page) return { name: plugin.name, page };
-		} catch {}
+			if (page) return { page: { name: plugin.name, page }, failures };
+		} catch (error) {
+			signal?.throwIfAborted();
+			failures.push({
+				plugin: plugin.name,
+				hook: "extract",
+				error: errorMessage(error),
+			});
+		}
 	}
-	return undefined;
+	return { failures };
+}
+
+function withPluginFailures(
+	record: PageRecord,
+	failures: PluginFailure[],
+): PageRecord {
+	if (!failures.length) return record;
+	return {
+		...record,
+		pluginFailures: [...(record.pluginFailures ?? []), ...failures],
+	};
 }
 
 // A plugin's page, titled by the source page when the plugin names none.

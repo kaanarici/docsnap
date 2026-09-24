@@ -10,6 +10,7 @@ import {
 	isNotModified,
 	type NotModified,
 	type PluginContext,
+	type PluginFailure,
 	type RedirectHop,
 	type Settings,
 	type Validators,
@@ -365,8 +366,8 @@ async function classify(
 		: ok;
 }
 
-// The first plugin that replaces a response wins. A plugin that throws is
-// ignored: plugins adapt sites, they never make a fetch fail.
+// The first plugin that replaces a response wins. Plugins adapt sites and
+// never make a fetch fail: one that throws is recorded and passed over.
 async function applyPlugins(
 	result: FetchSuccess,
 	settings: Settings,
@@ -375,14 +376,24 @@ async function applyPlugins(
 	const hooks = settings.plugins.filter((plugin) => plugin.afterFetch);
 	if (hooks.length === 0) return result;
 	const context = pluginContext(settings, gate);
+	const pluginFailures: PluginFailure[] = [];
+	const noting = <Result extends FetchResult>(value: Result): Result =>
+		pluginFailures.length ? { ...value, pluginFailures } : value;
 	for (const plugin of hooks) {
 		settings.signal?.throwIfAborted();
 		try {
 			const replaced = await plugin.afterFetch?.(result, context);
-			if (replaced) return { ...replaced, plugin: plugin.name };
-		} catch {}
+			if (replaced) return noting({ ...replaced, plugin: plugin.name });
+		} catch (error) {
+			settings.signal?.throwIfAborted();
+			pluginFailures.push({
+				plugin: plugin.name,
+				hook: "afterFetch",
+				error: errorMessage(error),
+			});
+		}
 	}
-	return result;
+	return noting(result);
 }
 
 async function urlAllowed(

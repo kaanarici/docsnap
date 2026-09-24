@@ -77,7 +77,7 @@ work wherever the Markdown is read.
 | `markdown` | `.md` | the page |
 | `text` | `.txt` | plain text |
 | `html` | `.html` | the Markdown as a standalone HTML document, with nothing that runs |
-| `json` | `.json` | the page: Markdown, title, sections, links, images, tables, `data`, hashes, `qualityReasons` |
+| `json` | `.json` | the page: Markdown, title, sections, links, images, tables, `data`, hashes, `qualityReasons`, `warnings` |
 | `links` | `.links.txt` | public links, one per line |
 | `images` | `.images.tsv` | image URLs and alt text |
 | `tables` | `.tables.json` | every table, as rows |
@@ -225,6 +225,10 @@ const page = await read("https://example.com/pricing", {
 	plugins: [...defaultPlugins, pricing],
 });
 ```
+
+A plugin that throws never fails a read: the page is read without it, and
+`pluginFailures` on the page (and the crawl summary's count) says which
+plugin failed and why.
 
 ## Limits
 

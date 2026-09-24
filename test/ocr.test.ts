@@ -100,7 +100,8 @@ describe.skipIf(!onMac)("Vision OCR", () => {
 			`# shot.png {#shotpng}\n\n![shot.png](${origin}/shot.png)\n\n`,
 		);
 		expect(page.markdown).toContain("Install the widget");
-		expect(page.qualityReasons).toEqual(["text read by OCR (Apple Vision)"]);
+		expect(page.qualityReasons).toEqual([]);
+		expect(page.warnings).toEqual(["text read by OCR (Apple Vision)"]);
 		expect(page.images).toEqual([
 			{ url: `${origin}/shot.png`, alt: "shot.png" },
 		]);
@@ -129,7 +130,7 @@ describe.skipIf(!onMac)("Vision OCR", () => {
 		expect(record.markdown.indexOf("Install the widget")).toBeGreaterThan(
 			record.markdown.indexOf("Native page text"),
 		);
-		expect(record.qualityReasons).toEqual([
+		expect(record.warnings).toEqual([
 			"PDF pages 2 of 2 read by OCR (Apple Vision)",
 		]);
 		// A crawl keeps the whole document now that every page was read.

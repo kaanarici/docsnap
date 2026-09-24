@@ -14,6 +14,7 @@ import type {
 	PageKind,
 	PageRecord,
 	PageSuccess,
+	QualityReason,
 } from "../core/types.ts";
 import { validatePublicHttpUrl } from "../security/url.ts";
 import {
@@ -117,11 +118,9 @@ export function recordFromExtracted(
 		}
 	}
 	const reasons = generated ? [] : qualityReasons(markdown, title);
-	const quality = [
-		...reasons,
-		...(extracted.truncated ? ["truncated extraction"] : []),
-		...(extracted.warnings ?? []),
-	];
+	const quality: QualityReason[] = extracted.truncated
+		? [...reasons, "truncated extraction"]
+		: reasons;
 	const { links, truncated: linksTruncated } = markdownPublicLinks(
 		markdown,
 		result.finalUrl,
@@ -155,6 +154,8 @@ export function recordFromExtracted(
 		qualityReasons: quality,
 		source,
 	};
+	if (extracted.warnings?.length) page.warnings = extracted.warnings;
+	if (result.pluginFailures) page.pluginFailures = result.pluginFailures;
 	if (extracted.origin === "selection") page.selection = extracted.selection;
 	if (result.sourceUrl) page.sourceUrl = result.sourceUrl;
 	if (result.validators) page.validators = result.validators;
@@ -257,6 +258,7 @@ export function failedRecord(
 	};
 	if (result.sourceHash) page.sourceHash = result.sourceHash;
 	if (!result.ok && result.retryAt) page.retryAt = result.retryAt;
+	if (result.pluginFailures) page.pluginFailures = result.pluginFailures;
 	if (wasSeed) page.wasSeed = true;
 	return page;
 }

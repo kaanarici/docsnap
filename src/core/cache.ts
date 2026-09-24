@@ -2,8 +2,9 @@ import type { Page, PageResources, Validators } from "./types.ts";
 
 // A page an earlier crawl read, without what belongs to that run: how it
 // was found and when. Its links include every link discovery found on it;
-// resources keep the rest. A plugin's page drew on other requests, and a
-// crawl selects no fragments, so neither is ever cached.
+// resources keep the rest. A plugin's page drew on other requests, a page
+// a plugin failed on should meet that plugin again, and a crawl selects no
+// fragments, so none of them is ever cached.
 export type CachedPage = {
 	page: Omit<
 		Page,
@@ -12,10 +13,12 @@ export type CachedPage = {
 		| "fetchedAt"
 		| "raw"
 		| "screenshot"
+		| "screenshotTruncated"
 		| "pdf"
 		| "captureErrors"
 		| "section"
 		| "plugin"
+		| "pluginFailures"
 		| "selection"
 	>;
 	resources: Pick<PageResources, "next" | "truncated">;
