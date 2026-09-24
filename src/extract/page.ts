@@ -10,7 +10,7 @@ import type {
 	PluginContext,
 	PluginPage,
 } from "../core/types.ts";
-import { type SourceFormat, sourceFormat } from "./content.ts";
+import { type DetectedFormat, sourceFormat } from "./content.ts";
 import { type DataFormat, readData } from "./data.ts";
 import { extractDocument } from "./document.ts";
 import { entryLinks, parseFeed, readFeed } from "./feed.ts";
@@ -94,12 +94,12 @@ async function readText(
 	observe?: (resources: PageResources) => void,
 ): Promise<PageRecord> {
 	const { result, options } = source;
-	const format = sourceFormat(result);
-	if (options.fragment !== undefined && format !== "html")
+	const detected = sourceFormat(result);
+	if (options.fragment !== undefined && detected.format !== "html")
 		throw new Error(
 			"Fragment selection requires source HTML; Markdown heading IDs are not source fragments",
 		);
-	const parsed = parseSource(source, format);
+	const parsed = parseSource(source, detected);
 	const plugged = await pluginExtract(result, parsed.document, options.plugins);
 	// A fragment is read alone, and leads nowhere else.
 	const resources =
@@ -112,12 +112,15 @@ async function readText(
 }
 
 // The reader for each format. Adding a format adds its reader here.
-function parseSource(source: TextSource, format: SourceFormat): ParsedSource {
+function parseSource(
+	source: TextSource,
+	{ format, json }: DetectedFormat,
+): ParsedSource {
 	switch (format) {
 		case "html":
 			return htmlSource(source);
 		case "feed":
-			return feedSource(source);
+			return feedSource(source, json);
 		case "markdown":
 			return textSource(source, markdownPage);
 		case "code":
@@ -127,6 +130,7 @@ function parseSource(source: TextSource, format: SourceFormat): ParsedSource {
 		case "svg":
 			return textSource(source, svgPage);
 		case "json":
+			return textSource(source, dataPage("json", json));
 		case "jsonl":
 		case "yaml":
 		case "toml":
@@ -151,15 +155,16 @@ function htmlSource({ input, result, options }: TextSource): ParsedSource {
 
 // A feed parses once, for its entry links and its page. A crawl follows
 // the entries; only a read keeps the feed itself as a page.
-function feedSource(source: TextSource): ParsedSource {
+function feedSource(source: TextSource, json: unknown): ParsedSource {
 	const { input, result, options } = source;
-	const feed = parseFeed(result);
+	const feed = parseFeed(result, json);
 	// A feed that does not parse as one is still XML or JSON, and has no
 	// entries to lead to.
 	if (!feed)
 		return {
 			resources: () => ({ links: [] }),
-			read: () => dataPage(/^\s*</.test(result.body) ? "xml" : "json")(source),
+			read: () =>
+				dataPage(/^\s*</.test(result.body) ? "xml" : "json", json)(source),
 		};
 	return {
 		resources: () => ({ links: entryLinks(feed) }),
@@ -195,9 +200,9 @@ const codePage: PageReader = ({ input, result }) =>
 	recordFromExtracted(input, readCode(result), "markdown");
 
 const dataPage =
-	(format: DataFormat): PageReader =>
+	(format: DataFormat, json?: unknown): PageReader =>
 	({ input, result }) =>
-		recordFromExtracted(input, readData(format, result), "data");
+		recordFromExtracted(input, readData(format, result, json), "data");
 
 // A notebook or SVG that does not parse as one is still JSON or XML.
 const notebookPage: PageReader = (source) => {

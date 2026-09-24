@@ -24,10 +24,12 @@ type Parsed =
 	| { error: string };
 
 // A data file reads as its source in a fenced block, or as a table when it
-// is a list of flat records, and carries its parsed value as data.
+// is a list of flat records, and carries its parsed value as data. JSON
+// that format detection had to parse comes with its value.
 export function readData(
 	format: DataFormat,
 	result: FetchSuccess,
+	json?: unknown,
 ): ExtractedBody {
 	const text = result.body;
 	const title = fileTitle(result.finalUrl);
@@ -39,7 +41,8 @@ export function readData(
 			`data omitted: source exceeds ${maxDataChars / 1024 / 1024} MiB`,
 		);
 	} else {
-		const parsed = parseData(format, text);
+		const parsed =
+			json === undefined ? parseData(format, text) : parsedValue(json);
 		if ("error" in parsed)
 			warnings.push(`invalid ${format.toUpperCase()}: ${parsed.error}`);
 		else {
