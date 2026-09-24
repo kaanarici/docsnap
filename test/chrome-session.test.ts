@@ -3,6 +3,7 @@ import { extractPage } from "../src/extract/html.ts";
 import {
 	chromeStopped,
 	chromeSummary,
+	closeChromeSession,
 	crawlChromeBudgetMs,
 	createChromeSession,
 	maxConsecutiveRenderMisses,
@@ -10,6 +11,7 @@ import {
 	renderChromePage,
 	skipChrome,
 } from "../src/render/session.ts";
+import { FakeView, fakeRenderer, rendering } from "./fake-view.ts";
 import { okFetch, testSettings } from "./fixtures.ts";
 
 test("selects Chrome only for extracted app-shell failures", async () => {
@@ -72,4 +74,25 @@ test("gives a crawl five seconds of Chrome per page, within bounds", () => {
 	expect(crawlChromeBudgetMs(settings, 1)).toBe(10_000);
 	expect(crawlChromeBudgetMs(settings, 4)).toBe(20_000);
 	expect(crawlChromeBudgetMs(settings, 100)).toBe(120_000);
+});
+
+test("renders on one session take turns instead of refusing each other", async () => {
+	const url = "https://docs.example.com/app";
+	const settings = rendering();
+	const session = createChromeSession(10_000);
+	session.browser = fakeRenderer(new FakeView(url), settings);
+	const input = {
+		source: "seed" as const,
+		wasSeed: true as const,
+		result: okFetch(url, '<div id="app"></div>'),
+	};
+	try {
+		const rendered = await Promise.all(
+			[1, 2, 3].map(() => renderChromePage(session, input, settings)),
+		);
+		expect(rendered.map((result) => result?.ok)).toEqual([true, true, true]);
+		expect(session.attempted).toBe(3);
+	} finally {
+		await closeChromeSession(session);
+	}
 });

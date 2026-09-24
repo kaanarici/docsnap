@@ -29,6 +29,9 @@ export type ChromeSession = {
 	unavailable?: string;
 	misses: number;
 	browser?: ChromiumRenderer;
+	// The last render asked for. One Chrome renders one page at a time, so
+	// each render waits for the one before it.
+	turn?: Promise<unknown>;
 };
 
 export type ChromeSummary = {
@@ -93,7 +96,22 @@ export async function closeChromeSession(session: ChromeSession) {
 	await browser?.close();
 }
 
-export async function renderChromePage(
+// Renders when the session's earlier renders are done: a crawl reads many
+// pages at once, and a render refused as busy would count as a miss.
+export function renderChromePage(
+	session: ChromeSession,
+	input: FetchedUrl,
+	settings: Settings,
+	capture?: CaptureRequest,
+): Promise<ChromiumRenderResult | undefined> {
+	const rendered = (session.turn ?? Promise.resolve()).then(() =>
+		renderNow(session, input, settings, capture),
+	);
+	session.turn = rendered.catch(() => undefined);
+	return rendered;
+}
+
+async function renderNow(
 	session: ChromeSession,
 	input: FetchedUrl,
 	settings: Settings,
