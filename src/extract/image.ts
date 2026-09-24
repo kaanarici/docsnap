@@ -7,6 +7,7 @@ import { failedRecord, recordFromExtracted } from "./page-record.ts";
 import { sanitizeText } from "./structured-fallback-shared.ts";
 
 export type OcrOptions = {
+	// Read text in images and scanned PDF pages; on unless false.
 	ocr?: boolean | undefined;
 	signal?: AbortSignal | undefined;
 };

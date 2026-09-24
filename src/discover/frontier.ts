@@ -99,21 +99,24 @@ export function createDiscoveryFrontier(
 	let truncated = Boolean(input.seedResources.truncated);
 
 	const add = (
-		raw: string | undefined,
+		raw: string,
 		source: DiscoverySource,
 		limit: number,
 		fetched?: DiscoveredUrl["fetched"],
 	) => {
-		const url = normalizeUrl(raw ?? "");
+		const url = normalizeUrl(raw);
 		if (!url || out.length >= limit || seen.has(url) || !accepted(url)) return;
 		addDiscovered(out, seen, url, source, input.seed, input.scope, fetched);
 	};
 
 	const pump = (limit: number) => {
 		for (const stream of streams) {
-			while (stream.index < stream.urls.length && out.length < limit) {
-				add(stream.urls[stream.index++]!, stream.source, limit);
-			}
+			for (
+				let raw = stream.urls[stream.index];
+				raw !== undefined && out.length < limit;
+				raw = stream.urls[++stream.index]
+			)
+				add(raw, stream.source, limit);
 		}
 	};
 

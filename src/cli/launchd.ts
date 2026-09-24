@@ -121,15 +121,8 @@ export function planSchedule(
 	resolveCrawlSettings(seed, options);
 	const repo = resolve(options.repo ?? defaultArchive);
 	const flags = archiveFlags(options);
-	const command = [
-		bunPath(),
-		cliEntry,
-		"archive",
-		seed,
-		"--repo",
-		repo,
-		...flags,
-	];
+	const bun = bunPath();
+	const command = [bun, cliEntry, "archive", seed, "--repo", repo, ...flags];
 	// The job runs the CLI, so its arguments must be ones the CLI accepts
 	// as an archive, not as a request for help.
 	if (parseArgs(command.slice(2)).command !== "archive")
@@ -156,7 +149,7 @@ export function planSchedule(
 	};
 	return {
 		...job,
-		plistXml: plistXml(jobPlist(job)),
+		plistXml: plistXml(jobPlist(job, bun)),
 		warnings: transientWarnings(command),
 	};
 }
@@ -169,7 +162,8 @@ export async function addSchedule(
 	options: ScheduleOptions = {},
 ): Promise<SchedulePlan & { replaced: boolean }> {
 	const plan = planSchedule(url, when, options);
-	const { launchctl, domain } = launchd(options);
+	const domain = requireLaunchd();
+	const { launchctl } = launchd(options);
 	const service = `${domain}/${plan.label}`;
 	await mkdir(dirname(plan.plist), { recursive: true });
 	// launchd creates the log file but not its directory.
@@ -199,8 +193,8 @@ export async function addSchedule(
 export async function listSchedules(
 	options: LaunchdOptions = {},
 ): Promise<ScheduleList> {
-	requireLaunchd();
-	const { launchAgentsDir, launchctl, domain } = launchd(options);
+	const domain = requireLaunchd();
+	const { launchAgentsDir, launchctl } = launchd(options);
 	const list: ScheduleList = { schedules: [], unreadable: [] };
 	let names: string[];
 	try {
@@ -235,9 +229,9 @@ export async function removeSchedule(
 	id: string,
 	options: LaunchdOptions = {},
 ): Promise<ScheduleRef> {
-	requireLaunchd();
+	const domain = requireLaunchd();
 	const ref = locate(scheduleId(id), options);
-	const { launchctl, domain } = launchd(options);
+	const { launchctl } = launchd(options);
 	const service = `${domain}/${ref.label}`;
 	const loaded = await isLoaded(launchctl, service);
 	if (!loaded && !(await exists(ref.plist))) throw notScheduled(ref.id);
@@ -252,9 +246,9 @@ export async function runScheduleNow(
 	id: string,
 	options: LaunchdOptions = {},
 ): Promise<ScheduleRef> {
-	requireLaunchd();
+	const domain = requireLaunchd();
 	const ref = locate(scheduleId(id), options);
-	const { launchctl, domain } = launchd(options);
+	const { launchctl } = launchd(options);
 	const service = `${domain}/${ref.label}`;
 	if (!(await isLoaded(launchctl, service))) {
 		if (!(await exists(ref.plist))) throw notScheduled(ref.id);
@@ -267,15 +261,18 @@ export async function runScheduleNow(
 	return ref;
 }
 
-// Scheduling installs a launchd agent. Other systems have their own
-// schedulers, which can run docsnap archive directly.
-function requireLaunchd() {
-	if (process.platform !== "darwin")
+// Scheduling installs a launchd agent in the logged-in user's session, the
+// launchd domain it returns. Other systems have their own schedulers, which
+// can run docsnap archive directly.
+function requireLaunchd(): string {
+	const uid = process.getuid?.();
+	if (process.platform !== "darwin" || uid === undefined)
 		throw new InputError(
 			"docsnap schedule supports macOS launchd only.",
 			"Run docsnap archive <url> from cron or a systemd timer instead.",
 			"UNSUPPORTED_PLATFORM",
 		);
+	return `gui/${uid}`;
 }
 
 function launchd(options: LaunchdOptions) {
@@ -286,8 +283,6 @@ function launchd(options: LaunchdOptions) {
 		launchctl:
 			options.launchctl ??
 			((args: string[]) => spawnText(["/bin/launchctl", ...args])),
-		// The logged-in user's session, where LaunchAgents run.
-		domain: `gui/${process.getuid!()}`,
 	};
 }
 
@@ -365,7 +360,7 @@ function archiveFlags(options: ScheduledArchiveOptions): string[] {
 	return flags;
 }
 
-function jobPlist(job: ScheduledArchive): PlistDict {
+function jobPlist(job: ScheduledArchive, bun: string): PlistDict {
 	return {
 		Label: job.label,
 		ProgramArguments: job.command,
@@ -375,7 +370,7 @@ function jobPlist(job: ScheduledArchive): PlistDict {
 		// launchd throttles the CPU and I/O of background jobs.
 		ProcessType: "Background",
 		LowPriorityIO: true,
-		EnvironmentVariables: { PATH: jobPath(job.command[0]!) },
+		EnvironmentVariables: { PATH: jobPath(bun) },
 		StandardOutPath: job.log,
 		StandardErrorPath: job.log,
 	};
@@ -419,12 +414,12 @@ function transientWarnings(command: string[]) {
 }
 
 const calendarEntry = z.object({
-	Month: z.number().int().optional(),
-	Day: z.number().int().optional(),
-	Weekday: z.number().int().optional(),
-	Hour: z.number().int().optional(),
-	Minute: z.number().int().optional(),
-});
+	Month: z.number().int().exactOptional(),
+	Day: z.number().int().exactOptional(),
+	Weekday: z.number().int().exactOptional(),
+	Hour: z.number().int().exactOptional(),
+	Minute: z.number().int().exactOptional(),
+}) satisfies z.ZodType<CalendarEntry>;
 const jobFile = z.object({
 	Label: z.string(),
 	ProgramArguments: z.array(z.string()),

@@ -1,52 +1,31 @@
+import {
+	isJsonObject,
+	type JsonObject,
+	type JsonValue,
+	parseJsonValue,
+} from "../core/json.ts";
 import type { FetchSuccess } from "../core/types.ts";
 import { fenced, fileTitle } from "./data.ts";
 import type { ExtractedBody } from "./page-record.ts";
 import { maxOutputChars } from "./structured-fallback-shared.ts";
 import { titleFromMarkdown } from "./title.ts";
 
-// Jupyter's nbformat 4, and the worksheets and inputs of nbformat 3.
-type Text = string | string[];
-type Output = {
-	output_type?: string;
-	text?: Text;
-	data?: Record<string, Text>;
-	ename?: string;
-	evalue?: string;
-	traceback?: string[];
-};
-type Cell = {
-	cell_type?: string;
-	source?: Text;
-	input?: Text;
-	outputs?: Output[];
-};
-type Notebook = {
-	cells?: Cell[];
-	worksheets?: { cells?: Cell[] }[];
-	metadata?: {
-		kernelspec?: { language?: string };
-		language_info?: { name?: string };
-	};
-};
-
 // A notebook reads as its cells in order: Markdown cells as written, code
 // fenced in the kernel's language, and each cell's text output after it.
-// Images and HTML outputs are left out; the raw format keeps them.
+// Images and HTML outputs are left out; the raw format keeps them. The
+// format is Jupyter's nbformat 4, or the worksheets and inputs of nbformat
+// 3; the JSON is the page's own, so each field is checked where it is read.
 export function readNotebook(result: FetchSuccess): ExtractedBody | undefined {
-	let notebook: Notebook;
+	let notebook: JsonValue;
 	try {
-		notebook = JSON.parse(result.body);
+		notebook = parseJsonValue(result.body);
 	} catch {
 		return undefined;
 	}
-	const cells =
-		notebook?.cells ??
-		notebook?.worksheets?.flatMap((sheet) => sheet.cells ?? []);
+	if (!isJsonObject(notebook)) return undefined;
+	const cells = notebook["cells"] ?? worksheetCells(notebook["worksheets"]);
 	if (!Array.isArray(cells)) return undefined;
-	const language =
-		notebook.metadata?.kernelspec?.language ??
-		notebook.metadata?.language_info?.name ??
-		"";
+	const language = kernelLanguage(notebook["metadata"]);
 	const blocks: string[] = [];
 	let length = 0;
 	let truncated = false;
@@ -60,12 +39,15 @@ export function readNotebook(result: FetchSuccess): ExtractedBody | undefined {
 	};
 	for (const cell of cells) {
 		if (truncated) break;
-		const source = text(cell.source ?? cell.input);
-		if (cell.cell_type === "markdown") add(source.trim());
-		else if (cell.cell_type === "code") {
+		if (!isJsonObject(cell)) continue;
+		const source = text(cell["source"] ?? cell["input"]);
+		const type = cell["cell_type"];
+		if (type === "markdown") add(source.trim());
+		else if (type === "code") {
 			if (source.trim()) add(fenced(source, language));
-			for (const output of cell.outputs ?? []) {
-				const shown = outputText(output);
+			const outputs = cell["outputs"];
+			for (const output of Array.isArray(outputs) ? outputs : []) {
+				const shown = isJsonObject(output) ? outputText(output) : undefined;
 				if (shown)
 					add(shown.markdown ? shown.text : fenced(shown.text, "output"));
 			}
@@ -82,22 +64,55 @@ export function readNotebook(result: FetchSuccess): ExtractedBody | undefined {
 	return extracted;
 }
 
+// nbformat 3 kept its cells in worksheets.
+function worksheetCells(worksheets: JsonValue | undefined) {
+	return Array.isArray(worksheets)
+		? worksheets.flatMap((sheet) =>
+				isJsonObject(sheet) ? (sheet["cells"] ?? []) : [],
+			)
+		: undefined;
+}
+
+// The kernel's language names the code fences, if it can: with a backtick
+// in it the line would not open a fence at all, and a line break would end
+// the fence's opening line early and put the rest into the page.
+function kernelLanguage(metadata: JsonValue | undefined): string {
+	if (!isJsonObject(metadata)) return "";
+	const kernel = metadata["kernelspec"];
+	const info = metadata["language_info"];
+	return (
+		fenceLanguage(isJsonObject(kernel) ? kernel["language"] : undefined) ??
+		fenceLanguage(isJsonObject(info) ? info["name"] : undefined) ??
+		""
+	);
+}
+
+const fenceLanguage = (value: JsonValue | undefined) =>
+	typeof value === "string" && !/[`\r\n]/.test(value) ? value : undefined;
+
 function outputText(
-	output: Output,
+	output: JsonObject,
 ): { text: string; markdown?: true } | undefined {
-	if (output.traceback?.length)
-		return { text: stripAnsi(output.traceback.join("\n")) };
-	if (output.ename)
-		return { text: `${output.ename}: ${output.evalue ?? ""}`.trim() };
-	const data = output.data ?? {};
-	const markdown = data["text/markdown"];
+	const traceback = output["traceback"];
+	if (Array.isArray(traceback) && traceback.length)
+		return { text: stripAnsi(traceback.join("\n")) };
+	const name = output["ename"];
+	if (name) return { text: `${name}: ${output["evalue"] ?? ""}`.trim() };
+	const data = output["data"];
+	const bundle = isJsonObject(data) ? data : {};
+	const markdown = bundle["text/markdown"];
 	if (markdown !== undefined) return { text: text(markdown), markdown: true };
-	const plain = data["text/plain"] ?? output.text;
+	const plain = bundle["text/plain"] ?? output["text"];
 	return plain === undefined ? undefined : { text: stripAnsi(text(plain)) };
 }
 
-const text = (value: Text | undefined) =>
-	Array.isArray(value) ? value.join("") : (value ?? "");
+// Notebook text is a string or a list of lines.
+const text = (value: JsonValue | undefined) =>
+	Array.isArray(value)
+		? value.join("")
+		: typeof value === "string"
+			? value
+			: "";
 
 // Tracebacks carry terminal colors: ESC, "[", parameters, and a letter.
 const ansiEscape = new RegExp(

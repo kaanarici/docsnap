@@ -16,6 +16,7 @@ import {
 	maxTableCells,
 	maxTableFrames,
 	maxTableRows,
+	pushChildFrames,
 	pushInline,
 	pushNodeChildren,
 	removePipes,
@@ -32,15 +33,16 @@ import {
 } from "./structured-fallback-shared.ts";
 
 type InlineCheckpoint = { chunks: number; chars: number };
-type Frame = {
-	node?: Node;
-	close?: string;
-	checkpoint?: InlineCheckpoint;
-};
+// A node to render, or the closing marker of emphasis opened at checkpoint.
+type InlineFrame =
+	| { node: Node }
+	| { close: string; checkpoint: InlineCheckpoint };
+// A node to collect, or text that closes a block.
+type TextFrame = { node: Node } | { close: string };
 
 type TableRow = { cells: Element[]; header: boolean };
 
-const frameOf = (node: Node): Frame => ({ node });
+const frameOf = (node: Node) => ({ node });
 
 export function inlineMarkdown(
 	root: Element,
@@ -50,7 +52,7 @@ export function inlineMarkdown(
 ) {
 	const chunks: string[] = [];
 	let chars = 0;
-	const stack: Frame[] = [{ node: root }];
+	const stack: InlineFrame[] = [{ node: root }];
 	const atomicCheckpoints: InlineCheckpoint[] = [];
 	const appendInline = (
 		parts: string[],
@@ -64,33 +66,32 @@ export function inlineMarkdown(
 		return next;
 	};
 
-	while (
-		stack.length > 0 &&
+	// A frame still in hand after the loop means a limit cut the walk short.
+	let frame = stack.pop();
+	for (
+		;
+		frame &&
 		(chars < maxInlineChars || atomicCheckpoints.length > 0) &&
-		takeVisit(budget)
+		takeVisit(budget);
+		frame = stack.pop()
 	) {
-		const frame = stack.pop()!;
-		if (frame.close !== undefined) {
-			if (frame.checkpoint) {
-				atomicCheckpoints.pop();
-				const overflow = chars + frame.close.length > maxInlineChars;
-				if (overflow) markTruncated(budget);
-				// Emphasis around nothing, such as an <i> icon, is dropped.
-				const inner = chunks.slice(frame.checkpoint.chunks + 1).join("");
-				if (overflow || !inner.trim()) {
-					chunks.length = frame.checkpoint.chunks;
-					chars = frame.checkpoint.chars;
-					if (!overflow && inner) chars = appendInline(chunks, " ", chars);
-					continue;
-				}
-				chars = appendInline(chunks, frame.close, chars, true);
+		if ("close" in frame) {
+			const { close, checkpoint } = frame;
+			atomicCheckpoints.pop();
+			const overflow = chars + close.length > maxInlineChars;
+			if (overflow) markTruncated(budget);
+			// Emphasis around nothing, such as an <i> icon, is dropped.
+			const inner = chunks.slice(checkpoint.chunks + 1).join("");
+			if (overflow || !inner.trim()) {
+				chunks.length = checkpoint.chunks;
+				chars = checkpoint.chars;
+				if (!overflow && inner) chars = appendInline(chunks, " ", chars);
 				continue;
 			}
-			chars = appendInline(chunks, frame.close, chars);
+			chars = appendInline(chunks, close, chars, true);
 			continue;
 		}
-		const node = frame.node;
-		if (!node) continue;
+		const { node } = frame;
 		if (node.nodeType === textNode) {
 			chars = appendInline(
 				chunks,
@@ -149,8 +150,8 @@ export function inlineMarkdown(
 			}
 			const checkpoint = { chunks: chunks.length, chars };
 			atomicCheckpoints.push(checkpoint);
-			stack.push({ node, close: emphasis, checkpoint });
-			pushNodeChildren(stack, node, budget.maxVisits - budget.visits, frameOf);
+			stack.push({ close: emphasis, checkpoint });
+			pushChildFrames(stack, node, budget.maxVisits - budget.visits, frameOf);
 			chars = appendInline(chunks, emphasis, chars, true);
 			continue;
 		}
@@ -172,11 +173,12 @@ export function inlineMarkdown(
 			continue;
 		}
 		if (voidTags.has(tag)) continue;
-		pushNodeChildren(stack, node, budget.maxVisits - budget.visits, frameOf);
+		pushChildFrames(stack, node, budget.maxVisits - budget.visits, frameOf);
 	}
-	if (atomicCheckpoints.length > 0)
-		chunks.length = atomicCheckpoints[0]!.chunks;
-	if (stack.length || atomicCheckpoints.length) markTruncated(budget);
+	// Emphasis left open by a limit is dropped with everything inside it.
+	const outermost = atomicCheckpoints[0];
+	if (outermost) chunks.length = outermost.chunks;
+	if (frame || atomicCheckpoints.length) markTruncated(budget);
 	return tidyInline(chunks.join(""));
 }
 export function codeBlock(element: Element, budget?: VisitBudget) {
@@ -241,10 +243,10 @@ export function renderTable(
 	budget: VisitBudget,
 ) {
 	const collected = collectTableRows(table, budget);
-	if (collected.invalid || collected.rows.length < 2) {
+	const [header, ...body] = collected.rows;
+	if (collected.invalid || !header || body.length === 0) {
 		return tableRowsAsProse(collected.rows, baseUrl, budget);
 	}
-	const header = collected.rows[0]!;
 	const columns = header.cells.length;
 	if (
 		!header.header ||
@@ -255,7 +257,7 @@ export function renderTable(
 	}
 
 	const renderedRows: string[][] = [];
-	for (const row of collected.rows.slice(1)) {
+	for (const row of body) {
 		if (row.header || row.cells.length > columns)
 			return tableRowsAsProse(collected.rows, baseUrl, budget);
 		const cells = row.cells.map((cell) =>
@@ -311,15 +313,15 @@ function collectText(
 	const chunks: string[] = [];
 	let chars = 0;
 	let visits = 0;
-	const stack: Frame[] = [{ node: root }];
-	while (stack.length > 0 && chars < maxChars && visits++ < 4_000) {
-		const frame = stack.pop()!;
-		if (frame.close) {
+	const stack: TextFrame[] = [{ node: root }];
+	// A frame still in hand after the loop means a limit cut the walk short.
+	let frame = stack.pop();
+	for (; frame && chars < maxChars && visits++ < 4_000; frame = stack.pop()) {
+		if ("close" in frame) {
 			chars = pushCollectedText(chunks, frame.close, chars, maxChars);
 			continue;
 		}
-		const node = frame.node;
-		if (!node) continue;
+		const { node } = frame;
 		if (node.nodeType === textNode) {
 			const value = node.textContent ?? "";
 			if (options.codeLines && isCodeMarkupWhitespace(node, value)) continue;
@@ -343,10 +345,9 @@ function collectText(
 				stack.push({ close: " " });
 			}
 		}
-		pushNodeChildren(stack, node, 4_000 - visits, frameOf);
+		pushChildFrames(stack, node, 4_000 - visits, frameOf);
 	}
-	if (stack.length || chars >= maxChars || visits >= 4_000)
-		markTruncated(budget);
+	if (frame || chars >= maxChars || visits >= 4_000) markTruncated(budget);
 	return chunks.join("");
 }
 
@@ -415,11 +416,10 @@ function codeLanguage(block: Element, source: Element) {
 }
 
 function adjacentCodeLanguage(element: Element) {
-	const match = (element.previousElementSibling?.textContent ?? "")
-		.slice(0, 240)
-		.match(/\.((?:[cm]?[jt]sx?)|css|html|json|md)(?=[A-Z\s]|$)/i);
-	if (!match) return "";
-	return match[1]!.toLowerCase();
+	const extension = /\.((?:[cm]?[jt]sx?)|css|html|json|md)(?=[A-Z\s]|$)/i.exec(
+		(element.previousElementSibling?.textContent ?? "").slice(0, 240),
+	)?.[1];
+	return extension?.toLowerCase() ?? "";
 }
 
 function collectTableRows(table: Element, budget: VisitBudget) {
@@ -430,8 +430,12 @@ function collectTableRows(table: Element, budget: VisitBudget) {
 	];
 	let frames = 1;
 
-	while (stack.length > 0 && rows.length < maxTableRows && takeVisit(budget)) {
-		const frame = stack.pop()!;
+	let frame = stack.pop();
+	for (
+		;
+		frame && rows.length < maxTableRows && takeVisit(budget);
+		frame = stack.pop()
+	) {
 		if (!isElement(frame.node)) continue;
 		const element = frame.node;
 		const tag = tagName(element);
@@ -466,7 +470,7 @@ function collectTableRows(table: Element, budget: VisitBudget) {
 		}
 	}
 
-	if (stack.length) markTruncated(budget);
+	if (frame) markTruncated(budget);
 	return { invalid, rows };
 }
 
@@ -496,8 +500,7 @@ function directTableCells(row: Element, budget: VisitBudget) {
 function isInlineOnlyCell(cell: Element) {
 	const stack: Node[] = [cell];
 	let visits = 0;
-	while (stack.length > 0 && visits++ < 2_000) {
-		const node = stack.pop()!;
+	for (let node = stack.pop(); node && visits++ < 2_000; node = stack.pop()) {
 		if (!isElement(node)) continue;
 		if (node !== cell && tableBlockTags.has(tagName(node))) return false;
 		pushNodeChildren(stack, node, 2_000 - visits);

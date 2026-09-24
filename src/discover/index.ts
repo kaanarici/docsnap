@@ -6,7 +6,7 @@ import type {
 	FetchResult,
 } from "../core/types.ts";
 import {
-	classifyDiscoveryResource,
+	llmsResourceUrl,
 	normalizeResourceUrl,
 	normalizeUrl,
 } from "../core/url.ts";
@@ -56,7 +56,7 @@ export async function startDiscovery(
 	const cache = new Map<string, Promise<FetchResult>>();
 	const llmsOptions: LlmsDiscoveryOptions = { cache };
 
-	if (classifyDiscoveryResource(inputSeed)?.source === "llms") {
+	if (llmsResourceUrl(inputSeed) !== undefined) {
 		await loadRobots(new URL(inputSeed).origin, config);
 		const seedResponse = fetchText(inputSeed, config, {
 			accept: preferredMarkdownAccept,
@@ -229,8 +229,8 @@ function seedEntry(
 }
 
 export function seedInputUrl(raw: string) {
-	const resource = classifyDiscoveryResource(raw);
-	if (resource) return resource.url;
+	const resource = llmsResourceUrl(raw);
+	if (resource) return resource;
 	const normalized = normalizeUrl(raw) ?? normalizeResourceUrl(raw);
 	return normalized ? withRequestedSearch(raw, normalized) : raw;
 }

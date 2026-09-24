@@ -37,9 +37,9 @@ export function isMarkdownChromeLine(line: string): boolean {
 }
 
 export function isArticleFooterStart(line: string) {
-	const match = line.trim().match(/^#{2,3}\s+(.+)$/);
+	const heading = /^#{2,3}\s+(.+)$/.exec(line.trim())?.[1];
 	return (
-		Boolean(match && articleFooterHeadings.has(chromeKey(match[1]!))) ||
+		(heading !== undefined && articleFooterHeadings.has(chromeKey(heading))) ||
 		articleFooterLines.has(chromeKey(line))
 	);
 }
@@ -59,8 +59,8 @@ function isShareListChromeLine(trimmed: string) {
 }
 
 function isChromeLinkListLine(trimmed: string) {
-	const match = trimmed.match(/^[-*+]\s+\[([^\]]+)]\([^)]+\)\s*$/);
-	return Boolean(match && chromeLinkListLabels.has(chromeKey(match[1]!)));
+	const label = /^[-*+]\s+\[([^\]]+)]\([^)]+\)\s*$/.exec(trimmed)?.[1];
+	return label !== undefined && chromeLinkListLabels.has(chromeKey(label));
 }
 
 function isDocControlChromeLine(trimmed: string) {

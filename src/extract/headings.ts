@@ -39,7 +39,7 @@ export function stripPermalinks(document: Document) {
 		const text = anchor.textContent?.trim() ?? "";
 		if (!permalinkGlyph.test(text) && !isInvisibleTextOnly(text)) continue;
 		const owner = anchor.closest("h1,h2,h3,h4,h5,h6,dt");
-		const target = safeId(safeDecode(anchor.getAttribute("href")!.slice(1)));
+		const target = linkedId(anchor);
 		if (owner && target && !owner.hasAttribute("id")) {
 			if (anchor.id === target) {
 				anchor.removeAttribute("id");
@@ -71,8 +71,11 @@ export function headingIdFor(element: Element): string | undefined {
 	// A link wrapping the whole heading names it; a link to another
 	// fragment inside the heading text does not.
 	const selfLink = element.querySelector("a[href^='#']");
-	if (selfLink?.textContent?.trim() === element.textContent?.trim()) {
-		const linked = safeId(safeDecode(selfLink!.getAttribute("href")!.slice(1)));
+	if (
+		selfLink &&
+		selfLink.textContent?.trim() === element.textContent?.trim()
+	) {
+		const linked = linkedId(selfLink);
 		if (linked) return linked;
 	}
 	const target = element.querySelector("a[id], span[id], [name]");
@@ -118,18 +121,32 @@ export function annotateHeadings(
 	const used = new Map<string, number>();
 	return fencedLines(markdown)
 		.lines.map(({ text: line, code }) => {
-			if (code) return line;
-			const heading = line.match(headingLine);
+			const heading = code ? undefined : headingOf(line);
 			if (!heading) return line;
-			const hashes = heading[1]!;
-			const existing = heading[2]!.match(explicitId);
-			const text = existing ? existing[1]! : heading[2]!;
-			const wanted =
-				existing?.[2] ?? explicit?.get(headingKey(text)) ?? slugify(text);
+			const { hashes, text, id: own } = heading;
+			const wanted = own ?? explicit?.get(headingKey(text)) ?? slugify(text);
 			const id = uniqueId(wanted || "section", used);
 			return `${hashes} ${text} {#${id}}`;
 		})
 		.join("\n");
+}
+
+// A Markdown heading line: its # run, which gives its level, its text, and
+// the {#id} it already carries, if any.
+type HeadingLine = { hashes: string; text: string; id: string | undefined };
+
+function headingOf(line: string): HeadingLine | undefined {
+	if (!line.startsWith("#")) return undefined;
+	const match = headingLine.exec(line);
+	const hashes = match?.[1];
+	const content = match?.[2];
+	if (hashes === undefined || content === undefined) return undefined;
+	const withId = explicitId.exec(content);
+	return {
+		hashes,
+		text: withId?.[1] ?? content,
+		id: withId?.[2],
+	};
 }
 
 export function sectionsOf(markdown: string): PageSection[] {
@@ -142,12 +159,14 @@ export function sectionMarkdown(
 ): string | undefined {
 	const blocks = sectionBlocks(markdown);
 	const start = blocks.findIndex((block) => block.section.id === id);
-	if (start < 0) return undefined;
-	const level = blocks[start]!.section.level;
-	let end = start + 1;
-	while (end < blocks.length && blocks[end]!.section.level > level) end++;
+	const section = blocks[start]?.section;
+	if (!section) return undefined;
+	// The section ends at the next heading of its level or above.
+	const end = blocks.findIndex(
+		(block, index) => index > start && block.section.level <= section.level,
+	);
 	const selected = blocks
-		.slice(start, end)
+		.slice(start, end < 0 ? undefined : end)
 		.map((block) => block.markdown)
 		.join("\n")
 		.trimEnd();
@@ -188,18 +207,16 @@ function sectionBlocks(markdown: string) {
 		buffer = [];
 	};
 	for (const { text: line, code } of fencedLines(markdown).lines) {
-		const heading = code ? undefined : line.match(headingLine);
+		const heading = code ? undefined : headingOf(line);
 		if (!heading) {
 			buffer.push(line);
 			continue;
 		}
 		flush();
-		const existing = heading[2]!.match(explicitId);
-		const text = existing ? existing[1]! : heading[2]!;
 		current = {
-			heading: text,
-			id: existing?.[2] ?? slugify(text),
-			level: heading[1]!.length,
+			heading: heading.text,
+			id: heading.id ?? slugify(heading.text),
+			level: heading.hashes.length,
 			tokens: 0,
 		};
 		buffer = [line];
@@ -233,4 +250,10 @@ function uniqueId(wanted: string, used: Map<string, number>) {
 function safeId(value: string | null | undefined): string | undefined {
 	const id = value?.trim();
 	return id && !/[\s{}#]/.test(id) ? id : undefined;
+}
+
+// The id a same-page link (#id) points to.
+function linkedId(anchor: Element): string | undefined {
+	const href = anchor.getAttribute("href");
+	return href?.startsWith("#") ? safeId(safeDecode(href.slice(1))) : undefined;
 }

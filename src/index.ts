@@ -29,7 +29,7 @@ export {
 	removeSchedule,
 	runScheduleNow,
 } from "./cli/launchd.ts";
-export { InputError } from "./core/errors.ts";
+export { InputError, type InputErrorCode } from "./core/errors.ts";
 export type {
 	FailureKind,
 	FetchResult,
@@ -53,7 +53,7 @@ export type { CrawlOptions, FetchOptions } from "./settings.ts";
 export { defaultPlugins } from "./settings.ts";
 export type { FolderOptions, FolderSummary } from "./write/folder.ts";
 export { writeFolder } from "./write/folder.ts";
-export type { Format } from "./write/formats.ts";
+export type { Format, PageJson } from "./write/formats.ts";
 export {
 	formats,
 	markdownTables,
@@ -79,8 +79,5 @@ export function parseHTML(html: string): {
 	window: Window;
 } {
 	const { document, window } = parseWithLinkedom(html);
-	return {
-		document: document as unknown as Document,
-		window: window as unknown as Window,
-	};
+	return { document, window };
 }

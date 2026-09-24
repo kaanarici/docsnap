@@ -1,10 +1,14 @@
+import { beforeFirst } from "./text.ts";
+
 // What a response holds, from its Content-Type header and its leading bytes.
 // Servers mislabel files often enough (octet-stream JSON, text/plain images)
 // that neither source decides alone.
 
 // The media type a Content-Type header names: lowercased, no parameters.
 export function mediaType(contentType: string | null | undefined): string {
-	return (contentType ?? "").split(";", 1)[0]!.trim().toLowerCase();
+	return beforeFirst(contentType ?? "", ";")
+		.trim()
+		.toLowerCase();
 }
 
 type Signature = [type: string, matches: (bytes: Uint8Array) => boolean];

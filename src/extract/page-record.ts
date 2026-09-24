@@ -1,4 +1,5 @@
 import { hashContent } from "../core/hash.ts";
+import type { JsonValue } from "../core/json.ts";
 import { maxLinksPerPage } from "../core/limits.ts";
 import { absoluteLinks, markdownLinkHrefs } from "../core/markdown.ts";
 import { wordCount } from "../core/text.ts";
@@ -38,7 +39,7 @@ export type ExtractedBody = {
 	headingIds?: ReadonlyMap<string, string>;
 	selection?: FragmentSelection;
 	plugin?: string;
-	jsonLd?: unknown[];
+	jsonLd?: JsonValue[];
 	data?: unknown;
 	// DocSnap wrote the Markdown itself from a structured source such as a
 	// data file. Page-chrome cleanup could only damage it, and prose-quality
@@ -86,11 +87,12 @@ export function recordFromExtracted(
 			return fail("language selector without article content", "empty");
 		}
 	}
-	const quality = extracted.generated ? [] : qualityReasons(markdown, title);
-	if (extracted.truncated) {
-		quality.push("truncated extraction");
-	}
-	if (extracted.warnings) quality.push(...extracted.warnings);
+	const reasons = extracted.generated ? [] : qualityReasons(markdown, title);
+	const quality = [
+		...reasons,
+		...(extracted.truncated ? ["truncated extraction"] : []),
+		...(extracted.warnings ?? []),
+	];
 	const { links, truncated: linksTruncated } = markdownPublicLinks(
 		markdown,
 		result.finalUrl,
@@ -100,7 +102,7 @@ export function recordFromExtracted(
 			markdown,
 			title,
 			extracted.extractor,
-			{ reasons: quality },
+			reasons.includes("thin content"),
 			links.length,
 		)
 	) {
@@ -145,7 +147,7 @@ function isChromeOnlyContent(
 	markdown: string,
 	title: string | undefined,
 	extractor: PageExtractor,
-	quality: { reasons: string[] },
+	thin: boolean,
 	links: number,
 ) {
 	if (
@@ -157,7 +159,7 @@ function isChromeOnlyContent(
 	}
 	if (extractor !== "html") return false;
 	if (
-		quality.reasons.includes("thin content") &&
+		thin &&
 		wordCount(markdown) <= 6 &&
 		/!\[[^\]]*\]\(|\[[^\]]+\]\(/.test(markdown) &&
 		!/[.!?](?:\s|$)/.test(markdown)

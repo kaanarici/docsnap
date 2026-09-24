@@ -1,6 +1,8 @@
+import type { ArchiveOptions } from "../archive/archive.ts";
 import { InputError } from "../core/errors.ts";
 import { maxCrawlPages } from "../core/limits.ts";
 import type { RenderMode } from "../core/types.ts";
+import type { CrawlOptions, FetchOptions } from "../settings.ts";
 import { type Format, formats, isFormat } from "../write/formats.ts";
 import type { ScheduleWhen } from "./calendar.ts";
 
@@ -17,25 +19,17 @@ export type Command = (typeof commands)[number];
 
 // What each command's flags set: library options, in the forms a command
 // line can express, plus output formats and paths.
-export type FetchFlags = {
-	render?: RenderMode;
-	preferMarkdown?: boolean;
-	ocr?: boolean;
-	timeoutMs?: number;
-	maxBytes?: number;
-	userAgent?: string;
-};
-export type CrawlFlags = FetchFlags & {
-	max?: number;
-	include?: string[];
-	exclude?: string[];
-	concurrency?: number;
-};
+export type FetchFlags = Pick<
+	FetchOptions,
+	"preferMarkdown" | "ocr" | "timeoutMs" | "maxBytes" | "userAgent"
+> & { render?: RenderMode };
+export type CrawlFlags = FetchFlags &
+	Pick<CrawlOptions, "max" | "include" | "exclude" | "concurrency">;
 type Output = { formats?: Format[]; out?: string };
 export type ReadFlags = FetchFlags &
 	Output & { section?: string; fragment?: string };
 export type CrawlOutputFlags = CrawlFlags & Output;
-export type RepoFlags = { repo?: string };
+export type RepoFlags = Pick<ArchiveOptions, "repo">;
 export type ArchiveFlags = CrawlFlags & RepoFlags & { formats?: Format[] };
 export type ScheduleFlags = ArchiveFlags & { name?: string };
 

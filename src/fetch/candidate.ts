@@ -1,3 +1,4 @@
+import { mediaType } from "../core/media.ts";
 import { awaitWithSignal } from "../core/parallel.ts";
 import { hasMarkdownBody } from "../core/text.ts";
 import type { DiscoveredUrl, FetchResult, Settings } from "../core/types.ts";
@@ -129,7 +130,7 @@ async function fetchNegotiated(
 
 function usableAlternate(probe: FetchResult) {
 	if (!probe.ok || probe.document) return false;
-	const type = probe.contentType.split(";")[0]?.trim() ?? "";
+	const type = mediaType(probe.contentType);
 	if (type ? !markdownContentType.test(type) : !isMarkdownLike(probe)) {
 		return false;
 	}

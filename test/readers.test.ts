@@ -464,6 +464,46 @@ test("reads a notebook as its cells and their text output", async () => {
 	);
 });
 
+test("reads what a malformed notebook holds, and no language can break its fences", async () => {
+	const notebook = (language: string) => ({
+		metadata: {
+			kernelspec: { language },
+			language_info: { name: "python" },
+		},
+		cells: [
+			null,
+			{ cell_type: "code", source: "x = 1", outputs: {} },
+			{
+				cell_type: "code",
+				source: "y = 2",
+				outputs: [{ traceback: "not a list", text: "2" }],
+			},
+		],
+	});
+	const origin = serve({
+		// A backtick stops the line from opening a fence at all.
+		"/tick.ipynb": [
+			JSON.stringify(notebook("py`thon")),
+			"application/x-ipynb+json",
+		],
+		// A line break would end the opening line and inject Markdown.
+		"/break.ipynb": [
+			JSON.stringify(notebook("py\n```\n# injected")),
+			"application/x-ipynb+json",
+		],
+	});
+	for (const path of ["/tick.ipynb", "/break.ipynb"]) {
+		const notes = page(await readUrl(`${origin}${path}`));
+		expect(notes.markdown).toBe(
+			[
+				"```python\nx = 1\n```",
+				"```python\ny = 2\n```",
+				"```output\n2\n```",
+			].join("\n\n"),
+		);
+	}
+});
+
 test("reads an SVG image as its title, description, and drawn text", async () => {
 	const svg = `<?xml version="1.0"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="400" height="200" viewBox="0 0 400 200">

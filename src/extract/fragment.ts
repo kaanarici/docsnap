@@ -1,6 +1,6 @@
 import type { FragmentSelection } from "../core/types.ts";
 import { serializeRoot } from "./structured-fallback.ts";
-import { shouldSkipElement } from "./structured-fallback-shared.ts";
+import { isElement, shouldSkipElement } from "./structured-fallback-shared.ts";
 
 const headingSelector = "h1,h2,h3,h4,h5,h6";
 
@@ -11,12 +11,13 @@ export function extractFragment(
 	id: string,
 	baseUrl: string,
 ) {
-	const matches = Array.from(document.querySelectorAll("[id],a[name]")).filter(
+	const [target, another] = Array.from(
+		document.querySelectorAll("[id],a[name]"),
+	).filter(
 		(element) => element.id === id || element.getAttribute("name") === id,
 	);
-	if (matches.length === 0) throw new Error(`Fragment not found: ${id}`);
-	if (matches.length !== 1) throw new Error(`Ambiguous fragment: ${id}`);
-	const target = matches[0]!;
+	if (!target) throw new Error(`Fragment not found: ${id}`);
+	if (another) throw new Error(`Ambiguous fragment: ${id}`);
 	if (excluded(target))
 		throw new Error(`Fragment is hidden or excluded: ${id}`);
 	if (target.closest("table"))
@@ -103,16 +104,12 @@ function fragmentBoundary(target: Element, id: string) {
 		const level = Number(heading.tagName[1]);
 		const nodes: Node[] = [heading];
 		for (let next = heading.nextSibling; next; next = next.nextSibling) {
-			if (next.nodeType === 1) {
-				const element = next as Element;
-				if (
-					element.matches(headingSelector) &&
-					Number(element.tagName[1]) <= level
-				)
+			if (isElement(next)) {
+				if (next.matches(headingSelector) && Number(next.tagName[1]) <= level)
 					break;
 				// A wrapped peer heading has an unclear sibling boundary.
 				if (
-					Array.from(element.querySelectorAll(headingSelector)).some(
+					Array.from(next.querySelectorAll(headingSelector)).some(
 						(h) => Number(h.tagName[1]) <= level,
 					)
 				)
@@ -137,7 +134,11 @@ function fragmentContext(document: Document, target: Element) {
 		if (element === target) break;
 		if (!element.matches(headingSelector) || excluded(element)) continue;
 		const level = Number(element.tagName[1]);
-		while (headings.length && headings[headings.length - 1]!.level >= level)
+		for (
+			let last = headings.at(-1);
+			last && last.level >= level;
+			last = headings.at(-1)
+		)
 			headings.pop();
 		headings.push({ level, text: element.textContent?.trim() ?? "" });
 	}

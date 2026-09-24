@@ -14,30 +14,26 @@ export function parseJsonValue(text: string): JsonValue {
 	return JSON.parse(text);
 }
 
-// Zod types every optional key as `T | undefined`, but a parsed value never
-// holds undefined, so the result type drops it to satisfy
-// exactOptionalPropertyTypes.
-export type Parsed<T> = T extends object
-	? { [K in keyof T]: Parsed<Exclude<T[K], undefined>> }
-	: T;
-
+// The value, when the schema accepts it. Under exactOptionalPropertyTypes,
+// a key that may be absent but never undefined takes exactOptional() in the
+// schema, not optional().
 export function parseWith<T>(
 	schema: z.ZodType<T>,
 	value: unknown,
-): Parsed<T> | undefined {
+): T | undefined {
 	const result = schema.safeParse(value);
-	return result.success ? (result.data as Parsed<T>) : undefined;
+	return result.success ? result.data : undefined;
+}
+
+// Any object but null or an array.
+export function isRecord(value: unknown): value is Record<string, unknown> {
+	return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 export function isJsonObject(
 	value: JsonValue | undefined,
 ): value is JsonObject {
-	return (
-		value !== null &&
-		value !== undefined &&
-		typeof value === "object" &&
-		!Array.isArray(value)
-	);
+	return isRecord(value);
 }
 
 export function isJsonString(value: JsonValue | undefined): value is string {

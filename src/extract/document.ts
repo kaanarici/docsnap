@@ -1,5 +1,6 @@
 import { createRequire } from "node:module";
 import { errorCode, errorMessage } from "../core/errors.ts";
+import { isRecord } from "../core/json.ts";
 import { maxOcrPages } from "../core/limits.ts";
 import { isRasterImageType, mediaType, sniffMediaType } from "../core/media.ts";
 import type { FetchedUrl, FetchResult, PageRecord } from "../core/types.ts";
@@ -13,6 +14,9 @@ export type DocumentOptions = OcrOptions & {
 	partial?: boolean;
 };
 
+// The declarations of the native bindings DocSnap loads. anydoc's package
+// entry adds a JavaScript wrapper around its binding, which DocSnap skips.
+type Anydoc = typeof import("@firecrawl/anydoc/index.js");
 type PdfInspector = typeof import("@firecrawl/pdf-inspector");
 
 // Converts document bytes (PDF, Office, OpenDocument, RTF, EPUB, CSV, TSV)
@@ -29,8 +33,7 @@ export async function extractDocument(
 		return readImage(input, bytes, options);
 	const path = new URL(result.finalUrl).pathname;
 	try {
-		const anydoc =
-			loadNative<typeof import("@firecrawl/anydoc")>("@firecrawl/anydoc");
+		const anydoc = loadNative<Anydoc>("@firecrawl/anydoc");
 		// anydoc's CSV reader detects the delimiter, so TSV reads as CSV.
 		const format =
 			anydoc.formatFromBytes(bytes) ??
@@ -187,7 +190,9 @@ async function loadPdfInspector() {
 
 // Load the package-selected native binding directly. The generated wrapper
 // honors NAPI_RS_NATIVE_LIBRARY_PATH, which makes a working-directory .env an
-// executable-code input. DocSnap has no need for that override.
+// executable-code input. DocSnap has no need for that override. A compiled
+// addon carries no types, so the caller names the declarations it was
+// generated with; this cast is the one place they are taken on trust.
 function loadNative<T>(base: string): T {
 	const packageRequire = createRequire(requireFromHere.resolve(base));
 	return packageRequire(nativePackage(base)) as T;
@@ -206,11 +211,11 @@ function nativePackage(base: string) {
 	throw new Error(`unsupported native document platform: ${platform}-${arch}`);
 }
 
+// glibc reports its version in the process report; musl does not.
 function linuxLibc() {
-	const report = process.report?.getReport?.() as
-		| { header?: { glibcVersionRuntime?: string } }
-		| undefined;
-	return report?.header?.glibcVersionRuntime ? "gnu" : "musl";
+	const report = process.report?.getReport?.();
+	const header = report && "header" in report ? report.header : undefined;
+	return isRecord(header) && header["glibcVersionRuntime"] ? "gnu" : "musl";
 }
 
 function documentError(error: Error, path: string) {

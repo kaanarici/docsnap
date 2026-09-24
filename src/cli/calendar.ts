@@ -142,17 +142,11 @@ function cronCalendar(expression: string): CalendarEntry[] {
 			"--cron @reboot is not a calendar time, so launchd cannot schedule it",
 		);
 	const fields = (macros.get(text.toLowerCase()) ?? text).split(/\s+/);
-	if (fields.length !== 5)
+	if (!isFiveFields(fields))
 		throw new InputError(
 			`--cron takes five fields (minute hour day-of-month month day-of-week), not "${expression}"`,
 		);
-	const [minute, hour, dom, month, dow] = fields as [
-		string,
-		string,
-		string,
-		string,
-		string,
-	];
+	const [minute, hour, dom, month, dow] = fields;
 	const each = (
 		values: number[],
 		all: number,
@@ -185,6 +179,12 @@ function cronCalendar(expression: string): CalendarEntry[] {
 			),
 		),
 	);
+}
+
+function isFiveFields(
+	fields: string[],
+): fields is [string, string, string, string, string] {
+	return fields.length === 5;
 }
 
 // cron runs on days matching either day field when both are restricted,
@@ -250,20 +250,23 @@ function fieldError(text: string, field: Field) {
 	);
 }
 
-// 1,2,3,5 -> 1-3,5
+// Sorted, distinct values as cron writes them: 1,2,3,5 -> 1-3,5
 function compactList(values: number[]) {
-	const parts: string[] = [];
-	for (let start = 0; start < values.length; ) {
-		let end = start;
-		while (values[end + 1] === values[end]! + 1) end++;
-		parts.push(
-			end - start >= 2
-				? `${values[start]}-${values[end]}`
-				: values.slice(start, end + 1).join(","),
-		);
-		start = end + 1;
+	const runs: Array<{ first: number; last: number }> = [];
+	for (const value of values) {
+		const run = runs.at(-1);
+		if (run && run.last + 1 === value) run.last = value;
+		else runs.push({ first: value, last: value });
 	}
-	return parts.join(",");
+	return runs
+		.map(({ first, last }) =>
+			last - first >= 2
+				? `${first}-${last}`
+				: last > first
+					? `${first},${last}`
+					: `${first}`,
+		)
+		.join(",");
 }
 
 function sameEntries(a: readonly CalendarEntry[], b: readonly CalendarEntry[]) {

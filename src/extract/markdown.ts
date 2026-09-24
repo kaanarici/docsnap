@@ -21,8 +21,12 @@ export function cleanMarkdown(markdown: string): string {
 		"\n",
 	);
 
-	for (let index = 0; index < sourceLines.length; index++) {
-		const rawLine = sourceLines[index]!;
+	// An index walk: iterating entries() slows this per-line loop.
+	for (
+		let index = 0, rawLine = sourceLines[0];
+		rawLine !== undefined;
+		rawLine = sourceLines[++index]
+	) {
 		const line = stripComponentIndent(rawLine, componentDepth);
 		if (fence) {
 			const finalLine = line.replace(invisibleTextRunPattern, "");
@@ -155,9 +159,12 @@ const codeFenceLanguageNames = setOf(
 	"|",
 );
 
-function codeFenceHint(line: string) {
+// A filename line stays; a bare language label is dropped.
+type FenceHint = { language: string; keepLine: boolean };
+
+function codeFenceHint(line: string): FenceHint | undefined {
 	const trimmed = line.trim();
-	if (trimmed.length > 24 || /[\s`()[\]{}:;]/.test(trimmed)) return "";
+	if (trimmed.length > 24 || /[\s`()[\]{}:;]/.test(trimmed)) return undefined;
 	const key = chromeKey(trimmed);
 	if (key === "cli" || key === "curl" || key === "shell") {
 		return { language: "bash", keepLine: false };
@@ -166,7 +173,7 @@ function codeFenceHint(line: string) {
 		return { language: key, keepLine: false };
 	}
 	const fileLanguage = filenameCodeLanguage(key);
-	return fileLanguage ? { language: fileLanguage, keepLine: true } : "";
+	return fileLanguage ? { language: fileLanguage, keepLine: true } : undefined;
 }
 
 function filenameCodeLanguage(key: string) {
@@ -180,9 +187,13 @@ function nextMeaningfulFence(
 	index: number,
 	componentDepth: number,
 ) {
-	for (let cursor = index + 1; cursor < sourceLines.length; cursor++) {
+	for (
+		let cursor = index + 1, source = sourceLines[cursor];
+		source !== undefined;
+		source = sourceLines[++cursor]
+	) {
 		const line = cleanMarkdownLine(
-			stripComponentIndent(sourceLines[cursor]!, componentDepth),
+			stripComponentIndent(source, componentDepth),
 		).trim();
 		if (line) return openFence(line);
 	}
@@ -193,11 +204,15 @@ function fenceHasNoLanguage(line: string) {
 	return /^(?:\s*)(?:`{3,}|~{3,})$/.test(line);
 }
 
+const headingControlSuffix =
+	/^(\s*#{1,6}\s+)(.+?)(?:\s*(?:Expand\s+Collapse|Expand\s+All|Collapse\s+All))\s*$/i;
+
 function stripHeadingControlSuffix(line: string): string {
-	const match = line.match(
-		/^(\s*#{1,6}\s+)(.+?)(?:\s*(?:Expand\s+Collapse|Expand\s+All|Collapse\s+All))\s*$/i,
-	);
-	return match ? `${match[1]}${match[2]!.trimEnd()}` : line;
+	const match = headingControlSuffix.exec(line);
+	const marker = match?.[1];
+	const text = match?.[2];
+	if (marker === undefined || text === undefined) return line;
+	return `${marker}${text.trimEnd()}`;
 }
 
 function cleanMarkdownLine(line: string) {
@@ -216,10 +231,13 @@ function cleanMarkdownLine(line: string) {
 		.trimEnd();
 }
 
+const selfLinkedHeading = /^(#{1,6}\s+)\[([^\]]+)]\(([^)]+)\)(.*)$/;
+
 function stripSelfLinkedHeading(line: string): string {
-	const match = line.match(/^(#{1,6}\s+)\[([^\]]+)]\(([^)]+)\)(.*)$/);
-	if (!match || !localHeadingHref(match[3]!)) return line;
-	return `${match[1]}${match[2]}${match[4]}`;
+	const href = selfLinkedHeading.exec(line)?.[3];
+	return href !== undefined && localHeadingHref(href)
+		? line.replace(selfLinkedHeading, "$1$2$4")
+		: line;
 }
 
 function stripInvisibleAnchorLinks(markdown: string) {
@@ -309,10 +327,9 @@ function componentLine(line: string): ComponentLine | undefined {
 	const trimmed = line.trim();
 	if (/^<iframe\b[^>]*\/?>$/i.test(trimmed)) return { kind: "drop" };
 
-	const tag = trimmed.match(/^<\/?([A-Z][A-Za-z0-9]*)(?:\s[^>]*)?>$/);
-	if (!tag) return undefined;
+	const name = /^<\/?([A-Z][A-Za-z0-9]*)(?:\s[^>]*)?>$/.exec(trimmed)?.[1];
+	if (name === undefined) return undefined;
 
-	const name = tag[1]!;
 	const wrapped = wrappers.has(name) || titledBlocks.has(name);
 	if (!wrapped) return undefined;
 	if (trimmed.startsWith("</")) return { kind: "close" };
@@ -382,18 +399,20 @@ function stripComponentIndent(line: string, depth: number) {
 type OpenFence = { line: string; fence: Fence };
 
 function openFence(line: string): OpenFence | undefined {
-	const match = line.match(/^(\s*)(`{3,}|~{3,})(.*)$/);
-	if (!match) return undefined;
+	const match = /^(\s*)(`{3,}|~{3,})(.*)$/.exec(line);
+	const indent = match?.[1];
+	const run = match?.[2];
+	const info = match?.[3];
+	if (indent === undefined || run === undefined || info === undefined)
+		return undefined;
 
-	const fence = match[2] ?? "";
-	const marker = fence[0];
+	const marker = run[0];
 	if (marker !== "`" && marker !== "~") return undefined;
-	const length = fence.length;
-	if (marker === "`" && match[3]!.includes("`")) return undefined;
-	const language = match[3]!.trim().match(/^([A-Za-z0-9_#+.-]+)/)?.[1] ?? "";
+	if (marker === "`" && info.includes("`")) return undefined;
+	const language = /^[A-Za-z0-9_#+.-]+/.exec(info.trim())?.[0] ?? "";
 	return {
-		line: `${match[1]}${match[2]}${language}`,
-		fence: { marker, length },
+		line: `${indent}${run}${language}`,
+		fence: { marker, length: run.length },
 	};
 }
 
@@ -411,12 +430,14 @@ function attr(tag: string, name: string) {
 }
 
 function markdownImageLine(line: string) {
-	const match = line.match(/^(\s*)<img\b([^>]*)\/?>\s*$/i);
-	if (!match) return undefined;
-	const src = attr(match[2]!, "src");
+	const match = /^(\s*)<img\b([^>]*)\/?>\s*$/i.exec(line);
+	const indent = match?.[1];
+	const attributes = match?.[2];
+	if (indent === undefined || attributes === undefined) return undefined;
+	const src = attr(attributes, "src");
 	if (!src) return "";
-	const alt = attr(match[2]!, "alt") ?? attr(match[2]!, "title") ?? "";
-	return `${match[1]}![${alt.replace(/[[\]]/g, "")}](${src})`;
+	const alt = attr(attributes, "alt") ?? attr(attributes, "title") ?? "";
+	return `${indent}![${alt.replace(/[[\]]/g, "")}](${src})`;
 }
 
 function dropTrailingSchemaJsonFence(markdown: string) {

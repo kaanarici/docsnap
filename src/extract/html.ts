@@ -1,5 +1,6 @@
 import { parseHTML } from "linkedom";
 import { errorMessage } from "../core/errors.ts";
+import { type JsonValue, parseJsonValue } from "../core/json.ts";
 import { maxLinksPerPage } from "../core/limits.ts";
 import { markdownLinkHrefs } from "../core/markdown.ts";
 import { wordCount } from "../core/text.ts";
@@ -25,6 +26,7 @@ import { extractDocument } from "./document.ts";
 import { entryLinks, parseFeed, readFeed } from "./feed.ts";
 import { extractFragment } from "./fragment.ts";
 import { headingIdMap, stripPermalinks } from "./headings.ts";
+import type { OcrOptions } from "./image.ts";
 import { discoverFetchedResources, type PageResources } from "./links.ts";
 import { readNotebook } from "./notebook.ts";
 import {
@@ -52,16 +54,13 @@ type HtmlClass =
 	| { kind: "empty"; error: string }
 	| { kind: "blocked"; error: string };
 
-export type ExtractionOptions = {
+export type ExtractionOptions = OcrOptions & {
 	// Why the page is read. A read takes whatever the URL holds, such as a
 	// partial PDF with a warning. A crawl keeps only whole content pages.
 	// Extraction without a purpose behaves as for a crawl.
 	purpose?: "read" | "crawl";
 	fragment?: string;
 	plugins?: { list: readonly Plugin[]; context: PluginContext };
-	// Read text in images and scanned PDF pages; on unless false.
-	ocr?: boolean | undefined;
-	signal?: AbortSignal | undefined;
 };
 
 export async function extractPage(
@@ -546,13 +545,15 @@ async function pluginExtract(
 	document: Document | undefined,
 	plugins: ExtractionOptions["plugins"],
 ) {
-	for (const plugin of plugins?.list ?? []) {
+	if (!plugins) return undefined;
+	const { list, context } = plugins;
+	for (const plugin of list) {
 		if (!plugin.extract) continue;
-		plugins?.context.settings.signal?.throwIfAborted();
+		context.settings.signal?.throwIfAborted();
 		try {
 			const page = await plugin.extract(
 				document ? { result, document } : { result },
-				plugins!.context,
+				context,
 			);
 			if (page) return { name: plugin.name, page };
 		} catch {}
@@ -564,8 +565,8 @@ const maxJsonLdBlocks = 32;
 const maxJsonLdChars = 256 * 1024;
 
 // JSON-LD blocks the page publishes, read before scripts are removed.
-function readJsonLd(document: Document): unknown[] {
-	const blocks: unknown[] = [];
+function readJsonLd(document: Document): JsonValue[] {
+	const blocks: JsonValue[] = [];
 	for (const script of document.querySelectorAll(
 		'script[type="application/ld+json" i]',
 	)) {
@@ -573,7 +574,7 @@ function readJsonLd(document: Document): unknown[] {
 		const text = script.textContent?.trim();
 		if (!text || text.length > maxJsonLdChars) continue;
 		try {
-			blocks.push(JSON.parse(text));
+			blocks.push(parseJsonValue(text));
 		} catch {}
 	}
 	return blocks;

@@ -1,4 +1,4 @@
-import type { Page, ReadResult } from "../core/types.ts";
+import type { Page, ReadFailure, ReadResult } from "../core/types.ts";
 
 // What a page can be written as. Screenshots and PDFs need local Chrome;
 // raw is the fetched source: text, or a document's or image's bytes.
@@ -38,7 +38,7 @@ export const binaryFormats: ReadonlySet<Format> = new Set([
 ]);
 
 export function isFormat(value: string): value is Format {
-	return (formats as readonly string[]).includes(value);
+	return formats.some((format) => format === value);
 }
 
 // A page in one format, or undefined when the page lacks it (no tables,
@@ -79,7 +79,17 @@ export function render(
 
 // The page as JSON: everything but bytes (captures, a binary source),
 // whose sizes it gives instead, plus its tables.
-export function pageJson(result: ReadResult): Record<string, unknown> {
+export type PageJson =
+	| ReadFailure
+	| (Omit<Page, "screenshot" | "pdf" | "raw"> & {
+			tables?: string[][][];
+			raw?: string;
+			rawBytes?: number;
+			screenshotBytes?: number;
+			pdfBytes?: number;
+	  });
+
+export function pageJson(result: ReadResult): PageJson {
 	if (!result.ok) return { ...result };
 	const { screenshot, pdf, raw, ...page } = result;
 	const tables = markdownTables(page.markdown);

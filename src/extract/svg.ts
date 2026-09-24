@@ -3,30 +3,27 @@ import { safeMarkdownDestination } from "../core/markdown.ts";
 import type { FetchSuccess } from "../core/types.ts";
 import { fileTitle } from "./data.ts";
 import type { ExtractedBody } from "./page-record.ts";
-import { maxOutputChars, sanitizeText } from "./structured-fallback-shared.ts";
-
-type Node = {
-	nodeType: number;
-	tagName?: string;
-	textContent: string | null;
-	childNodes: ArrayLike<Node>;
-	parentNode?: Node | null;
-	getAttribute?(name: string): string | null;
-	querySelector?(selector: string): Node | null;
-};
+import {
+	isElement,
+	maxOutputChars,
+	sanitizeText,
+} from "./structured-fallback-shared.ts";
 
 // An SVG image reads as itself and the text drawn in it: its title and
 // description, then each text element and HTML label in document order.
 export function readSvg(result: FetchSuccess): ExtractedBody | undefined {
-	const document = new DOMParser().parseFromString(
+	// linkedom types an XML document with its own classes; the window it
+	// hands the document out through carries the DOM's types, as parseHTML's
+	// does. Unparseable markup has no root.
+	const { document } = new DOMParser().parseFromString(
 		result.body,
 		"image/svg+xml",
-	);
-	const root = document.documentElement as unknown as Node | null;
-	if (root?.tagName?.toLowerCase() !== "svg") return undefined;
+	).defaultView;
+	const root: Element | null = document.documentElement;
+	if (root?.tagName.toLowerCase() !== "svg") return undefined;
 	const lines: string[] = [];
 	const heading = (name: string) => {
-		const value = clean(root.querySelector?.(name)?.textContent ?? "");
+		const value = clean(root.querySelector(name)?.textContent ?? "");
 		return value || undefined;
 	};
 	const title = heading("title") ?? fileTitle(result.finalUrl);
@@ -48,7 +45,7 @@ export function readSvg(result: FetchSuccess): ExtractedBody | undefined {
 		generated: true,
 		data: Object.fromEntries(
 			["width", "height", "viewBox"].flatMap((name) => {
-				const value = root.getAttribute?.(name);
+				const value = root.getAttribute(name);
 				return value ? [[name, value]] : [];
 			}),
 		),
@@ -57,19 +54,19 @@ export function readSvg(result: FetchSuccess): ExtractedBody | undefined {
 	return extracted;
 }
 
-function walk(node: Node, lines: string[]) {
-	const label = (element: Node) =>
+function walk(node: Element, lines: string[]) {
+	const label = (element: Element) =>
 		lines.push(...htmlText(element).split("\n").map(clean).filter(Boolean));
-	for (const child of Array.from(node.childNodes)) {
-		const tag = child.tagName?.toLowerCase();
-		if (!tag || tag === "title" || tag === "desc" || tag === "style") continue;
+	for (const child of Array.from(node.children)) {
+		const tag = child.tagName.toLowerCase();
+		if (tag === "title" || tag === "desc" || tag === "style") continue;
 		if (tag === "text") lines.push(...textLines(child));
 		else if (tag === "foreignobject") label(child);
 		else if (tag === "switch") {
 			// A switch draws the first child it can: an HTML label, whose text
 			// element fallback would only repeat it.
-			const html = Array.from(child.childNodes).find(
-				(option) => option.tagName?.toLowerCase() === "foreignobject",
+			const html = Array.from(child.children).find(
+				(option) => option.tagName.toLowerCase() === "foreignobject",
 			);
 			if (html) label(html);
 			else walk(child, lines);
@@ -78,12 +75,13 @@ function walk(node: Node, lines: string[]) {
 }
 
 // A tspan placed at its own x, y, or dy starts a line; others run inline.
-function textLines(text: Node): string[] {
+function textLines(text: Element): string[] {
 	const lines = [""];
 	for (const part of Array.from(text.childNodes)) {
 		const positioned =
-			part.tagName?.toLowerCase() === "tspan" &&
-			["x", "y", "dy"].some((name) => part.getAttribute?.(name));
+			isElement(part) &&
+			part.tagName.toLowerCase() === "tspan" &&
+			["x", "y", "dy"].some((name) => part.getAttribute(name));
 		if (positioned && lines.at(-1)) lines.push("");
 		lines[lines.length - 1] += part.textContent ?? "";
 	}
@@ -100,9 +98,9 @@ const blockTags = new Set(
 function htmlText(node: Node): string {
 	let text = "";
 	for (const child of Array.from(node.childNodes)) {
-		const tag = child.tagName?.toLowerCase();
-		if (!tag) text += child.textContent ?? "";
-		else if (blockTags.has(tag)) text += `\n${htmlText(child)}\n`;
+		if (!isElement(child)) text += child.textContent ?? "";
+		else if (blockTags.has(child.tagName.toLowerCase()))
+			text += `\n${htmlText(child)}\n`;
 		else text += htmlText(child);
 	}
 	return text;
