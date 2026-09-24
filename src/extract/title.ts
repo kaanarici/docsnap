@@ -1,3 +1,4 @@
+import { fencedLines } from "../core/markdown.ts";
 import { safeDecode } from "../core/text.ts";
 
 const genericTitles = new Set([
@@ -38,8 +39,10 @@ function cleanTitle(value: string | undefined): string | undefined {
 	);
 }
 
+// A "# comment" in a code block is code, not a heading.
 function firstMarkdownHeading(markdown: string, exactLevel?: number) {
-	for (const line of markdown.split(/\n/)) {
+	for (const { text: line, code } of fencedLines(markdown).lines) {
+		if (code) continue;
 		const match = /^(#{1,3})\s+(.+)$/.exec(line);
 		if (!match) continue;
 		const [, hashes, text] = match;
