@@ -81,7 +81,7 @@ work wherever the Markdown is read.
 | `links` | `.links.txt` | public links, one per line |
 | `images` | `.images.tsv` | image URLs and alt text |
 | `tables` | `.tables.json` | every table, as rows |
-| `csv` | `.csv` | every table, as CSV |
+| `csv` | `.csv` | every table, as CSV; a cell a spreadsheet would run as a formula starts with `'` |
 | `raw` | `.raw` | the fetched source: its text, or a document's or image's bytes |
 | `screenshot` | `.png` | the whole rendered page (Chrome) |
 | `pdf` | `.pdf` | the rendered page printed, tagged, with an outline (Chrome) |

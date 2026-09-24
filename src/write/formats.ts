@@ -277,15 +277,17 @@ function csvCell(value: string) {
 	return /[",\n\r]/.test(cell) ? `"${cell.replaceAll('"', '""')}"` : cell;
 }
 
-// OWASP's advice on CSV injection: a cell that starts with =, @, a tab, or
-// a carriage return is a formula, and so is one that starts with a sign,
-// unless the whole cell is a number or a phone number. A sign and a digit
-// alone are not enough: -1+HYPERLINK(...) is a formula too.
+// After OWASP's advice on CSV injection: a cell that starts with =, @, a
+// tab, a carriage return, or a line feed is a formula, and so is one that
+// starts with a sign, unless the whole cell is a number or a phone number,
+// or the sign alone. A sign and a digit are not enough: -1+HYPERLINK(...)
+// is a formula too.
 function isFormula(cell: string) {
 	return (
-		/^[=@\t\r]/.test(cell) || (/^[+-]./.test(cell) && !signedNumber.test(cell))
+		/^[=@\t\r\n]/.test(cell) ||
+		(/^[+-][\s\S]/.test(cell) && !signedNumber.test(cell))
 	);
 }
 
 // -5, -0.5, -.5, -1,234.5, -2.5e-3, -5%, +1 (555) 010-0199.
-const signedNumber = /^[+-]\.?\d[\d\s.,()-]*(?:e[+-]?\d+)?%?$/i;
+const signedNumber = /^[+-]\.?\d[\d .,()-]*(?:e[+-]?\d+)?%?$/i;
