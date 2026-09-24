@@ -192,7 +192,13 @@ async function renderAsked(
 			settings.render === "always" ||
 			(settings.render === "auto" && needsChrome(inspection.record)))
 	)
-		rendered = await render(inspection, input, settings, context, extraction);
+		rendered = await renderInChrome(
+			inspection,
+			input,
+			settings,
+			context,
+			extraction,
+		);
 	let result = rendered.inspection;
 	if (context.keepRaw && input.result.ok && result.raw === undefined)
 		result = { ...result, raw: input.result.document ?? input.result.body };
@@ -223,7 +229,7 @@ type Rendered = { inspection: Inspection; captureFailure?: string };
 
 // The page as Chrome rendered it, when the render gives it something to
 // read; otherwise the page as it was, with what the render said.
-async function render(
+async function renderInChrome(
 	inspection: Inspection,
 	input: FetchedUrl,
 	settings: Settings,

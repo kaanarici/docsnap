@@ -184,7 +184,7 @@ async function* run(
 			queue.finished(item);
 			follow(session, inspection);
 			summary.discoveryTruncated ||= Boolean(inspection.resources.truncated);
-			const result = await settle(crawl, item, inspection);
+			const result = await settleRead(crawl, item, inspection);
 			if (result) yield result;
 		}
 	} finally {
@@ -221,7 +221,7 @@ function startReads(crawl: Crawl) {
 
 // What a read yields: its failure, counted; its page, unless another URL
 // already led to it; or nothing.
-async function settle(
+async function settleRead(
 	crawl: Crawl,
 	item: DiscoveredUrl,
 	inspection: Inspection,
