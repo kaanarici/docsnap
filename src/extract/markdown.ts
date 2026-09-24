@@ -267,33 +267,19 @@ const invisibleAnchorLinkPattern = new RegExp(
 	"u",
 );
 
+// Image alt text, made readable: dropped when it only repeats the image's
+// URL, and otherwise one line of at most 250 characters. Code is never an
+// image, however it reads: Rust's #![attr] and vec![...] are not.
 function normalizeImageAlt(markdown: string): string {
 	if (!markdown.includes("![")) return markdown;
-	let out = "";
-	let cursor = 0;
-	while (cursor < markdown.length) {
-		const open = markdown.indexOf("![", cursor);
-		if (open < 0) {
-			out += markdown.slice(cursor);
-			break;
-		}
-		const altStart = open + 2;
-		const altEnd = markdown.indexOf("](", altStart);
-		const srcEnd = altEnd < 0 ? -1 : markdown.indexOf(")", altEnd + 2);
-		if (altEnd < 0 || srcEnd < 0) {
-			out += markdown.slice(cursor, altStart);
-			cursor = altStart;
-			continue;
-		}
-		out += markdown.slice(cursor, altStart);
-		const alt = markdown.slice(altStart, altEnd);
-		out += isUrlImageAlt(alt, markdown.slice(altEnd + 2, srcEnd))
-			? ""
-			: cappedAlt(alt);
-		out += markdown.slice(altEnd, srcEnd + 1);
-		cursor = srcEnd + 1;
-	}
-	return out;
+	return replaceMarkdownLinks(markdown, (link) => {
+		if (markdown[link.start - 1] !== "!") return undefined;
+		const alt = isUrlImageAlt(link.text, link.href) ? "" : cappedAlt(link.text);
+		// The destination stays as it was written.
+		return alt === link.text
+			? undefined
+			: `[${alt}${link.full.slice(link.text.length + 1)}`;
+	});
 }
 
 function isUrlImageAlt(alt: string, src: string) {

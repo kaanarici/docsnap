@@ -105,6 +105,27 @@ test("puts standalone link cards on separate Markdown lines", async () => {
 		expect(cleanMarkdown(heading)).toBe(heading);
 });
 
+test("keeps image alt text readable and never reads code as an image", () => {
+	// Alt text that only repeats the image's URL says nothing.
+	expect(
+		cleanMarkdown("![https://x.example/a.png](https://x.example/a.png)"),
+	).toBe("![](https://x.example/a.png)");
+	expect(cleanMarkdown('![A chart\nof   latency](chart.png "Latency")')).toBe(
+		'![A chart of latency](chart.png "Latency")',
+	);
+	const long = "word ".repeat(80).trim();
+	expect(cleanMarkdown(`![${long}](long.png)`)).toBe(
+		`![${long.slice(0, 249)}…](long.png)`,
+	);
+	// Rust's #![attr] and vec![...] are code, however far the next link is.
+	const rust =
+		"```rust\n#![allow(unused)]\nfn main() {\n    let v = vec![1, 2];\n}\n```\n\nThe variable `s` is valid until [Listing 4-1](#listing-4-1) ends.";
+	expect(cleanMarkdown(rust)).toBe(rust);
+	expect(cleanMarkdown("Call `vec![a](b)` inline.")).toBe(
+		"Call `vec![a](b)` inline.",
+	);
+});
+
 test("labels an unlabeled code fence from the filename line before it", () => {
 	for (const [file, language] of [
 		["app.ts", "typescript"],
