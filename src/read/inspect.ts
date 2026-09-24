@@ -55,29 +55,12 @@ export async function inspect(
 	settings: Settings,
 	context: InspectContext,
 ): Promise<Inspection> {
-	let result = item.fetched;
-	const { cache } = context;
-	if (!result && cache) {
-		const fetched = await fetchCandidate(
-			item,
-			settings,
-			{ gate: context.gate },
-			(url) => cache.validators(url),
-		);
-		if (!isNotModified(fetched)) result = fetched;
-		else {
-			const reused = await revalidated(cache, fetched, item, context.filters);
-			if (reused) return reused;
-		}
-	}
-	// A page the cache could not give back is fetched in full.
-	result ??= await fetchCandidate(item, settings, { gate: context.gate });
+	const source = await fetchSource(item, settings, context);
+	if ("reused" in source) return source.reused;
 	const input: FetchedUrl = {
 		source: item.source,
 		...(item.wasSeed ? { wasSeed: true as const } : {}),
-		result: context.filters
-			? rejectFiltered(result, item.wasSeed === true, context.filters)
-			: result,
+		result: admitted(source.result, item.wasSeed === true, context),
 	};
 	const extraction: ExtractionOptions = {
 		...context.extraction,
@@ -88,7 +71,52 @@ export async function inspect(
 			context: pluginContext(settings, context.gate),
 		},
 	};
-	// A source this crawl read before, byte for byte, is not extracted again.
+	const inspection = await extractRecovering(
+		input,
+		item,
+		settings,
+		context,
+		extraction,
+	);
+	if (inspection.reused) return inspection;
+	if (input.result.ok) inspection.contentType = input.result.contentType;
+	await renderAsked(inspection, input, settings, context, extraction);
+	return inspection;
+}
+
+// What discovery fetched, or a fresh fetch. With a cache the fetch is
+// conditional, and a page its server says is unchanged comes back whole.
+async function fetchSource(
+	item: DiscoveredUrl,
+	settings: Settings,
+	context: InspectContext,
+): Promise<{ result: FetchResult } | { reused: Inspection }> {
+	if (item.fetched) return { result: item.fetched };
+	const { cache, gate } = context;
+	if (cache) {
+		const fetched = await fetchCandidate(item, settings, { gate }, (url) =>
+			cache.validators(url),
+		);
+		if (!isNotModified(fetched)) return { result: fetched };
+		const reused = await revalidated(cache, fetched, item, context.filters);
+		if (reused) return { reused };
+	}
+	// A page the cache could not give back is fetched in full.
+	return { result: await fetchCandidate(item, settings, { gate }) };
+}
+
+// Extracts the page. A negotiated Markdown export that is empty is read
+// again as HTML, and a page that is still unreadable through its Markdown
+// alternate. A source a crawl read before, byte for byte, comes back from
+// its cache instead.
+async function extractRecovering(
+	input: FetchedUrl,
+	item: DiscoveredUrl,
+	settings: Settings,
+	context: InspectContext,
+	extraction: ExtractionOptions,
+): Promise<Inspection> {
+	const { cache, gate } = context;
 	const read = async () =>
 		(cache && (await identical(cache, input.result, item))) ??
 		(await extractInput(input, extraction));
@@ -101,13 +129,9 @@ export async function inspect(
 	) {
 		// A site's Markdown export can be empty where its HTML page is not
 		// (Next.js versioned docs export only frontmatter).
-		const html = await fetchText(input.result.url, settings, {
-			gate: context.gate,
-		});
+		const html = await fetchText(input.result.url, settings, { gate });
 		if (html.ok && !isMarkdownLike(html)) {
-			input.result = context.filters
-				? rejectFiltered(html, item.wasSeed === true, context.filters)
-				: html;
+			input.result = admitted(html, item.wasSeed === true, context);
 			inspection = await read();
 		}
 	}
@@ -126,8 +150,8 @@ export async function inspect(
 			{ url: input.result.finalUrl },
 			settings,
 			{
-				gate: context.gate,
-				alternateGate: context.alternateGate ?? context.gate,
+				gate,
+				alternateGate: context.alternateGate ?? gate,
 				fallback: input.result,
 			},
 		);
@@ -136,8 +160,19 @@ export async function inspect(
 			inspection = await read();
 		}
 	}
-	if (inspection.reused) return inspection;
-	if (input.result.ok) inspection.contentType = input.result.contentType;
+	return inspection;
+}
+
+// Chrome reads pages only when asked to (auto: app shells; always: every
+// page). A screenshot or PDF is itself a request for Chrome, and one that
+// could not be captured says why.
+async function renderAsked(
+	inspection: Inspection,
+	input: FetchedUrl,
+	settings: Settings,
+	context: InspectContext,
+	extraction: ExtractionOptions,
+) {
 	const wantsCapture = Boolean(
 		context.capture?.screenshot || context.capture?.pdf,
 	);
@@ -145,8 +180,6 @@ export async function inspect(
 		input.result.ok &&
 		!input.result.document &&
 		/html/i.test(input.result.contentType);
-	// Chrome reads pages only when asked to (auto: app shells; always:
-	// every page). A screenshot or PDF is itself a request for Chrome.
 	if (
 		renderable &&
 		(wantsCapture ||
@@ -157,26 +190,35 @@ export async function inspect(
 	}
 	if (context.keepRaw && input.result.ok)
 		inspection.raw ??= input.result.document ?? input.result.body;
-	if (wantsCapture) {
-		const reason =
-			inspection.captureError ??
-			(!renderable
-				? "the page is not HTML"
-				: context.chrome.unavailable
-					? `Chrome unavailable: ${context.chrome.unavailable}`
-					: "the Chrome render was skipped");
-		inspection.capture ??= {};
-		const capture = inspection.capture;
-		for (const [key, label] of [
-			["screenshot", "Screenshot"],
-			["pdf", "PDF"],
-		] as const)
-			if (context.capture?.[key] && !capture[key]) {
-				capture.warnings ??= [];
-				capture.warnings.push(`${label} unavailable: ${reason}`);
-			}
-	}
-	return inspection;
+	if (!wantsCapture) return;
+	const reason =
+		inspection.captureError ??
+		(!renderable
+			? "the page is not HTML"
+			: context.chrome.unavailable
+				? `Chrome unavailable: ${context.chrome.unavailable}`
+				: "the Chrome render was skipped");
+	inspection.capture ??= {};
+	const capture = inspection.capture;
+	for (const [key, label] of [
+		["screenshot", "Screenshot"],
+		["pdf", "PDF"],
+	] as const)
+		if (context.capture?.[key] && !capture[key]) {
+			capture.warnings ??= [];
+			capture.warnings.push(`${label} unavailable: ${reason}`);
+		}
+}
+
+// The result, unless the crawl's path filters exclude where it landed.
+function admitted(
+	result: FetchResult,
+	wasSeed: boolean,
+	context: InspectContext,
+): FetchResult {
+	return context.filters
+		? rejectFiltered(result, wasSeed, context.filters)
+		: result;
 }
 
 async function extractInput(
@@ -234,16 +276,10 @@ async function renderInto(
 	}
 	chrome.rendered++;
 	if (rendered.capture) inspection.capture = rendered.capture;
-	const page: FetchedUrl = context.filters
-		? {
-				...input,
-				result: rejectFiltered(
-					rendered.result,
-					input.wasSeed === true,
-					context.filters,
-				),
-			}
-		: { ...input, result: rendered.result };
+	const page: FetchedUrl = {
+		...input,
+		result: admitted(rendered.result, input.wasSeed === true, context),
+	};
 	const renderedInspection = await extractInput(page, extraction);
 	const record = renderedInspection.record;
 	if (!record.ok) {
