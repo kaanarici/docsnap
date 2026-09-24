@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdir, utimes, writeFile } from "node:fs/promises";
+import { chmod, mkdir, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { acquireLock } from "../src/core/lock.ts";
 import { tempDir } from "./fixtures.ts";
@@ -80,4 +80,18 @@ test("a lock whose owner is still being written is not taken over", async () => 
 	const past = new Date(Date.now() - 60_000);
 	await utimes(join(lock, "owner"), past, past);
 	await (await acquireLock(lock, { waitMs: 0, holder: "x" }))();
+});
+
+test("a lock whose owner cannot be read is refused, not taken over", async () => {
+	const lock = join(await tempDir("lock-unreadable"), "lock");
+	await mkdir(lock);
+	const owner = join(lock, "owner");
+	await writeFile(owner, `${process.pid} token\n`);
+	await chmod(owner, 0o000);
+	// Old enough that an owner not yet whole would be taken over.
+	const past = new Date(Date.now() - 60_000);
+	await utimes(owner, past, past);
+	await expect(acquireLock(lock, { waitMs: 0, holder: "x" })).rejects.toThrow(
+		"EACCES",
+	);
 });

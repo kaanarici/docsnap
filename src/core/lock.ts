@@ -27,7 +27,9 @@ export async function acquireLock(
 			try {
 				if (await nameOwner(owner, self)) break;
 			} catch (error) {
-				// A lock this run created but could not name is no lock.
+				// A lock this run created but could not name is no lock. What
+				// stopped the naming is the error to report; a lock left behind
+				// is unnamed, and the next run takes it over.
 				await rmdir(path).catch(() => undefined);
 				throw error;
 			}
@@ -40,45 +42,53 @@ export async function acquireLock(
 		}
 		if (Date.now() - started >= options.waitMs)
 			throw new InputError(
-				`${options.holder} is in use by another DocSnap run${held?.pid ? ` (pid ${held.pid})` : ""}`,
+				`${options.holder} is in use by another DocSnap run${held && "pid" in held ? ` (pid ${held.pid})` : ""}`,
 				"Wait for that run to finish, or stop it.",
 			);
 		await Bun.sleep(250);
 	}
 	return async () => {
-		if ((await readOwner(owner))?.token === token)
+		const current = await readOwner(owner);
+		if (current && "token" in current && current.token === token)
 			await rm(path, { recursive: true, force: true });
 	};
 }
 
-// A lock's owner as its file names it: a pid and token once the file is
-// whole. It is written in one call, but a reader can come between creating
-// the file and writing it.
-type Owner = { pid?: number; token?: string; modifiedMs: number };
+// A lock's owner as its file names it: the run's pid and token, once the
+// file is whole. It is written in one call, but a reader can come between
+// the file's creation and that write, and then only the file's age says
+// whether a run is naming itself or crashed doing so.
+type Owner = { pid: number; token: string } | { writtenMs: number };
 
 async function readOwner(file: string): Promise<Owner | undefined> {
-	let modifiedMs: number;
+	let writtenMs: number;
 	try {
-		modifiedMs = (await lstat(file)).mtimeMs;
+		writtenMs = (await lstat(file)).mtimeMs;
 	} catch (error) {
 		if (isNotFound(error)) return undefined;
 		throw error;
 	}
 	const text = await readStateFile(file, maxOwnerBytes).then(
 		(bytes) => bytes?.toString("utf8"),
-		() => undefined,
+		(error: unknown) => {
+			// readStateFile refuses without an error code a file that grew
+			// while read, which is still being written, and one too big, not
+			// a file, or a link, which DocSnap did not write: none names an
+			// owner. A read that failed, such as one denied, leaves the owner
+			// unknown, and that is the caller's to see.
+			if (errorCode(error)) throw error;
+			return undefined;
+		},
 	);
 	const [, pid, token] = /^(\d+) (\S+)\n$/.exec(text ?? "") ?? [];
-	return pid && token
-		? { pid: Number(pid), token, modifiedMs }
-		: { modifiedMs };
+	return pid && token ? { pid: Number(pid), token } : { writtenMs };
 }
 
 // Whether a lock's owner is gone: its process no longer runs, or it was
 // never named whole and the lock has sat that way past the grace period.
 async function isStale(path: string, owner: Owner | undefined) {
-	if (owner?.pid !== undefined) return !processAlive(owner.pid);
-	let since = owner?.modifiedMs;
+	if (owner && "pid" in owner) return !processAlive(owner.pid);
+	let since = owner?.writtenMs;
 	if (since === undefined)
 		try {
 			since = (await lstat(path)).mtimeMs;
@@ -121,7 +131,12 @@ async function takeOver(
 	const moved = await readOwner(claimed);
 	if (!moved) return false;
 	if (!(await isStale(path, moved))) {
-		await rename(claimed, owner).catch(() => undefined);
+		// The owner file goes back, unless the lock was released meanwhile
+		// and took it along. Any other failure is thrown: it would leave a
+		// live run's lock unnamed, for the next run to take over.
+		await rename(claimed, owner).catch((error: unknown) => {
+			if (!isNotFound(error)) throw error;
+		});
 		return false;
 	}
 	const named = await nameOwner(owner, self);
