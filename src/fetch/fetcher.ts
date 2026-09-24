@@ -213,29 +213,13 @@ async function fetchOnce(
 					},
 				};
 			const redirect = redirectUrl(response, requestUrl);
-			if (redirect instanceof Error)
-				return failure(
-					requestUrl,
-					response.status,
-					redirect.message,
-					"unsafe_url",
-				);
-			if (redirect) {
-				if (seenRedirects.has(redirect) || seenRedirects.size >= 8)
-					return failure(
-						requestUrl,
-						response.status,
-						"too many redirects",
-						"http",
-					);
-				const hop = redirectHop(requestUrl, redirect, "http", response.status);
-				if (hop) redirects.push(hop);
-				if (!(await urlAllowed(redirect, request.allowUrl, signal))) {
-					const [error, kind] = deniedUrl(redirect, signal);
-					return failure(redirect, response.status, error, kind);
-				}
-				seenRedirects.add(redirect);
-				requestUrl = redirect;
+			if (redirect !== undefined) {
+				const next = await follow(request, requestUrl, redirect, response, {
+					seen: seenRedirects,
+					redirects,
+				});
+				if (typeof next !== "string") return next;
+				requestUrl = next;
 				// A new URL gets its own retries.
 				attempt = -1;
 				continue;
@@ -286,6 +270,32 @@ async function fetchOnce(
 		}
 	}
 	return fail(url, currentUrl, 0, "fetch failed", "fetch", redirects);
+}
+
+// The URL a redirect leads to, or the failure that ends the fetch there: a
+// refused scheme, a loop, or a target the gate does not allow.
+async function follow(
+	request: FetchRequest,
+	from: string,
+	redirect: string | Error,
+	response: HttpResponse,
+	trail: { seen: Set<string>; redirects: RedirectHop[] },
+): Promise<string | FetchResult> {
+	const { url, signal } = request;
+	const failure = (finalUrl: string, error: string, kind: FailureKind) =>
+		fail(url, finalUrl, response.status, error, kind, trail.redirects);
+	if (redirect instanceof Error)
+		return failure(from, redirect.message, "unsafe_url");
+	if (trail.seen.has(redirect) || trail.seen.size >= 8)
+		return failure(from, "too many redirects", "http");
+	const hop = redirectHop(from, redirect, "http", response.status);
+	if (hop) trail.redirects.push(hop);
+	if (!(await urlAllowed(redirect, request.allowUrl, signal))) {
+		const [error, kind] = deniedUrl(redirect, signal);
+		return failure(redirect, error, kind);
+	}
+	trail.seen.add(redirect);
+	return redirect;
 }
 
 // One HTTP request, with the cookies this fetch collected and, when the
