@@ -12,6 +12,7 @@ export type CachedPage = {
 		| "raw"
 		| "screenshot"
 		| "pdf"
+		| "captureErrors"
 		| "section"
 	>;
 	resources: Pick<PageResources, "next" | "truncated">;

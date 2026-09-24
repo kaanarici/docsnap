@@ -275,7 +275,11 @@ export type Page = PageSuccess & {
 	// PNG and PDF captures from local Chrome, when requested.
 	screenshot?: Uint8Array;
 	pdf?: Uint8Array;
+	// Why a requested capture is missing.
+	captureErrors?: Partial<Record<CaptureKind, string>>;
 };
+
+export type CaptureKind = "screenshot" | "pdf";
 
 export type ReadFailure = PageFailure & { contentTrust: "unverified_web" };
 

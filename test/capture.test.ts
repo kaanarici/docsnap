@@ -133,10 +133,14 @@ test("a capture that cannot happen says why on the page", async () => {
 			rendering(),
 			{ chrome, capture: { screenshot: true } },
 		);
-		expect(data.record.ok).toBe(true);
-		expect(data.capture?.warnings).toEqual([
-			"Screenshot unavailable: the page is not HTML",
-		]);
+		if (!data.record.ok) throw new Error(data.record.error);
+		expect(data.captureErrors).toEqual({ screenshot: "the page is not HTML" });
+		expect(toPage(data.record, data)).toMatchObject({
+			captureErrors: { screenshot: "the page is not HTML" },
+			qualityReasons: expect.arrayContaining([
+				"Screenshot unavailable: the page is not HTML",
+			]),
+		});
 	} finally {
 		await closeChromeSession(chrome);
 	}

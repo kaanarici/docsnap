@@ -2,6 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { extname, join } from "node:path";
 import { InputError } from "../../core/errors.ts";
 import type { ReadFailure } from "../../core/types.ts";
+import { captureWarnings } from "../../read/page.ts";
 import { read } from "../../read/read.ts";
 import {
 	binaryFormats,
@@ -42,15 +43,15 @@ export async function runRead(
 		}
 		return failRead(result, flags);
 	}
-	// A screenshot or PDF that could not be captured fails the read; its
-	// warning says why.
+	// A screenshot or PDF that could not be captured fails the read, and
+	// says why.
 	const uncaptured = formats.filter(
 		(format) =>
 			binaryFormats.has(format) && render(result, format) === undefined,
 	);
 	if (uncaptured.length)
 		throw new Error(
-			result.qualityReasons.find((reason) => reason.includes("unavailable")) ??
+			captureWarnings(result.captureErrors)[0] ??
 				`No ${uncaptured.join(" or ")} was captured`,
 		);
 	process.stderr.write(

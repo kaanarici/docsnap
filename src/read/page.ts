@@ -1,6 +1,11 @@
 import { maxLinksPerPage } from "../core/limits.ts";
 import { markdownImages } from "../core/markdown.ts";
-import type { Page, PageRecord, PageResources } from "../core/types.ts";
+import type {
+	CaptureKind,
+	Page,
+	PageRecord,
+	PageResources,
+} from "../core/types.ts";
 import { sectionsOf } from "../extract/headings.ts";
 import { publicHrefs } from "../extract/page-record.ts";
 import type { RenderCapture } from "../render/snapshot.ts";
@@ -14,6 +19,8 @@ export type Inspection = {
 	capture?: RenderCapture;
 	// Why the Chrome render behind a requested capture failed.
 	captureError?: string;
+	// Why each requested capture is missing.
+	captureErrors?: Partial<Record<CaptureKind, string>>;
 	// The page, whole from the cache: its server said it had not changed,
 	// or sent the same bytes.
 	reused?: Page;
@@ -25,7 +32,7 @@ export type Inspection = {
 // public links its Markdown yields, and the captures a read asked for.
 export function toPage(
 	record: Extract<PageRecord, { ok: true }>,
-	inspection: Pick<Inspection, "raw" | "capture">,
+	inspection: Pick<Inspection, "raw" | "capture" | "captureErrors">,
 ): Page {
 	const found = markdownImages(record.markdown, maxLinksPerPage + 1);
 	const images = found.slice(0, maxLinksPerPage).flatMap((image) => {
@@ -42,14 +49,31 @@ export function toPage(
 		images,
 	};
 	if (found.length > maxLinksPerPage) page.imagesTruncated = true;
-	if (inspection.capture?.warnings?.length)
-		page.qualityReasons = [
-			...record.qualityReasons,
-			...inspection.capture.warnings,
-		];
+	const warnings = [
+		...(inspection.capture?.warnings ?? []),
+		...captureWarnings(inspection.captureErrors),
+	];
+	if (warnings.length)
+		page.qualityReasons = [...record.qualityReasons, ...warnings];
 	if (inspection.raw !== undefined) page.raw = inspection.raw;
 	if (inspection.capture?.screenshot)
 		page.screenshot = inspection.capture.screenshot;
 	if (inspection.capture?.pdf) page.pdf = inspection.capture.pdf;
+	if (inspection.captureErrors) page.captureErrors = inspection.captureErrors;
 	return page;
+}
+
+const captureLabels: Record<CaptureKind, string> = {
+	screenshot: "Screenshot",
+	pdf: "PDF",
+};
+
+// Each missing capture as a reader reads it: "PDF unavailable: why".
+export function captureWarnings(
+	errors: Partial<Record<CaptureKind, string>> | undefined,
+): string[] {
+	return (["screenshot", "pdf"] as const).flatMap((kind) => {
+		const reason = errors?.[kind];
+		return reason ? [`${captureLabels[kind]} unavailable: ${reason}`] : [];
+	});
 }

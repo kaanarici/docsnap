@@ -312,7 +312,8 @@ function cachedPage(
 		raw: ____,
 		screenshot: _____,
 		pdf: ______,
-		section: _______,
+		captureErrors: _______,
+		section: ________,
 		...kept
 	} = page;
 	const { next, truncated } = resources;

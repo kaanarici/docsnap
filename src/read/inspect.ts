@@ -198,15 +198,10 @@ async function renderAsked(
 			: context.chrome.unavailable
 				? `Chrome unavailable: ${context.chrome.unavailable}`
 				: "the Chrome render was skipped");
-	inspection.capture ??= {};
-	const capture = inspection.capture;
-	for (const [key, label] of [
-		["screenshot", "Screenshot"],
-		["pdf", "PDF"],
-	] as const)
-		if (context.capture?.[key] && !capture[key]) {
-			capture.warnings ??= [];
-			capture.warnings.push(`${label} unavailable: ${reason}`);
+	for (const kind of ["screenshot", "pdf"] as const)
+		if (context.capture?.[kind] && !inspection.capture?.[kind]) {
+			inspection.captureErrors ??= {};
+			inspection.captureErrors[kind] = reason;
 		}
 }
 
