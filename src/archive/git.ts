@@ -2,8 +2,22 @@ import { InputError } from "../core/errors.ts";
 
 export type GitResult = { stdout: string; stderr: string; code: number };
 
-// Runs git without a terminal: no pager, no editor, no signing prompt, no
-// hooks. Archive commits happen unattended, often from a scheduled job.
+// Settings every call runs with. Archive commits happen unattended, often
+// from a scheduled job: no hook, file-system monitor, or signing program
+// runs, whatever the repository's configuration says.
+const unattended = [
+	"-c",
+	"core.hooksPath=/dev/null",
+	"-c",
+	"core.fsmonitor=false",
+	"-c",
+	"commit.gpgsign=false",
+];
+
+// Runs git in repo without a terminal: no pager, no editor, no prompt. Of
+// the caller's GIT_ variables only the commit identity and dates pass, so
+// none can point git at another repository, index, configuration, or
+// program.
 export async function git(
 	repo: string,
 	args: string[],
@@ -11,12 +25,12 @@ export async function git(
 ): Promise<GitResult> {
 	let child: Bun.Subprocess<"ignore", "pipe", "pipe">;
 	try {
-		child = Bun.spawn(["git", "-C", repo, ...args], {
+		child = Bun.spawn(["git", "-C", repo, ...unattended, ...args], {
 			stdin: "ignore",
 			stdout: "pipe",
 			stderr: "pipe",
 			env: {
-				...process.env,
+				...withoutGitVariables(process.env),
 				GIT_TERMINAL_PROMPT: "0",
 				GIT_PAGER: "cat",
 				GIT_EDITOR: "true",
@@ -37,6 +51,16 @@ export async function git(
 	if (code !== 0 && !options.allowFailure)
 		throw new Error(`git ${args[0]} failed: ${stderr.trim() || stdout.trim()}`);
 	return { stdout, stderr, code };
+}
+
+const commitVariable = /^GIT_(?:AUTHOR|COMMITTER)_(?:NAME|EMAIL|DATE)$/;
+
+function withoutGitVariables(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+	return Object.fromEntries(
+		Object.entries(env).filter(
+			([name]) => !name.startsWith("GIT_") || commitVariable.test(name),
+		),
+	);
 }
 
 // The identity archive commits use when git has none configured.

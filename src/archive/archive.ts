@@ -111,11 +111,8 @@ export async function archive(
 		if (changes.added + changes.modified + changes.deleted > 0) {
 			await git(repo, [
 				...(await commitIdentity(repo)),
-				"-c",
-				"commit.gpgsign=false",
 				"commit",
 				"--quiet",
-				"--no-verify",
 				"-m",
 				commitMessage(seed, folder, summary),
 				"--",
@@ -215,7 +212,8 @@ async function ensureRepository(repo: string) {
 		top.code !== 0 ||
 		(await realpath(top.stdout.trim())) !== (await realpath(repo))
 	)
-		await git(repo, ["init", "--quiet"]);
+		// No template: a new archive starts with no hooks to run.
+		await git(repo, ["init", "--quiet", "--template="]);
 	const ignore = join(repo, ".gitignore");
 	try {
 		const text = await readFile(ignore, "utf8");

@@ -5,10 +5,9 @@ import type { RenderMode } from "../core/types.ts";
 import type { CrawlOptions, FetchOptions } from "../settings.ts";
 import { type Format, formats, isFormat } from "../write/formats.ts";
 
-// When a scheduled archive runs, in local time. Each form is its flag:
-// daily "09:00", hourly 15 (the minute), weekly "mon 09:00", or five cron
-// fields.
-// When a scheduled archive runs, in local time.
+// When a scheduled archive runs, in local time. Each kind is its flag:
+// --hourly 15 (the minute), --daily 09:00, --weekly mon 09:00, or --cron
+// with five fields.
 export type ScheduleWhen =
 	| { kind: "hourly"; minute: number }
 	| { kind: "daily"; time: string }
