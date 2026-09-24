@@ -4,6 +4,7 @@ import {
 	mkdir,
 	readdir,
 	readFile,
+	realpath,
 	symlink,
 	writeFile,
 } from "node:fs/promises";
@@ -408,6 +409,19 @@ test("read -o stays inside the current directory unless the path is absolute", a
 		expect(await readFile(join(cwd, "notes", "guide.md"), "utf8")).toContain(
 			"Guide documentation content",
 		);
+		// sub/.. is the current directory, as checked, though sub links out.
+		await mkdir(join(root, "elsewhere", "inner"));
+		await symlink(join(root, "elsewhere", "inner"), join(cwd, "sub"));
+		const through = await runCli(
+			[site.guide, "-o", "sub/../here.md"],
+			site.env,
+			cwd,
+		);
+		expect(through.exitCode).toBe(0);
+		expect(JSON.parse(through.stdout).data.files).toEqual([
+			join(await realpath(cwd), "here.md"),
+		]);
+		expect(await readdir(join(root, "elsewhere"))).toEqual(["inner"]);
 	} finally {
 		site.stop();
 	}

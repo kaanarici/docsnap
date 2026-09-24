@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, rename, unlink, writeFile } from "node:fs/promises";
-import { basename, dirname, extname, join } from "node:path";
+import { basename, dirname, extname, join, resolve } from "node:path";
 import type { ReadFlags } from "../../command/args.ts";
 import { InputError } from "../../core/errors.ts";
 import {
@@ -154,12 +154,15 @@ async function checkOutput(
 			"Drop --render never.",
 		);
 	if (!out) return undefined;
+	// Written where it was checked: the kernel follows a symlink before a
+	// "..", so sub/../x as given need not be the x resolve checked.
+	const path = resolve(out);
 	if (formats.length === 1 && extname(out) !== "") {
 		await assertOutputFile(out);
-		return { dir: dirname(out), file: out };
+		return { dir: dirname(path), file: path };
 	}
 	await assertOutputFolder(out);
-	return { dir: out };
+	return { dir: path };
 }
 
 function failRead(result: ReadFailure, flags: ReadFlags) {
