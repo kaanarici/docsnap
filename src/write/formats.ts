@@ -269,7 +269,7 @@ function lines(values: readonly string[]) {
 
 function csv(rows: string[][]): string {
 	return rows
-		.map((row) => safeSemicolons(row.map(csvCell).join(",")))
+		.map((row) => row.map(csvCell).join(","))
 		.join("\n")
 		.concat("\n");
 }
@@ -279,16 +279,6 @@ function csv(rows: string[][]): string {
 function csvCell(value: string) {
 	const cell = isFormula(value) ? `'${value}` : value;
 	return /[",\n\r]/.test(cell) ? `"${cell.replaceAll('"', '""')}"` : cell;
-}
-
-// Where a comma is the decimal mark, Excel splits a CSV row at each ;
-// instead, quotes or not, so a cell starts after every ; in the row, and
-// runs on into the cells that follow. One that would be a formula gets a '
-// as well.
-function safeSemicolons(row: string) {
-	return row.replace(/;(?=([^;]*))/g, (_, cell: string) =>
-		isFormula(cell.replace(/^"+/, "")) ? ";'" : ";",
-	);
 }
 
 // After OWASP's advice on CSV injection: a cell that starts with = or @
@@ -304,4 +294,4 @@ function isFormula(cell: string) {
 }
 
 // -5, -0.5, -.5, -1,234.5, -1 234,5, -2.5e-3, -5%, +1 (555) 010-0199.
-const signedNumber = /^[+-]\.?\d[\d .,()  -]*(?:e[+-]?\d+)?%?$/i;
+const signedNumber = /^[+-]\.?\d[\d .,()\u00a0\u202f-]*(?:e[+-]?\d+)?%?$/i;

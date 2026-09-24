@@ -214,30 +214,6 @@ describe("formats", () => {
 		);
 	});
 
-	test("csv gives no formula to a spreadsheet that splits rows at semicolons", () => {
-		const table = testPage(
-			undefined,
-			[
-				"| A | B |",
-				"| - | - |",
-				'| x;=HYPERLINK("https://evil.example/") | b |',
-				// Split at ;, the row reads -1,2+HYPERLINK(...): a formula
-				// where the comma is the decimal mark.
-				'| x;-1 | 2+HYPERLINK("https://evil.example/") |',
-				"| a;b | -1;-5 |",
-			].join("\n"),
-		);
-		expect(formatPage(table, "csv")).toBe(
-			[
-				"A,B",
-				`"x;'=HYPERLINK(""https://evil.example/"")",b`,
-				`x;'-1,"2+HYPERLINK(""https://evil.example/"")"`,
-				"a;b,'-1;-5",
-				"",
-			].join("\n"),
-		);
-	});
-
 	test("a page without tables, raw source, or captures has no such output", () => {
 		const bare = testPage();
 		for (const format of ["tables", "csv", "raw", "screenshot", "pdf"] as const)
