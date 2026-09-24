@@ -6,10 +6,10 @@ import { hashContent } from "../src/core/hash.ts";
 import type {
 	CrawlSettings,
 	FetchResult,
-	FetchSuccess,
 	Page,
 	ReadResult,
 	Settings,
+	TextSuccess,
 } from "../src/core/types.ts";
 import { sectionsOf } from "../src/extract/headings.ts";
 import { setTestOriginForTests } from "../src/security/url.ts";
@@ -58,7 +58,7 @@ export function testCrawlSettings(
 export function okFetch(
 	url: string,
 	body: string,
-	overrides: Partial<Omit<FetchSuccess, "ok">> = {},
+	overrides: Partial<Omit<TextSuccess, "ok">> = {},
 ): FetchResult {
 	return {
 		ok: true,

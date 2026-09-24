@@ -12,6 +12,7 @@ import {
 	type PluginContext,
 	type PluginFailure,
 	type RedirectHop,
+	type ResponseContent,
 	type Settings,
 	type Validators,
 } from "../core/types.ts";
@@ -340,17 +341,18 @@ async function classify(
 	const document = success
 		? documentPayload(response, response.body)
 		: undefined;
-	const body = document ? "" : decodeResponseBody(response, response.body);
+	const content: ResponseContent = document
+		? { body: "", document }
+		: { body: decodeResponseBody(response, response.body) };
 	const fields = {
+		...content,
 		url: request.url,
 		finalUrl: artifactFinalUrl(requestUrl, request.url),
 		status: response.status,
 		contentType: response.headers.get("content-type") ?? "",
-		body,
 		redirects,
 		fetchedAt: new Date().toISOString(),
-		sourceHash: hashContent(document ?? body),
-		...(document ? { document } : {}),
+		sourceHash: hashContent(document ?? content.body),
 		...(validators ? { validators } : {}),
 	};
 	if (!success)

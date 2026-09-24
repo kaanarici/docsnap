@@ -5,8 +5,8 @@ import { awaitWithSignal } from "../core/parallel.ts";
 import type {
 	Captures,
 	FetchResult,
-	FetchSuccess,
 	Settings,
+	TextSuccess,
 } from "../core/types.ts";
 import { failureKind } from "../fetch/result.ts";
 import { validatePublicHttpUrl } from "../security/url.ts";
@@ -125,7 +125,8 @@ export function createChromiumRenderer(
 		});
 		if (closed) return refused("Renderer is closed");
 		if (current) return refused("Renderer is busy");
-		if (!shell.ok || !shell.body) return refused("Fetched HTML required");
+		if (!shell.ok || shell.document || !shell.body)
+			return refused("Fetched HTML required");
 		const startUrl = shell.redirects?.length ? shell.url : shell.finalUrl;
 		const unsafe =
 			validatePublicHttpUrl(shell.finalUrl) ?? validatePublicHttpUrl(startUrl);
@@ -239,7 +240,7 @@ async function readLoadedPage(
 // The shell as Chrome rendered it: its HTML, where it ended, and the
 // status of the document Chrome loaded there.
 function renderedResult(
-	shell: FetchSuccess,
+	shell: TextSuccess,
 	finalUrl: string,
 	html: string,
 	loaded: LoadedDocument | undefined,

@@ -40,6 +40,7 @@ function site() {
 const dataRoute: Plugin = {
 	name: "data-route",
 	async afterFetch(result, context) {
+		if (result.document) return undefined;
 		const src = result.body.match(/data-src="([^"]+)"/)?.[1];
 		if (!src) return undefined;
 		const data = await context.fetch(new URL(src, result.finalUrl).href, {

@@ -1,5 +1,5 @@
 import { setOf } from "../core/text.ts";
-import type { FetchSuccess, HeaderMap } from "../core/types.ts";
+import type { HeaderMap, TextSuccess } from "../core/types.ts";
 import type { Robots } from "../fetch/robots.ts";
 import type { BytePool } from "../fetch/transport.ts";
 
@@ -114,7 +114,7 @@ type RelayState = {
 // relay keeps its state here, and every stage adds what it found, or what
 // limited it, to the report.
 export type Run = {
-	readonly shell: FetchSuccess;
+	readonly shell: TextSuccess;
 	readonly budget: RenderBudget;
 	// Screenshots and PDFs need the images and fonts a text render skips.
 	readonly visual: boolean;
@@ -125,7 +125,7 @@ export type Run = {
 };
 
 export function startRun(input: {
-	shell: FetchSuccess;
+	shell: TextSuccess;
 	visual: boolean;
 	signal: AbortSignal;
 	clock: Clock;

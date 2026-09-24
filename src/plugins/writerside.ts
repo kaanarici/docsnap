@@ -6,7 +6,12 @@ import {
 	parseJsonValue,
 } from "../core/json.ts";
 import { decodeEntities } from "../core/text.ts";
-import type { FetchSuccess, Plugin, PluginContext } from "../core/types.ts";
+import type {
+	FetchSuccess,
+	Plugin,
+	PluginContext,
+	TextSuccess,
+} from "../core/types.ts";
 import { emptyAppMountMarker } from "../extract/app-shell.ts";
 
 // JetBrains Writerside landing pages are empty app shells whose content
@@ -23,7 +28,7 @@ export const writerside: Plugin = {
 };
 
 async function renderTopic(
-	result: FetchSuccess,
+	result: TextSuccess,
 	{ settings, fetch }: PluginContext,
 ): Promise<FetchSuccess | undefined> {
 	const html = result.body;

@@ -134,15 +134,18 @@ export type CrawlSettings = Settings & {
 	exclude: string[];
 };
 
-type FetchBase = {
+// What a response holds: its text, decoded, or the bytes of a document, an
+// image, or media DocSnap refuses, which are never decoded and leave the
+// text empty.
+export type ResponseContent =
+	| { body: string; document?: never }
+	| { body: ""; document: Uint8Array };
+
+type FetchBase = ResponseContent & {
 	url: string;
 	finalUrl: string;
 	status: number;
 	contentType: string;
-	body: string;
-	// The bytes of a binary response (a document, an image, or media DocSnap
-	// refuses), which is never decoded into body.
-	document?: Uint8Array;
 	// SHA-256 of the document bytes, or of the decoded text for text pages.
 	sourceHash?: string;
 	// The resource sourceHash covers when it is not finalUrl: a Markdown
@@ -197,6 +200,9 @@ export type FetchResult = FetchBase &
 	);
 
 export type FetchSuccess = Extract<FetchResult, { ok: true }>;
+
+// A successful response that was decoded as text, such as an HTML page.
+export type TextSuccess = Extract<FetchSuccess, { document?: never }>;
 
 export type DiscoveryResourceSeed = {
 	url: string;
