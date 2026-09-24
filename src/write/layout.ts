@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { z } from "zod";
+import { errorMessage, InputError } from "../core/errors.ts";
 import { readStateFile } from "../core/fs-safety.ts";
 import { parseWith } from "../core/json.ts";
 
@@ -34,19 +35,31 @@ export const folderIndex = z.object({
 export type IndexEntry = z.infer<typeof indexEntry>;
 export type FolderIndex = z.infer<typeof folderIndex>;
 
+// The folder's index, or undefined when there is none. An index DocSnap
+// cannot read stops the run rather than pass for none.
 export async function readFolderIndex(
 	root: string,
 ): Promise<FolderIndex | undefined> {
 	const path = join(root, folderIndexName);
-	const bytes = await readStateFile(path, maxIndexBytes);
+	const unusable = (reason: string) =>
+		new InputError(
+			reason,
+			`DocSnap tells its own files from others' by ${folderIndexName}. Choose an empty directory with -o, or remove ${root} and run again.`,
+		);
+	let bytes: Buffer | undefined;
+	try {
+		bytes = await readStateFile(path, maxIndexBytes);
+	} catch (error) {
+		throw unusable(errorMessage(error));
+	}
 	if (!bytes) return undefined;
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(bytes.toString("utf8"));
 	} catch {
-		parsed = undefined;
+		throw unusable(`${path} is not a DocSnap index: it is not JSON`);
 	}
 	const index = parseWith(folderIndex, parsed);
-	if (!index) throw new Error(`${path} is not a DocSnap index`);
+	if (!index) throw unusable(`${path} is not a DocSnap index`);
 	return index;
 }

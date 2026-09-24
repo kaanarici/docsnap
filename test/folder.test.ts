@@ -7,6 +7,7 @@ import {
 	open,
 	readdir,
 	readFile,
+	rm,
 	stat,
 	symlink,
 	writeFile,
@@ -854,14 +855,37 @@ describe("folder safety", () => {
 		).toMatchObject({ pages: 1, unchanged: 1 });
 	});
 
-	test("refuses a docsnap.json that is not a DocSnap index", async () => {
-		const dir = await folderDir("folder-bad-index");
+	test.each([
+		['{"docsnap": 2}', "is not a DocSnap index"],
+		["{ damaged", "is not a DocSnap index: it is not JSON"],
+	])(
+		"refuses a docsnap.json that is not a DocSnap index: %s",
+		async (index, reason) => {
+			const dir = await folderDir("folder-bad-index");
+			await write(dir, [page("guide")]);
+			await writeFile(join(dir, folderIndexName), index);
+			const error = await write(dir, [page("other")]).catch((caught) => caught);
+			expect(error).toBeInstanceOf(InputError);
+			expect(error.message).toBe(`${join(dir, folderIndexName)} ${reason}`);
+			expect(error.next).toBe(
+				`DocSnap tells its own files from others' by ${folderIndexName}. Choose an empty directory with -o, or remove ${dir} and run again.`,
+			);
+			expect(await files(dir)).toEqual(sorted(folderIndexName, "guide.md"));
+		},
+	);
+
+	test("refuses a docsnap.json it will not read, with the same way out", async () => {
+		const dir = await folderDir("folder-linked-index");
 		await write(dir, [page("guide")]);
-		await writeFile(join(dir, folderIndexName), '{"docsnap": 2}');
-		await expect(write(dir, [page("other")])).rejects.toThrow(
-			"is not a DocSnap index",
-		);
-		expect(await files(dir)).toEqual(sorted(folderIndexName, "guide.md"));
+		const index = join(dir, folderIndexName);
+		const elsewhere = join(await tempDir("folder-index-elsewhere"), "index");
+		await writeFile(elsewhere, await readFile(index));
+		await rm(index);
+		await symlink(elsewhere, index);
+		const error = await write(dir, [page("other")]).catch((caught) => caught);
+		expect(error).toBeInstanceOf(InputError);
+		expect(error.message).toBe(`Refusing to read ${index}: it is a symlink`);
+		expect(error.next).toContain(`remove ${dir} and run again`);
 	});
 
 	test("refuses an output path that is a file", async () => {

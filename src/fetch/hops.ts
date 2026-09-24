@@ -12,16 +12,15 @@ export function redirectUrl(
 	if (response.status < 300 || response.status > 399) return undefined;
 	const location = response.headers.get("location");
 	if (!location) return undefined;
-	try {
-		const next = new URL(location, base);
-		if (next.protocol !== "http:" && next.protocol !== "https:") {
-			return new Error("unsafe URL: redirect to unsupported scheme");
-		}
-		next.hash = "";
-		return next.href;
-	} catch {
-		return undefined;
+	// A location that is no URL leads nowhere: the redirect itself is the
+	// result, an HTTP failure.
+	const next = URL.parse(location, base);
+	if (!next) return undefined;
+	if (next.protocol !== "http:" && next.protocol !== "https:") {
+		return new Error("unsafe URL: redirect to unsupported scheme");
 	}
+	next.hash = "";
+	return next.href;
 }
 
 // A hop as outputs record it: without credentials or fragments.
@@ -49,12 +48,8 @@ export function routeFallback(
 	result: FetchResult,
 	currentUrl: string,
 ): string | undefined {
-	let url: URL;
-	try {
-		url = new URL(currentUrl);
-	} catch {
-		return undefined;
-	}
+	const url = URL.parse(currentUrl);
+	if (!url) return undefined;
 	if (url.pathname.endsWith(".html") && [404, 410].includes(result.status))
 		return withoutExtension(url, ".html");
 	if (!url.pathname.endsWith(".md")) return undefined;

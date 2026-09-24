@@ -1,13 +1,19 @@
 import { existsSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { type JsonValue, parseJsonValue } from "../core/json.ts";
+import {
+	canSandbox,
+	type HelperCommand,
+	osascript,
+	tesseractHelper,
+	visionHelper,
+} from "./ocr-sandbox.ts";
 
 // Reads the text in images and scanned PDF pages on this machine. On macOS
 // that is Apple's Vision framework, driven through osascript so there is
-// nothing to install or compile. The helper parses untrusted bytes outside
-// any browser sandbox, so sandbox-exec takes away its network, its file
-// writes, and every process but itself. Elsewhere tesseract reads images when
-// it is installed. The bytes never leave the machine.
+// nothing to install or compile. Elsewhere tesseract reads images when it is
+// installed. Either runs as a helper process, sandboxed on macOS (see
+// ocr-sandbox.ts). The bytes never leave the machine.
 
 export type OcrEngine = "vision" | "tesseract";
 
@@ -25,10 +31,6 @@ export const ocrEngineNames: Record<OcrEngine, string> = {
 	vision: "Apple Vision",
 	tesseract: "tesseract",
 };
-
-const osascript = "/usr/bin/osascript";
-const sandboxExec = "/usr/bin/sandbox-exec";
-const sandboxProfile = `(version 1)(allow default)(deny network*)(deny file-write* (require-not (literal "/dev/null")))(deny process-fork)(deny process-exec (require-not (literal "${osascript}")))`;
 
 // Rendered PDF pages: 144 dpi, and no side longer than this.
 const maxPageSide = 4_000;
@@ -131,12 +133,7 @@ function visionResults(output: string): VisionResult[] {
 
 // The engine that would read this kind of source here, if any.
 export function ocrEngine(kind: "image" | "pdf"): OcrEngine | undefined {
-	if (
-		process.platform === "darwin" &&
-		existsSync(osascript) &&
-		existsSync(sandboxExec)
-	)
-		return "vision";
+	if (canSandbox() && existsSync(osascript)) return "vision";
 	if (kind === "image" && Bun.which("tesseract")) return "tesseract";
 	return undefined;
 }
@@ -183,17 +180,7 @@ async function vision(
 	pageCount = 1,
 ): Promise<OcrResult> {
 	const output = await runOcrHelper(
-		[
-			sandboxExec,
-			"-p",
-			sandboxProfile,
-			osascript,
-			"-l",
-			"JavaScript",
-			"-e",
-			visionScript,
-			...args,
-		],
+		await visionHelper(visionScript, args),
 		bytes,
 		pageCount,
 		signal,
@@ -210,14 +197,10 @@ async function tesseract(
 	bytes: Uint8Array,
 	signal: AbortSignal | undefined,
 ): Promise<OcrResult> {
+	const helper = await tesseractHelper();
 	// Leptonica's readers vary by build; PNG is the one every build has.
 	const png = await new Bun.Image(bytes).png().bytes();
-	const tsv = await runOcrHelper(
-		["tesseract", "stdin", "stdout", "tsv"],
-		png,
-		1,
-		signal,
-	);
+	const tsv = await runOcrHelper(helper, png, 1, signal);
 	return { engine: "tesseract", pages: new Map([[0, tesseractPage(tsv)]]) };
 }
 
@@ -227,25 +210,35 @@ const maxHelpers = Math.max(
 	1,
 	Math.min(4, Math.floor(availableParallelism() / 4)),
 );
+// Vision compiles its models into the helper's home the first time it runs
+// there, and again after each macOS update: half a minute on a fast Mac,
+// longer on others. Until a helper has finished in this process, one runs
+// at a time and has time for that, and those after it find the models
+// compiled rather than each compiling them again.
+const firstHelperMs = 120_000;
+let helperFinished = false;
 let helpers = 0;
 const waiting: Array<() => void> = [];
 
+const helperLimit = () => (helperFinished ? maxHelpers : 1);
+
 async function runOcrHelper(
-	argv: string[],
+	helper: HelperCommand,
 	input: Uint8Array,
 	pages: number,
 	signal: AbortSignal | undefined,
 ): Promise<string> {
-	while (helpers >= maxHelpers)
+	while (helpers >= helperLimit())
 		await new Promise<void>((resolve) => waiting.push(resolve));
 	helpers++;
 	try {
 		signal?.throwIfAborted();
-		const child = Bun.spawn(argv, {
+		const child = Bun.spawn(helper.argv, {
+			env: helper.env,
 			stdin: input,
 			stdout: "pipe",
 			stderr: "pipe",
-			timeout: 20_000 + pages * 10_000,
+			timeout: (helperFinished ? 20_000 : firstHelperMs) + pages * 10_000,
 			killSignal: "SIGKILL",
 			...(signal ? { signal } : {}),
 		});
@@ -266,10 +259,12 @@ async function runOcrHelper(
 				.replace(/ \(-?\d+\)$/, "");
 			throw new Error(`OCR failed: ${message || `exit ${code}`}`);
 		}
+		helperFinished = true;
 		return stdout;
 	} finally {
 		helpers--;
-		waiting.shift()?.();
+		for (let free = helperLimit() - helpers; free > 0; free--)
+			waiting.shift()?.();
 	}
 }
 
