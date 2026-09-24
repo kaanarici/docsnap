@@ -12,23 +12,22 @@ import {
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs } from "../src/command/args.ts";
-import {
-	addSchedule,
-	type CommandResult,
-	InputError,
-	type Launchctl,
-	listSchedules,
-	planSchedule,
-	removeSchedule,
-	runScheduleNow,
-	type ScheduleWhen,
-} from "../src/index.ts";
+import { parseArgs, type ScheduleWhen } from "../src/command/args.ts";
+import { InputError } from "../src/core/errors.ts";
 import {
 	calendarFor,
 	cronFor,
 	maxCalendarEntries,
 } from "../src/schedule/calendar.ts";
+import {
+	addSchedule,
+	type CommandResult,
+	type Launchctl,
+	listSchedules,
+	planSchedule,
+	removeSchedule,
+	runScheduleNow,
+} from "../src/schedule/launchd.ts";
 
 const macOS = process.platform === "darwin";
 const entry = fileURLToPath(new URL("../src/cli/entry.ts", import.meta.url));
@@ -131,51 +130,58 @@ function rejection(when: ScheduleWhen) {
 }
 
 test("daily, hourly, and weekly times are one launchd calendar entry", () => {
-	expect(calendarFor({ daily: "09:30" })).toEqual([{ Hour: 9, Minute: 30 }]);
-	expect(calendarFor({ hourly: 0 })).toEqual([{ Minute: 0 }]);
-	expect(calendarFor({ hourly: 45 })).toEqual([{ Minute: 45 }]);
-	expect(calendarFor({ weekly: "mon 18:05" })).toEqual([
+	expect(calendarFor({ kind: "daily", time: "09:30" })).toEqual([
+		{ Hour: 9, Minute: 30 },
+	]);
+	expect(calendarFor({ kind: "hourly", minute: 0 })).toEqual([{ Minute: 0 }]);
+	expect(calendarFor({ kind: "hourly", minute: 45 })).toEqual([{ Minute: 45 }]);
+	expect(calendarFor({ kind: "weekly", day: "mon", time: "18:05" })).toEqual([
 		{ Weekday: 1, Hour: 18, Minute: 5 },
 	]);
-	expect(calendarFor({ weekly: "Sunday 7:00" })).toEqual([
+	expect(calendarFor({ kind: "weekly", day: "Sunday", time: "7:00" })).toEqual([
 		{ Weekday: 0, Hour: 7, Minute: 0 },
 	]);
 });
 
 test("cron lists, ranges, steps, and names expand to calendar entries, and wildcards stay unset", () => {
-	const workHours = calendarFor({ cron: "*/15 9-17 * * mon-fri" });
+	const workHours = calendarFor({
+		kind: "cron",
+		expression: "*/15 9-17 * * mon-fri",
+	});
 	expect(workHours).toHaveLength(4 * 9 * 5);
 	expect(workHours[0]).toEqual({ Weekday: 1, Hour: 9, Minute: 0 });
 	expect(workHours.at(-1)).toEqual({ Weekday: 5, Hour: 17, Minute: 45 });
-	expect(calendarFor({ cron: "30 6 * JAN,jul *" })).toEqual([
-		{ Month: 1, Hour: 6, Minute: 30 },
-		{ Month: 7, Hour: 6, Minute: 30 },
-	]);
-	expect(calendarFor({ cron: "5/20 * * * *" })).toEqual([
+	expect(calendarFor({ kind: "cron", expression: "30 6 * JAN,jul *" })).toEqual(
+		[
+			{ Month: 1, Hour: 6, Minute: 30 },
+			{ Month: 7, Hour: 6, Minute: 30 },
+		],
+	);
+	expect(calendarFor({ kind: "cron", expression: "5/20 * * * *" })).toEqual([
 		{ Minute: 5 },
 		{ Minute: 25 },
 		{ Minute: 45 },
 	]);
-	expect(calendarFor({ cron: "0 12 */10 * *" })).toEqual(
+	expect(calendarFor({ kind: "cron", expression: "0 12 */10 * *" })).toEqual(
 		[1, 11, 21, 31].map((Day) => ({ Day, Hour: 12, Minute: 0 })),
 	);
 	// 7 is Sunday, as 0 is.
-	expect(calendarFor({ cron: "0 0 * * 0,7" })).toEqual([
+	expect(calendarFor({ kind: "cron", expression: "0 0 * * 0,7" })).toEqual([
 		{ Weekday: 0, Hour: 0, Minute: 0 },
 	]);
-	expect(calendarFor({ cron: "@weekly" })).toEqual([
+	expect(calendarFor({ kind: "cron", expression: "@weekly" })).toEqual([
 		{ Weekday: 0, Hour: 0, Minute: 0 },
 	]);
-	expect(calendarFor({ cron: "* * * * *" })).toEqual([{}]);
+	expect(calendarFor({ kind: "cron", expression: "* * * * *" })).toEqual([{}]);
 });
 
 test("a cron day of month and weekday that are both restricted run on either day, as in crontab", () => {
-	expect(calendarFor({ cron: "0 9 1,15 * mon" })).toEqual([
+	expect(calendarFor({ kind: "cron", expression: "0 9 1,15 * mon" })).toEqual([
 		{ Day: 1, Hour: 9, Minute: 0 },
 		{ Day: 15, Hour: 9, Minute: 0 },
 		{ Weekday: 1, Hour: 9, Minute: 0 },
 	]);
-	expect(calendarFor({ cron: "0 9 1-31 * mon" })).toEqual([
+	expect(calendarFor({ kind: "cron", expression: "0 9 1-31 * mon" })).toEqual([
 		{ Hour: 9, Minute: 0 },
 	]);
 });
@@ -183,14 +189,18 @@ test("a cron day of month and weekday that are both restricted run on either day
 test("rejects schedules launchd cannot express", () => {
 	// A "*" day field makes cron require both days to match; launchd
 	// matches either.
-	expect(rejection({ cron: "0 9 */2 * mon" })).toContain(
+	expect(rejection({ kind: "cron", expression: "0 9 */2 * mon" })).toContain(
 		"both its day of month and its weekday",
 	);
-	expect(rejection({ cron: "@reboot" })).toContain("not a calendar time");
-	expect(rejection({ cron: "*/5 9-17 * * 1-5" })).toContain(
+	expect(rejection({ kind: "cron", expression: "@reboot" })).toContain(
+		"not a calendar time",
+	);
+	expect(rejection({ kind: "cron", expression: "*/5 9-17 * * 1-5" })).toContain(
 		`needs 540 launchd calendar entries; DocSnap writes at most ${maxCalendarEntries}`,
 	);
-	expect(rejection({ cron: "0 0 * * * *" })).toContain("five fields");
+	expect(rejection({ kind: "cron", expression: "0 0 * * * *" })).toContain(
+		"five fields",
+	);
 	for (const cron of [
 		"0 0 L * *",
 		"0 0 * * 1#2",
@@ -200,18 +210,18 @@ test("rejects schedules launchd cannot express", () => {
 		"*/0 * * * *",
 		"0 0 * * constructor",
 	])
-		expect(rejection({ cron })).toStartWith("Invalid cron");
-	expect(rejection({ daily: "24:00" })).toContain(
+		expect(rejection({ kind: "cron", expression: cron })).toStartWith(
+			"Invalid cron",
+		);
+	expect(rejection({ kind: "daily", time: "24:00" })).toContain(
 		"--daily takes a 24-hour time",
 	);
-	expect(rejection({ hourly: 60 })).toContain("--hourly takes a minute");
-	expect(rejection({ weekly: "someday 09:00" })).toContain(
-		"--weekly takes a day and a time",
+	expect(rejection({ kind: "hourly", minute: 60 })).toContain(
+		"--hourly takes a minute",
 	);
-	expect(rejection({} as ScheduleWhen)).toContain("Choose one schedule");
 	expect(
-		rejection({ daily: "09:00", cron: "0 9 * * *" } as ScheduleWhen),
-	).toContain("Choose one schedule");
+		rejection({ kind: "weekly", day: "someday", time: "09:00" }),
+	).toContain("--weekly takes a day and a time");
 });
 
 test("cronFor writes a calendar back as the cron fields that yield it", () => {
@@ -223,7 +233,7 @@ test("cronFor writes a calendar back as the cron fields that yield it", () => {
 		"30 6 * 1,7 *",
 		"* * * * *",
 	])
-		expect(cronFor(calendarFor({ cron }))).toBe(cron);
+		expect(cronFor(calendarFor({ kind: "cron", expression: cron }))).toBe(cron);
 	// No one expression yields only 09:00 and 17:30.
 	expect(
 		cronFor([
@@ -234,7 +244,7 @@ test("cronFor writes a calendar back as the cron fields that yield it", () => {
 });
 
 test.skipIf(macOS)("scheduling says it needs macOS launchd", async () => {
-	expect(() => planSchedule(url, { daily: "09:00" })).toThrow(
+	expect(() => planSchedule(url, { kind: "daily", time: "09:00" })).toThrow(
 		"docsnap schedule supports macOS launchd only.",
 	);
 	await expect(listSchedules()).rejects.toMatchObject({
@@ -248,7 +258,7 @@ test.skipIf(!macOS)(
 		const { fake, repo, system } = await sandbox();
 		const job = await addSchedule(
 			url,
-			{ weekly: "mon 09:00" },
+			{ kind: "weekly", day: "mon", time: "09:00" },
 			{
 				...system,
 				repo,
@@ -338,12 +348,12 @@ test.skipIf(!macOS)(
 		const { root, repo, system } = await sandbox();
 		const userAgent = "docsnap <test> & co";
 		for (const when of [
-			{ daily: "23:59" },
-			{ hourly: 0 },
-			{ weekly: "sun 00:00" },
-			{ cron: "* * * * *" },
-			{ cron: "0 9 1,15 * mon" },
-			{ cron: "*/15 9-17 * * 1-5" },
+			{ kind: "daily", time: "23:59" },
+			{ kind: "hourly", minute: 0 },
+			{ kind: "weekly", day: "sun", time: "00:00" },
+			{ kind: "cron", expression: "* * * * *" },
+			{ kind: "cron", expression: "0 9 1,15 * mon" },
+			{ kind: "cron", expression: "*/15 9-17 * * 1-5" },
 		] as ScheduleWhen[]) {
 			const plan = planSchedule(url, when, { ...system, repo, userAgent });
 			const file = join(root, "plan.plist");
@@ -364,11 +374,15 @@ test.skipIf(!macOS)(
 		const { fake, repo, system } = await sandbox();
 		const first = await addSchedule(
 			url,
-			{ daily: "09:00" },
+			{ kind: "daily", time: "09:00" },
 			{ ...system, repo },
 		);
 		fake.calls.length = 0;
-		const second = await addSchedule(url, { hourly: 30 }, { ...system, repo });
+		const second = await addSchedule(
+			url,
+			{ kind: "hourly", minute: 30 },
+			{ ...system, repo },
+		);
 		expect(second).toMatchObject({ id: first.id, replaced: true });
 		expect(fake.calls.map(([verb]) => verb)).toEqual([
 			"enable",
@@ -383,13 +397,13 @@ test.skipIf(!macOS)(
 		// Other flags or a name make another job.
 		const other = await addSchedule(
 			url,
-			{ daily: "09:00" },
+			{ kind: "daily", time: "09:00" },
 			{ ...system, repo, max: 10 },
 		);
 		expect(other.id).not.toBe(first.id);
 		const named = await addSchedule(
 			url,
-			{ daily: "09:00" },
+			{ kind: "daily", time: "09:00" },
 			{ ...system, repo, name: "Guide" },
 		);
 		expect(named.id).toBe("guide");
@@ -404,7 +418,7 @@ test.skipIf(!macOS)(
 		const cases: Array<[string, ScheduleWhen, object, string]> = [
 			[
 				url,
-				{ daily: "09:00" },
+				{ kind: "daily", time: "09:00" },
 				{ include: ["guide/**"] },
 				"--include requires",
 			],
@@ -412,20 +426,35 @@ test.skipIf(!macOS)(
 			// line.
 			[
 				url,
-				{ daily: "09:00" },
+				{ kind: "daily", time: "09:00" },
 				{ timeoutMs: 500 },
 				"--timeout requires a number of seconds from 1 to 3600",
 			],
 			// A job run as `archive <url> --user-agent --help` would print help.
 			[
 				url,
-				{ daily: "09:00" },
+				{ kind: "daily", time: "09:00" },
 				{ userAgent: "--help" },
 				"The scheduled command would not archive",
 			],
-			[url, { daily: "09:00" }, { name: "../escape" }, "Invalid schedule id"],
-			[url, { cron: "0 9 */2 * 1" }, {}, "launchd cannot express"],
-			["http://localhost:8080/", { daily: "09:00" }, {}, "Unsafe URL"],
+			[
+				url,
+				{ kind: "daily", time: "09:00" },
+				{ name: "../escape" },
+				"Invalid schedule id",
+			],
+			[
+				url,
+				{ kind: "cron", expression: "0 9 */2 * 1" },
+				{},
+				"launchd cannot express",
+			],
+			[
+				"http://localhost:8080/",
+				{ kind: "daily", time: "09:00" },
+				{},
+				"Unsafe URL",
+			],
 		];
 		for (const [target, when, options, message] of cases)
 			await expect(
@@ -446,7 +475,7 @@ test.skipIf(!macOS)(
 			stderr: "Bootstrap failed: 5: Input/output error",
 		};
 		await expect(
-			addSchedule(url, { daily: "09:00" }, { ...system, repo }),
+			addSchedule(url, { kind: "daily", time: "09:00" }, { ...system, repo }),
 		).rejects.toThrow("Bootstrap failed: 5: Input/output error");
 		expect(await readdir(system.launchAgentsDir)).toEqual([]);
 	},
@@ -458,7 +487,7 @@ test.skipIf(!macOS)(
 		const { fake, repo, system } = await sandbox();
 		const job = await addSchedule(
 			url,
-			{ cron: "0 9 * * 1-5" },
+			{ kind: "cron", expression: "0 9 * * 1-5" },
 			{ ...system, repo },
 		);
 		const run = {
@@ -521,7 +550,11 @@ test.skipIf(!macOS)(
 	"removing a schedule unloads it and deletes its plist, keeping the log",
 	async () => {
 		const { fake, repo, system } = await sandbox();
-		const job = await addSchedule(url, { daily: "09:00" }, { ...system, repo });
+		const job = await addSchedule(
+			url,
+			{ kind: "daily", time: "09:00" },
+			{ ...system, repo },
+		);
 		await writeFile(job.log, "an earlier run\n");
 		fake.calls.length = 0;
 		expect(await removeSchedule(job.id, system)).toEqual({
@@ -551,7 +584,11 @@ test.skipIf(!macOS)(
 	"running a schedule now kickstarts its loaded job",
 	async () => {
 		const { fake, repo, system } = await sandbox();
-		const job = await addSchedule(url, { daily: "09:00" }, { ...system, repo });
+		const job = await addSchedule(
+			url,
+			{ kind: "daily", time: "09:00" },
+			{ ...system, repo },
+		);
 		fake.calls.length = 0;
 		expect(await runScheduleNow(job.id, system)).toMatchObject({
 			id: job.id,
@@ -578,23 +615,26 @@ test("parses schedule actions, their arguments, and the add flags", () => {
 		command: "schedule",
 		action: "add",
 		url,
-		when: { daily: "09:00" },
+		when: { kind: "daily", time: "09:00" },
 		dryRun: false,
 		options: { max: 50 },
 	});
 	expect(parseArgs(["schedule", "add", "--hourly", url])).toMatchObject({
 		url,
-		when: { hourly: 0 },
+		when: { kind: "hourly", minute: 0 },
 	});
 	expect(
 		parseArgs(["schedule", "add", url, "--hourly", "30", "--dry-run"]),
-	).toMatchObject({ when: { hourly: 30 }, dryRun: true });
+	).toMatchObject({ when: { kind: "hourly", minute: 30 }, dryRun: true });
 	expect(
 		parseArgs(["schedule", "add", url, "--weekly", "mon", "09:00"]),
-	).toMatchObject({ when: { weekly: "mon 09:00" } });
+	).toMatchObject({ when: { kind: "weekly", day: "mon", time: "09:00" } });
 	expect(
 		parseArgs(["schedule", "add", url, "--cron", "0 9 * * 1-5", "--name", "x"]),
-	).toMatchObject({ when: { cron: "0 9 * * 1-5" }, options: { name: "x" } });
+	).toMatchObject({
+		when: { kind: "cron", expression: "0 9 * * 1-5" },
+		options: { name: "x" },
+	});
 	expect(parseArgs(["schedule", "list"])).toEqual({
 		command: "schedule",
 		action: "list",

@@ -15,7 +15,6 @@ export type CalendarEntry = {
 // multiplies them: "*/5 9-17 * * 1-5" alone needs 540.
 export const maxCalendarEntries = 256;
 
-const scheduleKinds = ["daily", "hourly", "weekly", "cron"];
 const weekdays = [
 	"sunday",
 	"monday",
@@ -63,34 +62,27 @@ const macros = new Map([
 ]);
 
 export function calendarFor(when: ScheduleWhen): CalendarEntry[] {
-	// JavaScript callers can pass several, or none.
-	const given = Object.entries(when).filter(
-		([kind, value]) => scheduleKinds.includes(kind) && value !== undefined,
-	);
-	if (given.length !== 1)
-		throw new InputError(
-			"Choose one schedule: --daily, --hourly, --weekly, or --cron",
-			"For example: docsnap schedule add <url> --daily 09:00",
-		);
-	if ("hourly" in when) {
-		if (!Number.isInteger(when.hourly) || when.hourly < 0 || when.hourly > 59)
-			throw new InputError("--hourly takes a minute from 0 to 59");
-		return [{ Minute: when.hourly }];
-	}
-	if ("daily" in when) return [clockTime(when.daily, "--daily")];
-	if ("weekly" in when) {
-		const [day = "", time = "", ...extra] = when.weekly.trim().split(/\s+/);
-		const name = day.toLowerCase();
-		const weekday = weekdays.findIndex(
-			(full) => full === name || full.slice(0, 3) === name,
-		);
-		if (weekday < 0 || extra.length)
-			throw new InputError(
-				`--weekly takes a day and a time, such as mon 09:00, not "${when.weekly}"`,
+	switch (when.kind) {
+		case "hourly":
+			if (!Number.isInteger(when.minute) || when.minute < 0 || when.minute > 59)
+				throw new InputError("--hourly takes a minute from 0 to 59");
+			return [{ Minute: when.minute }];
+		case "daily":
+			return [clockTime(when.time, "--daily")];
+		case "weekly": {
+			const name = when.day.toLowerCase();
+			const weekday = weekdays.findIndex(
+				(full) => full === name || full.slice(0, 3) === name,
 			);
-		return [{ Weekday: weekday, ...clockTime(time, "--weekly") }];
+			if (weekday < 0)
+				throw new InputError(
+					`--weekly takes a day and a time, such as mon 09:00, not "${when.day} ${when.time}"`,
+				);
+			return [{ Weekday: weekday, ...clockTime(when.time, "--weekly") }];
+		}
+		case "cron":
+			return cronCalendar(when.expression);
 	}
-	return cronCalendar(when.cron);
 }
 
 // The cron fields that yield exactly these entries, if any: one line for a

@@ -8,11 +8,12 @@ import { type Format, formats, isFormat } from "../write/formats.ts";
 // When a scheduled archive runs, in local time. Each form is its flag:
 // daily "09:00", hourly 15 (the minute), weekly "mon 09:00", or five cron
 // fields.
+// When a scheduled archive runs, in local time.
 export type ScheduleWhen =
-	| { daily: string }
-	| { hourly: number }
-	| { weekly: string }
-	| { cron: string };
+	| { kind: "hourly"; minute: number }
+	| { kind: "daily"; time: string }
+	| { kind: "weekly"; day: string; time: string }
+	| { kind: "cron"; expression: string };
 
 export const commands = [
 	"read",
@@ -206,13 +207,16 @@ const scheduleFlags: FlagTable<
 	ScheduleFlags & { when?: ScheduleWhen[]; dryRun?: boolean }
 > = {
 	...archiveFlags,
-	"--daily": schedule((daily) => ({ daily })),
+	"--daily": schedule((time) => ({ kind: "daily", time })),
 	"--hourly": {
-		...schedule((minute) => ({ hourly: minute ? Number(minute) : 0 })),
+		...schedule((minute) => ({
+			kind: "hourly",
+			minute: minute ? Number(minute) : 0,
+		})),
 		optional: /^\d{1,2}$/,
 	},
-	"--weekly": { ...schedule((weekly) => ({ weekly })), arity: 2 },
-	"--cron": schedule((cron) => ({ cron })),
+	"--weekly": { ...schedule(weekly), arity: 2 },
+	"--cron": schedule((expression) => ({ kind: "cron", expression })),
 	"--name": value("name", text),
 	"--dry-run": toggle("dryRun", true),
 };
@@ -286,6 +290,16 @@ function parseSchedule(args: readonly string[]): Invocation {
 		`Unknown schedule action: ${action}`,
 		"Choose add, list, remove, or run. Run docsnap schedule --help for usage.",
 	);
+}
+
+// --weekly's two values: a day and a time.
+function weekly(text: string): ScheduleWhen {
+	const [day = "", time = "", ...extra] = text.trim().split(/\s+/);
+	if (extra.length)
+		throw new InputError(
+			`--weekly takes a day and a time, such as mon 09:00, not "${text}"`,
+		);
+	return { kind: "weekly", day, time };
 }
 
 function oneSchedule(given: ScheduleWhen[]): ScheduleWhen {
