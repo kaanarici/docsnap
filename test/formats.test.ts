@@ -174,6 +174,41 @@ describe("formats", () => {
 		expect(formatPage(two, "csv")).toBe("A\n1\n\nB,C\n2,3\n");
 	});
 
+	test("csv gives a spreadsheet no formula to run, but keeps numbers as numbers", () => {
+		const cells: Array<[markdown: string, csv: string]> = [
+			["=1+2", "'=1+2"],
+			["@SUM(A1)", "'@SUM(A1)"],
+			["+cmd", "'+cmd"],
+			["-cmd", "'-cmd"],
+			["--timeout", "'--timeout"],
+			// A sign and a digit can still open a formula.
+			["-2+3+cmd\\|' /C calc'!A0", "'-2+3+cmd|' /C calc'!A0"],
+			[
+				'-1+HYPERLINK("https://evil.example/", "x")',
+				`"'-1+HYPERLINK(""https://evil.example/"", ""x"")"`,
+			],
+			["-5", "-5"],
+			["-0.5", "-0.5"],
+			["-.5", "-.5"],
+			["-1,234.5", '"-1,234.5"'],
+			["-2.5e-3", "-2.5e-3"],
+			["-5%", "-5%"],
+			["+1 555 010 0199", "+1 555 010 0199"],
+			["+1 (555) 010-0199", "+1 (555) 010-0199"],
+			["-", "-"],
+			["Plain text", "Plain text"],
+		];
+		const table = testPage(
+			undefined,
+			["| Cell |", "| --- |", ...cells.map(([cell]) => `| ${cell} |`)].join(
+				"\n",
+			),
+		);
+		expect(formatPage(table, "csv")).toBe(
+			["Cell", ...cells.map(([, csv]) => csv), ""].join("\n"),
+		);
+	});
+
 	test("a page without tables, raw source, or captures has no such output", () => {
 		const bare = testPage();
 		for (const format of ["tables", "csv", "raw", "screenshot", "pdf"] as const)
