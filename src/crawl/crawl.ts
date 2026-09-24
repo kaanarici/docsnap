@@ -140,7 +140,11 @@ async function* run(
 		chrome: createChromeSession(
 			crawlChromeBudgetMs(settings, Math.min(settings.max, 100)),
 		),
-		queue: crawlQueue(session.frontier, settings.perOrigin),
+		queue: crawlQueue(
+			session.frontier,
+			settings.perOrigin,
+			settings.concurrency,
+		),
 		active: new Map(),
 		started: 0,
 		captured: new Set(),

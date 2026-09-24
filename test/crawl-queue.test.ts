@@ -21,6 +21,7 @@ test("takes each URL once, in order, within each origin's share", () => {
 			),
 		),
 		2,
+		8,
 	);
 	const first = [queue.next(), queue.next(), queue.next()];
 	// The third a.example URL waits while two run; b.example goes ahead.
@@ -49,6 +50,7 @@ test("a rate-limited origin gets no new requests, and its URLs count as skipped"
 			),
 		),
 		1,
+		8,
 	);
 	const limited = queue.next();
 	expect(limited?.url).toBe("https://a.example/1");
@@ -60,4 +62,28 @@ test("a rate-limited origin gets no new requests, and its URLs count as skipped"
 	expect(queue.next()).toBeUndefined();
 	expect(queue.skipped).toBe(true);
 	expect(queue.exhausted()).toBe(true);
+});
+
+test("a busy origin keeps only a bounded line, and the rest waits in discovery", () => {
+	const urls = found(
+		...Array.from({ length: 100 }, (_, index) => `https://a.example/${index}`),
+	);
+	const frontier = staticDiscoveryFrontier(urls);
+	const queue = crawlQueue(frontier, 1, 4);
+	const running = queue.next();
+	expect(running?.url).toBe("https://a.example/0");
+	expect(queue.next()).toBeUndefined();
+	// Four wait behind the running one; the frontier still holds the rest.
+	expect(frontier.take(1000)).toHaveLength(95);
+	if (running) queue.finished(running);
+	expect(queue.next()?.url).toBe("https://a.example/1");
+	// Asking whether the queue is done does not lose a URL.
+	const done = crawlQueue(
+		staticDiscoveryFrontier(found("https://b.example/")),
+		1,
+		4,
+	);
+	expect(done.exhausted()).toBe(false);
+	expect(done.next()?.url).toBe("https://b.example/");
+	expect(done.exhausted()).toBe(true);
 });
