@@ -10,11 +10,11 @@ import {
 import { isDocumentPath, normalizeUrl } from "../core/url.ts";
 import { isMarkdownLike } from "./body.ts";
 import {
-	type Conditional,
 	type FetchUrlGate,
 	fetchText,
 	preferredMarkdownAccept,
 } from "./fetcher.ts";
+import type { Conditional } from "./validators.ts";
 
 type AlternateSupport = "supported" | "unsupported";
 

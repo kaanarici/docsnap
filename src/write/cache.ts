@@ -13,7 +13,7 @@ import {
 	pageKinds,
 	type Validators,
 } from "../core/types.ts";
-import { isValidatorValue } from "../fetch/fetcher.ts";
+import { isValidatorValue } from "../fetch/validators.ts";
 import { stateDir } from "./layout.ts";
 
 // A folder keeps each page as the crawl read it, so the next crawl into the

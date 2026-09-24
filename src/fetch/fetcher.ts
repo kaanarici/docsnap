@@ -1,8 +1,6 @@
 import { errorMessage } from "../core/errors.ts";
 import { hashContent } from "../core/hash.ts";
-import { artifactUrl } from "../core/identity.ts";
 import { awaitWithSignal } from "../core/parallel.ts";
-import { hasMarkdownBody } from "../core/text.ts";
 import {
 	type FailureKind,
 	type FetchResult,
@@ -19,6 +17,12 @@ import {
 import { validatePublicHttpUrl } from "../security/url.ts";
 import { decodeResponseBody, documentPayload } from "./body.ts";
 import { type Cookie, cookieHeader, storeCookies } from "./cookies.ts";
+import {
+	artifactFinalUrl,
+	redirectHop,
+	redirectUrl,
+	routeFallback,
+} from "./hops.ts";
 import { refreshUrl } from "./refresh.ts";
 import { failed, failureKind } from "./result.ts";
 import {
@@ -29,22 +33,15 @@ import {
 	thrownFetchKind,
 } from "./retry.ts";
 import { type RequestBudget, requestPublicHttp } from "./transport.ts";
+import {
+	type Conditional,
+	conditionalHeaders,
+	responseValidators,
+} from "./validators.ts";
 
 export type FetchUrlGate = (url: string) => boolean | Promise<boolean>;
 export const preferredMarkdownAccept = "text/markdown, text/plain, */*;q=0.8";
 const responseHeaders = new WeakMap<FetchResult, HeaderMap>();
-
-type RequestHeaders = {
-	accept: string;
-	"user-agent": string;
-	cookie?: string;
-	"if-none-match"?: string;
-	"if-modified-since"?: string;
-};
-
-// The validators to send with a request for a URL, which make it
-// conditional.
-export type Conditional = (url: string) => Validators | undefined;
 
 export function responseHeadersFor(result: FetchResult) {
 	return responseHeaders.get(result);
@@ -185,7 +182,7 @@ async function fetchOnce(
 	currentUrl: string,
 	redirectsSoFar: RedirectHop[],
 ): Promise<FetchResult | NotModified> {
-	const { url, settings, accept, allowUrl, signal, maxBytes, budget } = request;
+	const { url, settings, signal, maxBytes } = request;
 	let requestUrl = currentUrl;
 	const redirects = [...redirectsSoFar];
 	const failure = (
@@ -200,22 +197,8 @@ async function fetchOnce(
 	for (let attempt = 0; attempt < 3; attempt++) {
 		try {
 			signal?.throwIfAborted();
-			const headers: RequestHeaders = {
-				accept,
-				"user-agent": settings.userAgent,
-			};
-			const cookie = cookieHeader(cookies, requestUrl);
-			if (cookie) headers.cookie = cookie;
 			const validators = request.conditional?.(requestUrl);
-			if (validators?.etag) headers["if-none-match"] = validators.etag;
-			if (validators?.lastModified)
-				headers["if-modified-since"] = validators.lastModified;
-			const response = await requestPublicHttp(requestUrl, headers, settings, {
-				...(signal ? { signal } : {}),
-				maxBytes,
-				budget,
-			});
-			storeCookies(cookies, requestUrl, response);
+			const response = await send(request, requestUrl, cookies, validators);
 			if (response.status === 304 && validators)
 				return {
 					notModified: true,
@@ -229,63 +212,46 @@ async function fetchOnce(
 					},
 				};
 			const redirect = redirectUrl(response, requestUrl);
+			if (redirect instanceof Error)
+				return failure(
+					requestUrl,
+					response.status,
+					redirect.message,
+					"unsafe_url",
+				);
 			if (redirect) {
-				if (redirect instanceof Error) {
-					return failure(
-						requestUrl,
-						response.status,
-						redirect.message,
-						"unsafe_url",
-					);
-				}
-				if (seenRedirects.has(redirect) || seenRedirects.size >= 8) {
+				if (seenRedirects.has(redirect) || seenRedirects.size >= 8)
 					return failure(
 						requestUrl,
 						response.status,
 						"too many redirects",
 						"http",
 					);
-				}
 				const hop = redirectHop(requestUrl, redirect, "http", response.status);
 				if (hop) redirects.push(hop);
-				if (!(await urlAllowed(redirect, allowUrl, signal))) {
+				if (!(await urlAllowed(redirect, request.allowUrl, signal))) {
 					const [error, kind] = deniedUrl(redirect, signal);
 					return failure(redirect, response.status, error, kind);
 				}
 				seenRedirects.add(redirect);
 				requestUrl = redirect;
+				// A new URL gets its own retries.
 				attempt = -1;
 				continue;
 			}
-			const contentLength = Number(response.headers.get("content-length") ?? 0);
-			if (contentLength > maxBytes) {
+			if (Number(response.headers.get("content-length") ?? 0) > maxBytes)
 				return failure(
 					response.url,
 					response.status,
 					`response exceeds ${maxBytes} bytes`,
 					"too_large",
 				);
-			}
-			if (response.status === 429) {
-				const candidate = retryAtFromHeader(
-					response.headers.get("retry-after"),
-				);
-				if (
-					candidate &&
-					(!retryAt || Date.parse(candidate) > Date.parse(retryAt))
-				) {
-					retryAt = candidate;
-				}
-			}
-			if (
-				shouldRetry(
-					response.status,
-					attempt,
-					response.headers.get("retry-after"),
-				)
-			) {
+			const retryAfter = response.headers.get("retry-after");
+			if (response.status === 429)
+				retryAt = latest(retryAt, retryAtFromHeader(retryAfter));
+			if (shouldRetry(response.status, attempt, retryAfter)) {
 				await awaitWithSignal(
-					Bun.sleep(retryDelayMs(attempt, response.headers.get("retry-after"))),
+					Bun.sleep(retryDelayMs(attempt, retryAfter)),
 					signal,
 				);
 				continue;
@@ -297,50 +263,15 @@ async function fetchOnce(
 					"blocked by client challenge",
 					"blocked",
 				);
-			const fresh = responseValidators(response.headers);
-			const base = {
-				url,
-				finalUrl: artifactFinalUrl(requestUrl, url),
-				status: response.status,
-				contentType: response.headers.get("content-type") ?? "",
-				body: "",
-				redirects,
-				fetchedAt: new Date().toISOString(),
-				...(fresh ? { validators: fresh } : {}),
-			};
-			const success = response.status >= 200 && response.status <= 299;
-			const document = success
-				? documentPayload(response, response.body)
-				: undefined;
-			const decoded = document
-				? ""
-				: decodeResponseBody(response, response.body);
-			const sourceHash = hashContent(document ?? decoded);
-			const full = document
-				? { ...base, body: "", sourceHash, document }
-				: { ...base, body: decoded, sourceHash };
-			let result: FetchResult;
-			if (success) {
-				const ok: FetchSuccess = { ...full, ok: true };
-				result = request.plugins
-					? await applyPlugins(ok, settings, allowUrl)
-					: ok;
-			} else {
-				result = {
-					...full,
-					ok: false,
-					error: `HTTP ${response.status}`,
-					failureKind: failureKind(response.status),
-					...(response.status === 429 && retryAt ? { retryAt } : {}),
-				};
-			}
+			const result = await classify(request, requestUrl, response, redirects);
+			if (!result.ok && response.status === 429 && retryAt)
+				result.retryAt = retryAt;
 			responseHeaders.set(result, response.headers);
 			return result;
 		} catch (error) {
 			if (settings.signal?.aborted) throw settings.signal.reason;
-			if (signal?.aborted) {
+			if (signal?.aborted)
 				return failure(requestUrl, 0, "request timed out", "timeout");
-			}
 			if (shouldRetryThrown(error, attempt)) {
 				await awaitWithSignal(Bun.sleep(retryDelayMs(attempt)), signal);
 				continue;
@@ -354,6 +285,81 @@ async function fetchOnce(
 		}
 	}
 	return fail(url, currentUrl, 0, "fetch failed", "fetch", redirects);
+}
+
+// One HTTP request, with the cookies this fetch collected and, when the
+// URL has them, the validators that make it conditional.
+async function send(
+	request: FetchRequest,
+	requestUrl: string,
+	cookies: Cookie[],
+	validators: Validators | undefined,
+): Promise<HttpResponse> {
+	const cookie = cookieHeader(cookies, requestUrl);
+	const response = await requestPublicHttp(
+		requestUrl,
+		{
+			accept: request.accept,
+			"user-agent": request.settings.userAgent,
+			...(cookie ? { cookie } : {}),
+			...conditionalHeaders(validators),
+		},
+		request.settings,
+		{
+			...(request.signal ? { signal: request.signal } : {}),
+			maxBytes: request.maxBytes,
+			budget: request.budget,
+		},
+	);
+	storeCookies(cookies, requestUrl, response);
+	return response;
+}
+
+// The response as a result: a document's bytes or decoded text, hashed,
+// and for a success, what the plugins make of it.
+async function classify(
+	request: FetchRequest,
+	requestUrl: string,
+	response: HttpResponse,
+	redirects: RedirectHop[],
+): Promise<FetchResult> {
+	const validators = responseValidators(response.headers);
+	const success = response.status >= 200 && response.status <= 299;
+	const document = success
+		? documentPayload(response, response.body)
+		: undefined;
+	const body = document ? "" : decodeResponseBody(response, response.body);
+	const fields = {
+		url: request.url,
+		finalUrl: artifactFinalUrl(requestUrl, request.url),
+		status: response.status,
+		contentType: response.headers.get("content-type") ?? "",
+		body,
+		redirects,
+		fetchedAt: new Date().toISOString(),
+		sourceHash: hashContent(document ?? body),
+		...(document ? { document } : {}),
+		...(validators ? { validators } : {}),
+	};
+	if (!success)
+		return {
+			...fields,
+			ok: false,
+			error: `HTTP ${response.status}`,
+			failureKind: failureKind(response.status),
+		};
+	const ok: FetchSuccess = { ...fields, ok: true };
+	return request.plugins
+		? applyPlugins(ok, request.settings, request.allowUrl)
+		: ok;
+}
+
+// The later of two retry times.
+function latest(current: string | undefined, candidate: string | undefined) {
+	if (!candidate) return current;
+	return !current || Date.parse(candidate) > Date.parse(current)
+		? candidate
+		: current;
 }
 
 // The first plugin that replaces a response wins. A plugin that throws is
@@ -374,25 +380,6 @@ async function applyPlugins(
 		} catch {}
 	}
 	return result;
-}
-
-// Validators go back to the server verbatim, so only short printable ones
-// are kept.
-export function isValidatorValue(value: string) {
-	return (
-		value.length <= 256 &&
-		/^[\x21-\x7e](?:[\x20-\x7e]*[\x21-\x7e])?$/.test(value)
-	);
-}
-
-function responseValidators(headers: HeaderMap): Validators | undefined {
-	const etag = headers.get("etag")?.trim();
-	const lastModified = headers.get("last-modified")?.trim();
-	const validators: Validators = {};
-	if (etag && isValidatorValue(etag)) validators.etag = etag;
-	if (lastModified && isValidatorValue(lastModified))
-		validators.lastModified = lastModified;
-	return validators.etag || validators.lastModified ? validators : undefined;
 }
 
 async function urlAllowed(
@@ -423,43 +410,6 @@ function deniedUrl(url: string, signal?: AbortSignal): [string, FailureKind] {
 		: ["blocked by robots.txt", "blocked"];
 }
 
-function redirectUrl(
-	response: HttpResponse,
-	base: string,
-): string | Error | undefined {
-	if (response.status < 300 || response.status > 399) return undefined;
-	const location = response.headers.get("location");
-	if (!location) return undefined;
-	try {
-		const next = new URL(location, base);
-		if (next.protocol !== "http:" && next.protocol !== "https:") {
-			return new Error("unsafe URL: redirect to unsupported scheme");
-		}
-		next.hash = "";
-		return next.href;
-	} catch {
-		return undefined;
-	}
-}
-
-function redirectHop(
-	from: string,
-	to: string,
-	type: RedirectHop["type"],
-	status?: number,
-): RedirectHop | undefined {
-	const cleanFrom = artifactUrl(from);
-	const cleanTo = artifactUrl(to);
-	if (!cleanFrom || !cleanTo) return undefined;
-	const redirect: RedirectHop = { from: cleanFrom, to: cleanTo, type };
-	if (status) redirect.status = status;
-	return redirect;
-}
-
-function artifactFinalUrl(raw: string, fallback: string) {
-	return artifactUrl(raw) ?? artifactUrl(fallback) ?? fallback;
-}
-
 function fail(
 	url: string,
 	finalUrl: string,
@@ -476,32 +426,4 @@ function fail(
 		kind,
 		redirects,
 	);
-}
-
-function routeFallback(
-	result: FetchResult,
-	currentUrl: string,
-): string | undefined {
-	let url: URL;
-	try {
-		url = new URL(currentUrl);
-	} catch {
-		return undefined;
-	}
-	if (url.pathname.endsWith(".html") && [404, 410].includes(result.status))
-		return withoutExtension(url, ".html");
-	if (!url.pathname.endsWith(".md")) return undefined;
-	if (
-		result.status !== 404 &&
-		result.status !== 410 &&
-		(!result.ok || hasMarkdownBody(result.body))
-	) {
-		return undefined;
-	}
-	return withoutExtension(url, ".md");
-}
-function withoutExtension(url: URL, extension: string) {
-	url.pathname = url.pathname.slice(0, -extension.length);
-	url.hash = "";
-	return url.href;
 }
