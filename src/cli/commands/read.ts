@@ -1,5 +1,6 @@
-import { mkdir, writeFile } from "node:fs/promises";
-import { extname, join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { lstat, mkdir, rename, unlink, writeFile } from "node:fs/promises";
+import { basename, dirname, extname, join } from "node:path";
 import type { ReadFlags } from "../../command/args.ts";
 import { InputError } from "../../core/errors.ts";
 import type { ReadFailure } from "../../core/types.ts";
@@ -79,16 +80,23 @@ export async function runRead(
 	}
 	const single = formats.length === 1 && extname(out) !== "";
 	if (!single) await mkdir(out, { recursive: true });
-	const written: string[] = [];
-	for (const format of formats) {
+	const outputs = formats.flatMap((format) => {
 		const content = render(result, format);
-		if (content === undefined) continue;
+		if (content === undefined) return [];
 		const file = single
 			? out
 			: join(out, `${pageName(result.finalUrl)}${formatExtensions[format]}`);
-		await writeFile(file, content);
-		written.push(file);
-	}
+		return [{ file, content }];
+	});
+	// Every path is checked before any is written.
+	for (const { file } of outputs)
+		if ((await lstat(file).catch(() => undefined))?.isSymbolicLink())
+			throw new InputError(
+				`Refusing to write through the symlink ${file}`,
+				"Pass -o a path that is not a symlink.",
+			);
+	for (const { file, content } of outputs) await replaceFile(file, content);
+	const written = outputs.map(({ file }) => file);
 	succeed(
 		{
 			message: `Wrote ${written.length} file${written.length === 1 ? "" : "s"}.`,
@@ -96,6 +104,19 @@ export async function runRead(
 		},
 		{ url: result.finalUrl, files: written },
 	);
+}
+
+// Writes a file through a temporary one beside it, renamed into place, so
+// a symlink put at the path meanwhile is replaced, never followed.
+async function replaceFile(file: string, content: string | Uint8Array) {
+	const temp = join(dirname(file), `.${basename(file)}.${randomUUID()}.tmp`);
+	await writeFile(temp, content, { flag: "wx" });
+	try {
+		await rename(temp, file);
+	} catch (error) {
+		await unlink(temp).catch(() => undefined);
+		throw error;
+	}
 }
 
 // Output a read cannot produce fails before anything is fetched.

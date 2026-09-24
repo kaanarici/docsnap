@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { readdir, writeFile } from "node:fs/promises";
+import { readdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parseArgs } from "../src/command/args.ts";
 import { documentFixtures } from "./document-binaries.ts";
@@ -315,6 +315,42 @@ test("writes a binary source's own bytes with -f raw, to a file or a pipe", asyn
 		]);
 		expect(code).toBe(0);
 		expect(bytes).toEqual(source);
+	} finally {
+		site.stop();
+	}
+});
+
+test("read -o refuses to write through a symlink", async () => {
+	const site = docsServer((path) =>
+		path === "/docs/guide" ? docsPage("Guide") : undefined,
+	);
+	try {
+		const root = await tempDir("read-symlink");
+		const outside = join(await tempDir("read-symlink-outside"), "notes.md");
+		await writeFile(outside, "keep");
+		const file = join(root, "guide.md");
+		await symlink(outside, file);
+		const single = await runCli(
+			[`${site.origin}/docs/guide`, "-o", file],
+			site.env,
+		);
+		expect(single.exitCode).toBe(2);
+		// The page's source line comes first; the refusal ends stderr.
+		expect(
+			JSON.parse(single.stderr.trim().split("\n").at(-1) ?? ""),
+		).toMatchObject({
+			ok: false,
+			message: `Refusing to write through the symlink ${file}`,
+			error: { code: "INVALID_ARGUMENT" },
+		});
+		// Several formats into a directory: none is written.
+		const several = await runCli(
+			[`${site.origin}/docs/guide`, "-f", "json,markdown", "-o", root],
+			site.env,
+		);
+		expect(several.exitCode).toBe(2);
+		expect(await readdir(root)).toEqual(["guide.md"]);
+		expect(await readFile(outside, "utf8")).toBe("keep");
 	} finally {
 		site.stop();
 	}
