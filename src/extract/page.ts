@@ -16,7 +16,7 @@ import { extractDocument } from "./document.ts";
 import { entryLinks, parseFeed, readFeed } from "./feed.ts";
 import { documentTitle, parseDocument, readHtml, readJsonLd } from "./html.ts";
 import type { OcrOptions } from "./image.ts";
-import { discoverFetchedResources } from "./links.ts";
+import { discoverPageResources, textResources } from "./links.ts";
 import { readNotebook } from "./notebook.ts";
 import {
 	type ExtractedBody,
@@ -143,7 +143,8 @@ function htmlSource({ input, result, options }: TextSource): ParsedSource {
 	return {
 		document,
 		jsonLd,
-		resources: () => discoverFetchedResources(result, document),
+		resources: () =>
+			discoverPageResources(result.body, result.finalUrl, false, document),
 		read: () => readHtml(input, document, jsonLd, options.fragment),
 	};
 }
@@ -153,12 +154,13 @@ function htmlSource({ input, result, options }: TextSource): ParsedSource {
 function feedSource(source: TextSource): ParsedSource {
 	const { input, result, options } = source;
 	const feed = parseFeed(result);
-	// A feed that does not parse as one is still XML or JSON.
+	// A feed that does not parse as one is still XML or JSON, and has no
+	// entries to lead to.
 	if (!feed)
-		return textSource(
-			source,
-			dataPage(/^\s*</.test(result.body) ? "xml" : "json"),
-		);
+		return {
+			resources: () => ({ links: [] }),
+			read: () => dataPage(/^\s*</.test(result.body) ? "xml" : "json")(source),
+		};
 	return {
 		resources: () => ({ links: entryLinks(feed) }),
 		read: () =>
@@ -177,9 +179,11 @@ function feedSource(source: TextSource): ParsedSource {
 type PageReader = (source: TextSource) => PageRecord;
 
 // A source read straight from its text, with no parsed form to share.
+// Discovery reads its text too, never its markup: a Markdown file with
+// inline HTML is still Markdown.
 function textSource(source: TextSource, read: PageReader): ParsedSource {
 	return {
-		resources: () => discoverFetchedResources(source.result),
+		resources: () => textResources(source.result),
 		read: () => read(source),
 	};
 }

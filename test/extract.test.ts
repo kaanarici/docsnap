@@ -380,6 +380,28 @@ test("keeps Defuddle article text when chrome-only recovery is thin", async () =
 	expect(record.markdown).toContain("Hub documentation");
 });
 
+test("discovery reads a page in the format extraction reads it", async () => {
+	// Inline HTML leaves a Markdown file Markdown: its text links count.
+	let found: string[] = [];
+	const record = await extractPage(
+		{
+			source: "seed",
+			result: okFetch(
+				"https://docs.example.com/guide.md",
+				'<p align="center"><a href="https://docs.example.com/">Docs</a></p>\n\n# Guide\n\nInstall it from https://docs.example.com/install first.',
+				{ contentType: "text/markdown" },
+			),
+		},
+		(resources) => {
+			found = resources.links;
+		},
+	);
+	expect(found).toContain("https://docs.example.com/install");
+	expect(record.ok && record.links).toContain(
+		"https://docs.example.com/install",
+	);
+});
+
 test("marks a page when its manifest link graph reaches the bound", async () => {
 	const links = Array.from(
 		{ length: 2_001 },
