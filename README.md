@@ -89,8 +89,8 @@ work wherever the Markdown is read.
 One format prints to stdout, and binary output only to a pipe. `-o` with
 a file name (`learn.png`) writes one format to that file; any other `-o` is
 a directory that gets a file per format, named after the page.
-Screenshots, PDFs, and several formats need `-o`. The path is checked as a
-crawl folder's is (see Safety) before anything is fetched.
+Screenshots, PDFs, and several formats need `-o`. `read` checks the path
+(see Safety) before it fetches anything.
 
 Every heading ends with `{#id}`: the source's own ID when it had one, a slug
 otherwise. `--section <id>` returns one heading and its subsections;
@@ -264,13 +264,13 @@ as such. Its user agent names DocSnap, and `--user-agent` can change it.
 - DocSnap refuses URLs whose query carries a credential, such as a token,
   key, or signature, so a secret never reaches its requests, outputs, or
   archive.
-- `-o` writes only where it points. A relative path must stay inside the
-  current directory, and nothing is written into a directory you do not
-  own, one other users can change, or through a symlink. A folder of output
-  (a crawl, or several formats of one page) is never your home directory or
-  one of its standard folders, the file system root, or a temporary root,
-  though a single file may go straight into your home directory or its
-  folders.
+- `-o` writes only where it points. A relative path must resolve inside
+  the current directory, symlinks followed; DocSnap refuses a directory it
+  does not own or other users can change, and never writes through a
+  symlink at the file's own path. A folder of output (a crawl, or the
+  directory `read -o` writes into) is never your home directory or one of
+  its standard folders, the file system root, or a temporary root, though a
+  single file may go straight into your home directory or its folders.
 - HTML output keeps a page's markup but no scripts, event handlers, frames,
   or forms, and its links point only at web or mail addresses; a policy in
   the file forbids scripts in any browser that opens it.
