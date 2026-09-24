@@ -47,9 +47,21 @@ export type CommitPlan = z.infer<typeof journal>;
 const maxJournalBytes = 2 * maxIndexBytes;
 
 export async function commit(root: string, plan: CommitPlan): Promise<void> {
+	await drain(commitSteps(root, plan));
+}
+
+// The commit one step at a time: the journal, each staged file, each
+// removal, each index, then dropping the journal. A crash can stop it after
+// any step.
+export async function* commitSteps(
+	root: string,
+	plan: CommitPlan,
+): AsyncGenerator<void> {
 	await writeAtomic(journalPath(root), `${JSON.stringify(plan)}\n`);
-	await applyCommit(root, plan);
+	yield;
+	yield* applySteps(root, plan);
 	await unlink(journalPath(root));
+	yield;
 }
 
 // Finishes a commit a crash interrupted, from its journal. A journal that
@@ -75,14 +87,17 @@ export async function replayCommit(root: string): Promise<void> {
 			`${path} is damaged, so the commit it records cannot be finished`,
 			recover,
 		);
-	await applyCommit(root, plan);
+	await drain(applySteps(root, plan));
 	await unlink(path);
 }
 
-// A staged file already moved is gone, a removed file stays removed, and
-// the indexes are rewritten whole. A file that already holds the staged
-// bytes is left alone.
-async function applyCommit(root: string, plan: CommitPlan) {
+// The steps after the journal, each of which can run again: a staged file
+// already moved is gone, a removed file stays removed, and the indexes are
+// rewritten whole. A file that already holds the staged bytes is left alone.
+async function* applySteps(
+	root: string,
+	plan: CommitPlan,
+): AsyncGenerator<void> {
 	const staging = stagingDir(root);
 	const directories = new Set<string>([root]);
 	for (const [name, file] of plan.files) {
@@ -90,21 +105,33 @@ async function applyCommit(root: string, plan: CommitPlan) {
 		const target = resolveSafeRelativePath(root, file);
 		if (!from || !target)
 			throw new Error(`Refusing to write outside the folder: ${file}`);
-		if (!(await exists(from))) continue;
-		await ensureDirectory(root, dirname(target), directories);
-		if (await sameContent(from, target, file)) await unlink(from);
-		else await rename(from, target);
+		if (await exists(from)) {
+			await ensureDirectory(root, dirname(target), directories);
+			if (await sameContent(from, target, file)) await unlink(from);
+			else await rename(from, target);
+		}
+		yield;
 	}
-	for (const file of plan.removals) await removeOwned(root, file);
+	for (const file of plan.removals) {
+		await removeOwned(root, file);
+		yield;
+	}
 	await writeIfChanged(
 		join(root, folderIndexName),
 		`${JSON.stringify(plan.index, null, 2)}\n`,
 	);
-	if (plan.cache)
+	yield;
+	if (plan.cache) {
 		await writeIfChanged(
 			join(root, cacheIndexFile),
 			`${JSON.stringify(plan.cache)}\n`,
 		);
+		yield;
+	}
+}
+
+async function drain(steps: AsyncIterable<void>) {
+	for await (const _ of steps);
 }
 
 // An index that cannot be read back is replaced, never followed.

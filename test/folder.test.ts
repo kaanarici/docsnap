@@ -20,6 +20,7 @@ import {
 } from "../src/core/fs-safety.ts";
 import { shortHash } from "../src/core/hash.ts";
 import type { ReadResult } from "../src/core/types.ts";
+import { type CommitPlan, commitSteps } from "../src/write/commit.ts";
 import { type FolderOptions, writeFolder } from "../src/write/folder.ts";
 import { folderIndexName, readFolderIndex } from "../src/write/layout.ts";
 import { streamOf, tempDir, testPage } from "./fixtures.ts";
@@ -57,6 +58,14 @@ async function files(dir: string) {
 		.filter((entry) => !entry.isDirectory())
 		.map((entry) => relative(dir, join(entry.parentPath, entry.name)))
 		.sort();
+}
+
+// Every file under the folder, by its relative path, with its text.
+async function contents(dir: string) {
+	const texts: Record<string, string> = {};
+	for (const file of await files(dir))
+		texts[file] = await readFile(join(dir, file), "utf8");
+	return texts;
 }
 
 // Each page's path in the folder's index, by its URL.
@@ -559,6 +568,89 @@ describe("folder commits", () => {
 		expect(
 			(await readFolderIndex(dir))?.pages.map((entry) => entry.path),
 		).toEqual(["guide", "new"]);
+	});
+
+	test("a commit stopped after any of its steps ends as if it had not stopped", async () => {
+		// The folder a first run leaves, with a second run's commit staged: a
+		// changed page, an unchanged one, a new one in a new directory, a
+		// removed one, and a page cache.
+		async function staged(label: string) {
+			const dir = await folderDir(label);
+			await write(dir, [page("guide"), page("same"), page("old/deep/page")]);
+			const before = await contents(dir);
+			const staging = join(dir, ".docsnap", "staging");
+			await mkdir(join(staging, "pages"), { recursive: true });
+			await mkdir(join(staging, ".docsnap", "cache"), { recursive: true });
+			await writeFile(join(staging, "pages", "0.md"), "changed guide");
+			await writeFile(join(staging, "pages", "1.md"), before["same.md"]!);
+			await writeFile(join(staging, "pages", "2.md"), "new page");
+			const record = ".docsnap/cache/0123456789abcdef.json.gz";
+			await writeFile(join(staging, record), "record");
+			const index = (await readFolderIndex(dir))!;
+			const entry = (path: string) =>
+				index.pages.find((each) => each.path === path)!;
+			const plan: CommitPlan = {
+				index: {
+					...index,
+					pages: [
+						{ ...entry("guide"), contentHash: "changed" },
+						{
+							path: "new/page",
+							url: `${seedUrl}new/page`,
+							contentHash: "new",
+							files: ["new/page.md"],
+						},
+						entry("same"),
+					],
+				},
+				files: [
+					["pages/0.md", "guide.md"],
+					["pages/1.md", "same.md"],
+					["pages/2.md", "new/page.md"],
+					[record, record],
+				],
+				removals: ["old/deep/page.md"],
+				cache: {
+					docsnap: 1,
+					extraction: "test",
+					pages: {
+						[`${seedUrl}guide`]: {
+							page: `${seedUrl}guide`,
+							file: "0123456789abcdef.json.gz",
+							sourceHash: "source",
+							contentType: "text/html",
+						},
+					},
+				},
+			};
+			return { dir, plan, before };
+		}
+		const whole = await staged("folder-commit-whole");
+		let steps = 0;
+		for await (const _ of commitSteps(whole.dir, whole.plan)) steps++;
+		await write(whole.dir, []);
+		const after = await contents(whole.dir);
+		expect(Object.keys(after)).toEqual(
+			sorted(
+				".docsnap/cache.json",
+				".docsnap/cache/0123456789abcdef.json.gz",
+				folderIndexName,
+				"guide.md",
+				"new/page.md",
+				"same.md",
+			),
+		);
+		for (let k = 0; k <= steps; k++) {
+			const { dir, plan, before } = await staged("folder-commit-steps");
+			const commit = commitSteps(dir, plan);
+			for (let taken = 0; taken < k; taken++) await commit.next();
+			// The next run finishes the commit from its journal, if it has one.
+			await write(dir, []);
+			expect({ k, folder: await contents(dir) }).toEqual({
+				k,
+				folder: k === 0 ? before : after,
+			});
+		}
 	});
 
 	test("a journal that cannot be read stops the next run, which keeps what was staged", async () => {
