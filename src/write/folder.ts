@@ -20,6 +20,7 @@ import {
 import { shortHash } from "../core/hash.ts";
 import { acquireLock } from "../core/lock.ts";
 import type { Page, ReadResult } from "../core/types.ts";
+import type { CrawlRun } from "../crawl/crawl.ts";
 import { type FolderCache, openFolderCache } from "./cache.ts";
 import { commit, replayCommit } from "./commit.ts";
 import { type Format, formatExtensions, formatPage } from "./formats.ts";
@@ -61,11 +62,11 @@ export type FolderSummary = {
 	complete: boolean;
 };
 
-// A crawl can revalidate the pages the folder holds instead of reading
-// them again.
-type PageSource = AsyncIterable<ReadResult> & {
-	useCache?(open: OpenPageCache): void;
-};
+// The pages to write. The folder asks for them once, when it is ready for
+// them, and hands over its cache for as long as they are read: a crawl
+// given it asks each page's server whether the page changed since the last
+// run, and reuses what did not. Any other stream of pages can ignore it.
+export type FolderPages = (cache: OpenPageCache) => AsyncIterable<ReadResult>;
 
 // Writes pages into a folder: one file per page and format, and
 // docsnap.json, which lists every page and the files it owns. Pages are
@@ -75,12 +76,10 @@ type PageSource = AsyncIterable<ReadResult> & {
 // content changed. Links between pages in the folder point at each other's
 // Markdown files. The folder must be empty or one DocSnap wrote for the same
 // site and scope, and files DocSnap did not write are never touched. A run
-// that reads nothing leaves the folder as it was. A crawl written into the
-// folder asks each page's server whether it changed since the last run, and
-// reuses what did not.
+// that reads nothing leaves the folder as it was.
 export async function writeFolder(
 	dir: string,
-	pages: PageSource,
+	pages: FolderPages,
 	options: FolderOptions,
 ): Promise<FolderSummary> {
 	const root = resolve(dir);
@@ -102,6 +101,23 @@ export async function writeFolder(
 		await rmdir(state).catch(() => undefined);
 		if (created) await rmdir(root).catch(() => undefined);
 	}
+}
+
+// Writes a crawl into a folder, as docsnap crawl -o does: the folder holds
+// the site and scope the crawl's discovery found, the crawl reads with the
+// folder's cache, and the crawl's summary says whether it was complete.
+export async function writeCrawl(
+	dir: string,
+	run: CrawlRun,
+	options: Pick<FolderOptions, "formats"> = {},
+): Promise<FolderSummary> {
+	const { seed, scope } = await run.discovery;
+	return writeFolder(dir, (cache) => run.pages({ cache }), {
+		...options,
+		seedUrl: seed,
+		scope,
+		complete: async () => (await run.summary).complete,
+	});
 }
 
 // The folder must be one DocSnap may write: inside the current directory
@@ -155,17 +171,20 @@ function checkSite(dir: string, index: FolderIndex, options: FolderOptions) {
 async function writePages(
 	root: string,
 	previous: FolderIndex | undefined,
-	pages: PageSource,
+	pages: FolderPages,
 	options: FolderOptions,
 ): Promise<FolderSummary> {
 	const staging = stagingDir(root);
 	await mkdir(staging, { recursive: true });
 	let cache: FolderCache | undefined;
-	pages.useCache?.(async (extraction) => {
-		cache = await openFolderCache(root, staging, extraction);
-		return cache;
-	});
-	const { arrived, failure } = await stagePages(pages, staging, options);
+	const { arrived, failure } = await stagePages(
+		pages(async (extraction) => {
+			cache = await openFolderCache(root, staging, extraction);
+			return cache;
+		}),
+		staging,
+		options,
+	);
 	if (arrived.size === 0) {
 		// Nothing to commit: every earlier page stays as it was.
 		if (failure) throw failure.error;

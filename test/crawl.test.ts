@@ -1,11 +1,11 @@
 import { describe, expect, onTestFinished, test } from "bun:test";
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
-import type { ReadResult } from "../src/core/types.ts";
+import type { Plugin, PluginPage, ReadResult } from "../src/core/types.ts";
 import { type CrawlRun, crawl } from "../src/crawl/crawl.ts";
 import { map } from "../src/index.ts";
 import type { CrawlOptions } from "../src/settings.ts";
-import { type FolderSummary, writeFolder } from "../src/write/folder.ts";
+import { type FolderSummary, writeCrawl } from "../src/write/folder.ts";
 import { documentFixtures } from "./document-binaries.ts";
 import {
 	collect,
@@ -35,13 +35,7 @@ async function crawlInto(
 	options: CrawlOptions = {},
 ): Promise<{ run: CrawlRun; folder: FolderSummary }> {
 	const run = crawl(url, { render: "never", ...options });
-	const { seed, scope } = await run.discovery;
-	const folder = await writeFolder(dir, run, {
-		seedUrl: seed,
-		scope,
-		complete: async () => (await run.summary).complete,
-	});
-	return { run, folder };
+	return { run, folder: await writeCrawl(dir, run) };
 }
 
 describe("crawl", () => {
@@ -408,6 +402,31 @@ describe("crawl", () => {
 		}
 	});
 
+	test("a page that fails to extract still leads the crawl to its links", async () => {
+		const { origin } = serve((path) => {
+			if (path === "/robots.txt") return robotsOpen();
+			if (path === "/docs/") return docPage("Docs", linksTo("/docs/hub"));
+			if (path === "/docs/hub") return docPage("Hub", linksTo("/docs/a"));
+			if (path === "/docs/a") return docPage("A");
+			return undefined;
+		});
+		// A plugin page without Markdown breaks the hub's extraction after
+		// discovery has read the hub.
+		const broken: Plugin = {
+			name: "broken",
+			extract: async ({ result }) =>
+				result.finalUrl.endsWith("/hub") ? ({} as PluginPage) : undefined,
+		};
+		const { pages, summary } = await crawled(`${origin}/docs/`, {
+			plugins: [broken],
+		});
+		expect(
+			pages.find((page) => page.url === `${origin}/docs/hub`),
+		).toMatchObject({ ok: false, failureKind: "extract" });
+		expect(paths(pages)).toEqual(["/docs/", "/docs/a", "/docs/hub"]);
+		expect(summary).toMatchObject({ pages: 2, failed: 1 });
+	});
+
 	test("robots.txt gates the pages a crawl discovers, never the seed", async () => {
 		let childHits = 0;
 		const { origin } = serve((path) => {
@@ -527,6 +546,33 @@ describe("crawl", () => {
 		).rejects.toThrow("cancelled");
 		expect(await outcome(cancelled.summary)).toBe("Error: cancelled");
 	});
+
+	test("a crawl reads its pages once", async () => {
+		const { origin, requests } = serve((path) => {
+			if (path === "/robots.txt") return robotsOpen();
+			if (path === "/docs/") return docPage("Docs", linksTo("/docs/a"));
+			if (path === "/docs/a") return docPage("A");
+			return undefined;
+		});
+		const run = crawl(`${origin}/docs/`, { render: "never" });
+		expect(await collect(run)).toHaveLength(2);
+		const read = requests.length;
+		// Reading again, with a cache or without, is refused rather than run
+		// on what the first reading left.
+		let opened = false;
+		expect(() =>
+			run.pages({
+				cache: async () => {
+					opened = true;
+					throw new Error("a second reading opened its cache");
+				},
+			}),
+		).toThrow("A crawl reads its pages once");
+		await expect(collect(run)).rejects.toThrow("A crawl reads its pages once");
+		expect(opened).toBe(false);
+		expect(requests).toHaveLength(read);
+		expect(await run.summary).toMatchObject({ pages: 2, complete: true });
+	});
 });
 
 describe("crawling into a folder", () => {
@@ -615,5 +661,58 @@ describe("crawling into a folder", () => {
 		down = true;
 		const { folder } = await crawlInto(dir, `${origin}/docs/`);
 		expect(folder).toMatchObject({ pages: 0, removed: [], kept: 2 });
+	});
+
+	test("a cancelled crawl commits the pages it read and removes none", async () => {
+		const controller = new AbortController();
+		let revised = false;
+		const { origin } = serve((path) => {
+			if (path === "/robots.txt") return robotsOpen();
+			if (path === "/docs/")
+				return docPage("Docs", linksTo("/docs/a", "/docs/b"));
+			if (path === "/docs/a") return docPage(revised ? "A, revised" : "A");
+			if (path === "/docs/b") {
+				// Cancelled while b is read: a is read, and b never is.
+				if (revised) controller.abort(new Error("cancelled"));
+				return docPage(revised ? "B, revised" : "B");
+			}
+			return undefined;
+		});
+		const dir = join(await tempDir("crawl-cancelled"), "folder");
+		await crawlInto(dir, `${origin}/docs/`);
+		revised = true;
+		const run = crawl(`${origin}/docs/`, {
+			render: "never",
+			concurrency: 1,
+			signal: controller.signal,
+		});
+		await expect(writeCrawl(dir, run)).rejects.toThrow("cancelled");
+		await expect(run.summary).rejects.toThrow("cancelled");
+		expect(await readFile(join(dir, "a.md"), "utf8")).toContain("A, revised");
+		// The page the crawl never reached stays as the last run wrote it.
+		expect(await readFile(join(dir, "b.md"), "utf8")).not.toContain("revised");
+		const index = JSON.parse(await readFile(join(dir, "docsnap.json"), "utf8"));
+		expect(index.pages.map((entry: { path: string }) => entry.path)).toEqual([
+			"a",
+			"b",
+			"index",
+		]);
+	});
+
+	test("a crawl already read writes nothing, and leaves the folder free", async () => {
+		const { origin } = serve((path) => {
+			if (path === "/robots.txt") return robotsOpen();
+			if (path === "/docs/") return docPage("Docs");
+			return undefined;
+		});
+		const dir = join(await tempDir("crawl-read-twice"), "folder");
+		const run = crawl(`${origin}/docs/`, { render: "never" });
+		await collect(run);
+		await expect(writeCrawl(dir, run)).rejects.toThrow(
+			"A crawl reads its pages once",
+		);
+		expect(await stat(dir).catch(() => undefined)).toBeUndefined();
+		const { folder } = await crawlInto(dir, `${origin}/docs/`);
+		expect(folder).toMatchObject({ pages: 1, added: ["index"] });
 	});
 });

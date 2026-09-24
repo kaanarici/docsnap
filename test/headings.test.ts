@@ -142,7 +142,7 @@ test("writes source ids from structured and article extraction", async () => {
 		"Container datatypes offer alternatives to the general purpose built-in containers. ".repeat(
 			6,
 		);
-	const docs = await extractPage({
+	const { record: docs } = await extractPage({
 		source: "seed",
 		wasSeed: true,
 		result: okFetch(
@@ -161,7 +161,7 @@ test("writes source ids from structured and article extraction", async () => {
 	);
 	expect(docs.markdown).toContain("[ChainMap](#collections.ChainMap)");
 
-	const article = await extractPage({
+	const { record: article } = await extractPage({
 		source: "seed",
 		wasSeed: true,
 		result: okFetch(
@@ -175,7 +175,7 @@ test("writes source ids from structured and article extraction", async () => {
 });
 
 test("keeps empty label anchors so cross-references resolve", async () => {
-	const record = await extractPage({
+	const { record } = await extractPage({
 		source: "seed",
 		wasSeed: true,
 		result: okFetch(
@@ -224,12 +224,12 @@ test("fragment links between crawled pages name ids the written target keeps", a
 	const { seed, scope } = await run.discovery;
 	const folder = await writeFolder(
 		outDir,
-		(async function* () {
-			for await (const page of run) {
+		async function* (cache) {
+			for await (const page of run.pages({ cache })) {
 				if (page.ok) pages.push(page);
 				yield page;
 			}
-		})(),
+		},
 		{
 			seedUrl: seed,
 			scope,
@@ -256,8 +256,8 @@ test("fragment links between crawled pages name ids the written target keeps", a
 
 test("drops permalink glyphs but keeps the ids they name", async () => {
 	const prose = "The file system module reads and writes files. ".repeat(6);
-	const page = (fragment?: string) =>
-		extractPage(
+	const page = async (fragment?: string) => {
+		const { record } = await extractPage(
 			{
 				source: "seed",
 				wasSeed: true,
@@ -266,9 +266,10 @@ test("drops permalink glyphs but keeps the ids they name", async () => {
 					`<html><head><meta name="generator" content="Sphinx 7.0"></head><body><main><div id="s-overview"><span id="overview"></span><h2>Overview<a class="headerlink" href="#overview">¶</a></h2><p>${prose}</p></div><h2>File system<span><a id="legacy"></a></span><a class="mark" id="file-system" href="#file-system">#</a></h2><p>${prose}</p><dl><dt id="opt-temp"><code>TEMPORARY</code> <a href="#opt-temp">#</a></dt><dd>Creates a temporary table.</dd></dl><p>Returns <a href="#vec">Vec&lt;T&gt;</a> -&gt; a list, never &lt;script&gt;.</p></main></body></html>`,
 				),
 			},
-			undefined,
 			fragment === undefined ? undefined : { fragment },
 		);
+		return record;
+	};
 	const record = await page();
 	if (!record.ok) throw new Error(record.error);
 	expect(record.markdown).toContain("## File system {#file-system}");

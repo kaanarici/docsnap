@@ -184,12 +184,12 @@ test("crawls a document URL into a folder like any other page", async () => {
 	const dir = join(await tempDir("document"), "folder");
 	const folder = await writeFolder(
 		dir,
-		(async function* () {
-			for await (const page of run) {
+		async function* (cache) {
+			for await (const page of run.pages({ cache })) {
 				pages.push(page);
 				yield page;
 			}
-		})(),
+		},
 		{
 			seedUrl: seed,
 			scope,

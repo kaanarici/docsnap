@@ -10,7 +10,7 @@ import {
 	type Plugin,
 	parseHTML,
 	read,
-	writeFolder,
+	writeCrawl,
 } from "../src/index.ts";
 import { allowTestOrigin, tempDir } from "./fixtures.ts";
 
@@ -64,16 +64,7 @@ test("reads, maps, crawls, and writes folders in-process with typed results", as
 	});
 
 	const run = crawl(`${origin}/docs/`, quiet);
-	const { seed, scope } = await run.discovery;
-	const folder = await writeFolder(
-		join(await tempDir("library"), "docs"),
-		run,
-		{
-			seedUrl: seed,
-			scope,
-			complete: async () => (await run.summary).complete,
-		},
-	);
+	const folder = await writeCrawl(join(await tempDir("library"), "docs"), run);
 	expect(folder).toMatchObject({ pages: 2, complete: true });
 	expect(await run.summary).toMatchObject({ pages: 2, failed: 0 });
 });

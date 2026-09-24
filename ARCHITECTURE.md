@@ -56,8 +56,10 @@ A record is `PageSuccess | PageFailure`, told apart by `ok`. A failure has a
 
 ## Crawling
 
-`crawl/crawl.ts` returns a `CrawlRun`: an async iterable of pages and a
-`summary` promise.
+`crawl/crawl.ts` returns a `CrawlRun`: its pages, read once, by iterating
+the run or through `pages({ cache })`, and a `summary` promise that settles
+when they end. Discovery starts at once, so a caller can place its output
+by the seed and scope before any page is read.
 
 - **Discovery** (`discover/`) starts from the seed, then adds llms.txt
   entries, sitemaps, and the links of every page read. Everything must be in
@@ -71,8 +73,13 @@ A record is `PageSuccess | PageFailure`, told apart by `ok`. A failure has a
 
 ## Writing a folder
 
-`write/folder.ts` writes any stream of pages. Nothing in the folder changes
-until the crawl ends:
+`write/folder.ts` writes any stream of pages. It asks for the pages only
+once it holds the folder's lock, has finished any commit a crash
+interrupted, and has checked that the folder holds this site and scope, and
+it hands over the folder's cache with the request. `writeCrawl`, which the
+CLI and the archive use, wires a crawl to it: the seed and scope discovery
+found, the crawl read with that cache, and completeness from its summary.
+Nothing in the folder changes until the crawl ends:
 
 - Each page's files are staged in `.docsnap/staging` as the page arrives.
 - When the stream ends, `settlePaths` gives each page its path. A URL keeps

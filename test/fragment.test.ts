@@ -6,15 +6,15 @@ import { read } from "../src/read/read.ts";
 import { allowTestOrigin, okFetch } from "./fixtures.ts";
 
 const url = "https://example.com/reference";
-function extract(body: string, fragment: string) {
-	return extractPage(
+async function extract(body: string, fragment: string) {
+	const { record } = await extractPage(
 		{
 			source: "seed",
 			result: okFetch(url, `<html><body>${body}</body></html>`),
 		},
-		undefined,
 		{ fragment },
 	);
+	return record;
 }
 
 test("source definition includes every description and nested option, but no next entry", async () => {

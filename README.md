@@ -197,8 +197,26 @@ console.log(await run.summary);
 ```
 
 `read`, `crawl`, `map`, and `archive` run in-process and take the CLI's
-options; `writeFolder` writes any stream of pages as a crawl folder. Invalid
-options throw `InputError`.
+options. Invalid options throw `InputError`. A crawl reads its pages once,
+whether you iterate the run or what `run.pages()` returns.
+
+`writeCrawl` writes a crawl into a folder, as `docsnap crawl -o` does: the
+folder hands the crawl its cache, so a rerun asks each page's server whether
+the page changed and reuses what did not.
+
+```ts
+import { crawl, writeCrawl } from "docsnap";
+
+const run = crawl("https://bun.sh/docs");
+const folder = await writeCrawl("bun-docs", run);
+console.log(folder.added, (await run.summary).complete);
+```
+
+`writeFolder` writes any stream of pages as a crawl folder. It asks for the
+pages once it has locked and checked the folder, and hands over the cache
+that `run.pages({ cache })` reads with; `writeCrawl` is `writeFolder` wired
+to a crawl.
+
 `fetchUrl` is a raw fetch with every network check below, and `parseHTML`
 is linkedom's, for scrapers that want the bytes or a DOM.
 
