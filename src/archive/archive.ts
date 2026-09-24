@@ -93,7 +93,15 @@ export async function archive(
 		const summary = await run.summary;
 		const path = relative(repo, dir);
 		// A run that read nothing wrote nothing, and has nothing to commit.
-		if (summary.pages > 0) await git(repo, ["add", "-A", "--", path]);
+		// A .gitignore DocSnap created goes in with the first pages; one the
+		// repository already tracks is its owner's to commit.
+		const ignore = (
+			await git(repo, ["ls-files", "--", ".gitignore"])
+		).stdout.trim()
+			? []
+			: [".gitignore"];
+		if (summary.pages > 0)
+			await git(repo, ["add", "-A", "--", path, ...ignore]);
 		const status = await git(repo, [
 			"diff",
 			"--cached",
@@ -115,6 +123,7 @@ export async function archive(
 				commitMessage(seed, changes, summary),
 				"--",
 				path,
+				...ignore,
 			]);
 			commit = (await git(repo, ["rev-parse", "HEAD"])).stdout.trim();
 		}

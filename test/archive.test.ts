@@ -77,10 +77,11 @@ describe("archive", () => {
 		expect(await readFile(join(first.dir, "a.md"), "utf8")).toContain(
 			"Alpha is documented here",
 		);
-		// Run state stays out of the history.
+		// Run state stays out of the history, and the repository is clean.
 		expect(await readFile(join(repoDir, ".gitignore"), "utf8")).toBe(
 			".docsnap/\n",
 		);
+		expect((await git(repoDir, ["status", "--short"])).stdout).toBe("");
 
 		const second = await archive(`${origin}/docs/`, {
 			...options,
