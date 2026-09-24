@@ -4,11 +4,8 @@ import type {
 	PageRecord,
 	Settings,
 } from "../core/types.ts";
-import type {
-	CaptureRequest,
-	ChromiumRenderer,
-	ChromiumRenderResult,
-} from "./chromium.ts";
+import type { ChromiumRenderer, ChromiumRenderResult } from "./chromium.ts";
+import type { CaptureRequest } from "./snapshot.ts";
 
 export const maxConsecutiveRenderMisses = 3;
 // A screenshot or PDF render loads images and fonts, scrolls the whole page,

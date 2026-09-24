@@ -2,12 +2,11 @@ import { expect, test } from "bun:test";
 import type { JsonObject } from "../src/core/json.ts";
 import type { Settings } from "../src/core/types.ts";
 import { inspect, toPage } from "../src/read/read.ts";
-import { ChromiumRenderer } from "../src/render/chromium.ts";
 import {
 	closeChromeSession,
 	createChromeSession,
 } from "../src/render/session.ts";
-import { FakeView, rendering } from "./fake-view.ts";
+import { FakeView, fakeRenderer, rendering } from "./fake-view.ts";
 import { okFetch } from "./fixtures.ts";
 
 const url = "https://docs.example.com/guide";
@@ -26,7 +25,7 @@ const tallPage: Record<string, JsonObject> = {
 
 test("screenshots the whole page at the viewport width, clipped past the cap", async () => {
 	const view = new FakeView(url, tallPage);
-	const renderer = new ChromiumRenderer(view, rendering());
+	const renderer = fakeRenderer(view, rendering());
 	try {
 		const result = await renderer.renderPage(okFetch(url, html), {
 			explicitSeed: true,
@@ -54,7 +53,7 @@ test("screenshots the whole page at the viewport width, clipped past the cap", a
 
 test("prints a tagged PDF with an outline and backgrounds", async () => {
 	const view = new FakeView(url, tallPage);
-	const renderer = new ChromiumRenderer(view, rendering());
+	const renderer = fakeRenderer(view, rendering());
 	try {
 		const result = await renderer.renderPage(okFetch(url, html), {
 			explicitSeed: true,
@@ -81,7 +80,7 @@ test("prints a tagged PDF with an outline and backgrounds", async () => {
 test("a read renders a readable page for its captures and keeps them", async () => {
 	const settings: Settings = { ...rendering(), render: "auto" };
 	const chrome = createChromeSession(10_000);
-	chrome.browser = new ChromiumRenderer(new FakeView(url, tallPage), settings);
+	chrome.browser = fakeRenderer(new FakeView(url, tallPage), settings);
 	try {
 		const inspection = await inspect(
 			{ url, source: "seed", wasSeed: true, fetched: okFetch(url, html) },
@@ -105,7 +104,7 @@ test("a screenshot is a request for Chrome, whatever the render mode", async () 
 	// Reading never goes through Chrome here; the capture still does.
 	const settings: Settings = { ...rendering(), render: "never" };
 	const chrome = createChromeSession(10_000);
-	chrome.browser = new ChromiumRenderer(new FakeView(url, tallPage), settings);
+	chrome.browser = fakeRenderer(new FakeView(url, tallPage), settings);
 	try {
 		const inspection = await inspect(
 			{ url, source: "seed", wasSeed: true, fetched: okFetch(url, html) },

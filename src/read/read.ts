@@ -26,7 +26,6 @@ import {
 	pluginContext,
 } from "../fetch/fetcher.ts";
 import { failed, filteredNonPageResult } from "../fetch/result.ts";
-import type { CaptureRequest, RenderCapture } from "../render/chromium.ts";
 import {
 	type ChromeSession,
 	chromeStopped,
@@ -37,6 +36,7 @@ import {
 	renderChromePage,
 	skipChrome,
 } from "../render/session.ts";
+import type { CaptureRequest, RenderCapture } from "../render/snapshot.ts";
 import { type FetchOptions, publicUrl, resolveSettings } from "../settings.ts";
 
 export type ReadOptions = FetchOptions & {

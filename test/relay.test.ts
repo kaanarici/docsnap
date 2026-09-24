@@ -1,7 +1,6 @@
 import { expect, onTestFinished, test } from "bun:test";
 import { fetchText } from "../src/fetch/fetcher.ts";
-import { ChromiumRenderer } from "../src/render/chromium.ts";
-import { type Call, FakeView, rendering } from "./fake-view.ts";
+import { type Call, FakeView, fakeRenderer, rendering } from "./fake-view.ts";
 import { allowTestOrigin, okFetch } from "./fixtures.ts";
 
 // Chrome has no network of its own: every request it makes pauses for
@@ -59,7 +58,7 @@ const base64 = (text: string) => Buffer.from(text).toString("base64");
 
 test("refuses Chrome's requests outside a render", async () => {
 	const view = new FakeView();
-	const renderer = new ChromiumRenderer(view, rendering());
+	const renderer = fakeRenderer(view, rendering());
 	try {
 		expect(
 			await view.pause({ url: "https://docs.example.com/app.js" }),
@@ -73,7 +72,7 @@ test("relays a page's requests without its credentials or hop-by-hop headers", a
 	const { origin, requests } = site();
 	const settings = rendering();
 	const view = new FakeView(`${origin}/guide`);
-	const renderer = new ChromiumRenderer(view, settings);
+	const renderer = fakeRenderer(view, settings);
 	let answer: Call | undefined;
 	view.loading = async () => {
 		answer = await view.pause({
@@ -130,7 +129,7 @@ test("relays a page's requests without its credentials or hop-by-hop headers", a
 test("refuses what a render may not fetch", async () => {
 	const { origin, requests } = site();
 	const view = new FakeView(`${origin}/guide`);
-	const renderer = new ChromiumRenderer(view, rendering());
+	const renderer = fakeRenderer(view, rendering());
 	let answers: Call[] = [];
 	view.loading = async () => {
 		answers = await Promise.all([
@@ -166,7 +165,7 @@ test("refuses what a render may not fetch", async () => {
 test("relays a worker's script, which Chrome announced as a script", async () => {
 	const { origin } = site();
 	const view = new FakeView(`${origin}/guide`);
-	const renderer = new ChromiumRenderer(view, rendering());
+	const renderer = fakeRenderer(view, rendering());
 	let answer: Call | undefined;
 	view.loading = async () => {
 		view.emit("Network.requestWillBeSent", {
@@ -197,7 +196,7 @@ test("answers Chrome's first document request with the fetched shell", async () 
 	const settings = rendering();
 	const shell = await fetchText(`${origin}/guide`, settings);
 	const view = new FakeView(`${origin}/guide`);
-	const renderer = new ChromiumRenderer(view, settings);
+	const renderer = fakeRenderer(view, settings);
 	let answer: Call | undefined;
 	view.loading = async (url) => {
 		answer = await view.pause({ url, resourceType: "Document" });
@@ -230,7 +229,7 @@ test("answers Chrome's first document request with the fetched shell", async () 
 test("refuses requests past a render's budget and says it was cut short", async () => {
 	const { origin, requests } = site();
 	const view = new FakeView(`${origin}/guide`);
-	const renderer = new ChromiumRenderer(view, rendering());
+	const renderer = fakeRenderer(view, rendering());
 	let last: Call | undefined;
 	view.loading = async () => {
 		// A text render may see 256 requests.

@@ -1,5 +1,8 @@
 import type { JsonObject } from "../src/core/json.ts";
-import type { BrowserView } from "../src/render/chromium.ts";
+import type { Settings } from "../src/core/types.ts";
+import type { BrowserView } from "../src/render/browser.ts";
+import { createChromiumRenderer } from "../src/render/chromium.ts";
+import type { Clock } from "../src/render/run.ts";
 import { testSettings } from "./fixtures.ts";
 
 export type Call = {
@@ -7,9 +10,25 @@ export type Call = {
 	params: JsonObject;
 };
 
-// A render settles, scrolls, and waits for a quiet network: about a second
-// even against a fake view.
+// Settings whose timeout leaves a render its whole settle budget.
 export const rendering = () => testSettings({ timeoutMs: 5_000 });
+
+// Time that passes only when the renderer waits, so a render's settle
+// checks and quiet windows take no wall-clock time.
+export function virtualClock(): Clock {
+	let now = 0;
+	return {
+		now: () => now,
+		sleep: (ms) => {
+			now += ms;
+			return new Promise((resolve) => setImmediate(() => resolve()));
+		},
+	};
+}
+
+// A renderer over a fake view, on virtual time.
+export const fakeRenderer = (view: BrowserView, settings: Settings) =>
+	createChromiumRenderer(view, settings, { clock: virtualClock() });
 
 // A request as Chrome's Fetch domain pauses it.
 export type PausedRequest = {
@@ -31,7 +50,7 @@ export class FakeView implements BrowserView {
 	loading?: (url: string) => Promise<void>;
 	private readonly listeners = new Map<
 		string,
-		Array<(event: { data: JsonObject }) => void>
+		Array<(event: { data: unknown }) => void>
 	>();
 	private readonly answers = new Map<string, (call: Call) => void>();
 	private paused = 0;
@@ -54,7 +73,7 @@ export class FakeView implements BrowserView {
 		this.calls.push({ method: "evaluate", params: { expression } });
 		if (!this.renderedUrl) throw new Error("render unavailable");
 		if (expression.includes("pendingFrames"))
-			return [true, 120, 1, false, 1, 0];
+			return [true, 120, 1, false, 1, 0, 0];
 		const body = `<html><body><main>${"Rendered docs ".repeat(10)}</main></body></html>`;
 		return [body, this.renderedUrl, body.length, ""];
 	}
@@ -68,7 +87,7 @@ export class FakeView implements BrowserView {
 
 	addEventListener(
 		type: `${string}.${string}`,
-		listener: (event: { data: JsonObject }) => void,
+		listener: (event: { data: unknown }) => void,
 	) {
 		this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]);
 	}
