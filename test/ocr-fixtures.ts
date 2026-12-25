@@ -6,28 +6,31 @@ ObjC.import("AppKit");
 ObjC.import("Quartz");
 function picture(text) {
 	const width = 1200, height = 420;
-	const image = $.NSImage.alloc.initWithSize($.NSMakeSize(width, height));
-	image.lockFocus;
+	// Two pixels a point on every Mac, whatever its screen.
+	const bitmap = $.NSBitmapImageRep.alloc.initWithBitmapDataPlanesPixelsWidePixelsHighBitsPerSampleSamplesPerPixelHasAlphaIsPlanarColorSpaceNameBytesPerRowBitsPerPixel(
+		null, width * 2, height * 2, 8, 4, true, false, $.NSDeviceRGBColorSpace, 0, 0);
+	bitmap.size = $.NSMakeSize(width, height);
+	$.NSGraphicsContext.setCurrentContext($.NSGraphicsContext.graphicsContextWithBitmapImageRep(bitmap));
 	$.NSColor.whiteColor.setFill;
 	$.NSRectFill($.NSMakeRect(0, 0, width, height));
 	const attributes = $.NSMutableDictionary.alloc.init;
 	attributes.setObjectForKey($.NSFont.systemFontOfSize(34), $.NSFontAttributeName);
 	attributes.setObjectForKey($.NSColor.blackColor, $.NSForegroundColorAttributeName);
 	$(text).drawInRectWithAttributes($.NSMakeRect(40, 40, width - 80, height - 80), attributes);
-	image.unlockFocus;
-	return image;
+	return bitmap;
 }
 function run(argv) {
 	const [kind, text] = argv;
 	const out = $.NSFileHandle.fileHandleWithStandardOutput;
-	const image = picture(text);
+	const bitmap = picture(text);
 	if (kind === "png") {
-		const bitmap = $.NSBitmapImageRep.imageRepWithData(image.TIFFRepresentation);
 		out.writeData(bitmap.representationUsingTypeProperties($.NSBitmapImageFileTypePNG, $()));
 		return;
 	}
 	// The PDF on stdin, or a new one, with the picture as a scanned last page.
 	const input = $.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile;
+	const image = $.NSImage.alloc.initWithSize(bitmap.size);
+	image.addRepresentation(bitmap);
 	const pdf = input.length > 0 ? $.PDFDocument.alloc.initWithData(input) : $.PDFDocument.alloc.init;
 	pdf.insertPageAtIndex($.PDFPage.alloc.initWithImage(image), pdf.pageCount);
 	out.writeData(pdf.dataRepresentation);
