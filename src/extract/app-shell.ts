@@ -53,11 +53,11 @@ export function isRecoverableAppShell(
 			"script,link[rel~='modulepreload'],link[rel~='preload'][as='script']",
 		).length;
 		if (scriptCount === 0) return false;
+		const mount = document.querySelector(appShellDom.mount);
 		const primary =
-			document.querySelector(appShellDom.mount) ??
-			document.querySelector(appShellDom.primary) ??
-			document.body;
+			mount ?? document.querySelector(appShellDom.primary) ?? document.body;
 		if (hasShellText(primary, 500)) return false;
+		if (!mount && hasProse(primary)) return false;
 		const meaningful = Array.from(
 			primary?.querySelectorAll(appShellDom.meaningful) ?? [],
 		).some((node) => hasShellText(node, 1));
@@ -65,6 +65,20 @@ export function isRecoverableAppShell(
 	} catch {
 		return false;
 	}
+}
+
+// A short page can be one plain paragraph beside a script. A paragraph that
+// only asks the reader to wait or to turn JavaScript on is still a shell.
+const waitingText = new RegExp(`${appShellDom.loading}|\\bjavascript\\b`, "i");
+function hasProse(root: Element | null) {
+	return Array.from(root?.querySelectorAll("p") ?? []).some((paragraph) => {
+		const text = paragraph.textContent ?? "";
+		return (
+			wordCount(text) >= 20 &&
+			!waitingText.test(text) &&
+			!paragraph.closest("noscript,template,footer")
+		);
+	});
 }
 
 function hasShellText(root: Node | undefined | null, minLength: number) {

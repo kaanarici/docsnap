@@ -218,6 +218,33 @@ test("fails an empty app shell as app_shell", async () => {
 	expect(empty).toMatchObject({ ok: false, failureKind: "app_shell" });
 });
 
+test("a short page of prose beside a script is not an app shell", async () => {
+	const prose =
+		"This domain is for use in documentation examples without needing permission. This is not a service; avoid relying on it for testing and monitoring purposes.";
+	const page = (body: string) =>
+		extractSeed(
+			"https://docs.example.com/short",
+			`<html><head><title>Short</title></head><body>${body}<script src="/s.js"></script></body></html>`,
+		);
+	for (const body of [`<p>${prose}</p>`, `<main><p>${prose}</p></main>`]) {
+		const read = await page(body);
+		expect(read).toMatchObject({ ok: true });
+		expect(read.ok && read.markdown).toContain(prose);
+	}
+	for (const shell of [
+		"<p>Loading...</p>",
+		"<p>Please wait while the application starts. If nothing appears after a few seconds, refresh this page or contact the support team for help.</p>",
+		"<p>This application needs JavaScript to work. Turn it on in the settings of your browser, then come back to this page and try it again.</p>",
+		`<div id="root"><span></span><p>${prose}</p></div>`,
+		`<noscript><p>${prose}</p></noscript>`,
+		`<div id="shell"></div><footer><p>${prose}</p></footer>`,
+	])
+		expect(await page(shell)).toMatchObject({
+			ok: false,
+			failureKind: "app_shell",
+		});
+});
+
 test("runs structured-only extract for docs HTML", async () => {
 	const record = await extractSeed(
 		"https://docs.example.com/cli",
