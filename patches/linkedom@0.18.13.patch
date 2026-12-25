@@ -1,5 +1,5 @@
 diff --git a/cjs/shared/matches.js b/cjs/shared/matches.js
-index d00b0c50cbaa67f7b752065328f08833c692c500..c3ef6a49dd5a6552c05672c6758a438cffe3b0be 100644
+index d00b0c50cbaa67f7b752065328f08833c692c500..68459a535dc115ece2a0942f250e6e1ce6b8f959 100644
 --- a/cjs/shared/matches.js
 +++ b/cjs/shared/matches.js
 @@ -98,24 +98,32 @@ const adapter = {
@@ -52,8 +52,21 @@ index d00b0c50cbaa67f7b752065328f08833c692c500..c3ef6a49dd5a6552c05672c6758a438c
 -);
 +exports.prepareMatch = prepareMatch;
  exports.matches = matches;
+diff --git a/cjs/shared/parse-from-string.js b/cjs/shared/parse-from-string.js
+index 84a9fdf35ee4aafe84b74583839d75ff70336674..28ef947bc3d6aa0a737332c07a24102f3bd08b1d 100644
+--- a/cjs/shared/parse-from-string.js
++++ b/cjs/shared/parse-from-string.js
+@@ -110,7 +110,7 @@ const parseFromString = (document, isHTML, markupLanguage) => {
+       node = node.parentNode;
+     }
+   }, {
+-    lowerCaseAttributeNames: false,
++    lowerCaseAttributeNames: isHTML,
+     decodeEntities: true,
+     xmlMode: !isHTML
+   });
 diff --git a/esm/shared/matches.js b/esm/shared/matches.js
-index fb2217efda9e4448781fcf2f2919d83d5932f633..5d704b73789cc57cd352e14e99499844594e640f 100644
+index fb2217efda9e4448781fcf2f2919d83d5932f633..2998ec4b0bc923c54e6d56170d4ade12d4749dd2 100644
 --- a/esm/shared/matches.js
 +++ b/esm/shared/matches.js
 @@ -97,22 +97,29 @@ const adapter = {
@@ -103,3 +116,16 @@ index fb2217efda9e4448781fcf2f2919d83d5932f633..5d704b73789cc57cd352e14e99499844
 +};
 +export const prepareMatch = (element, selectors) => compilePlan(element, selectors, false);
 +export const matches = (element, selectors) => compilePlan(element, selectors, true)(element);
+diff --git a/esm/shared/parse-from-string.js b/esm/shared/parse-from-string.js
+index 08c6fe39b2e84cb7a04e56f8f8cf27bb06ec6f3d..b71d60ec07e84a39ead2b3f48df2a98d020a11e2 100644
+--- a/esm/shared/parse-from-string.js
++++ b/esm/shared/parse-from-string.js
+@@ -108,7 +108,7 @@ export const parseFromString = (document, isHTML, markupLanguage) => {
+       node = node.parentNode;
+     }
+   }, {
+-    lowerCaseAttributeNames: false,
++    lowerCaseAttributeNames: isHTML,
+     decodeEntities: true,
+     xmlMode: !isHTML
+   });

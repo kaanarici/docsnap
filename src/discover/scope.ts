@@ -12,7 +12,8 @@ export function scopeFromSeed(seed: string): string {
 	const url = new URL(seed);
 	if (url.pathname === "/" || url.pathname === "") return "/";
 	if (url.pathname.endsWith("/")) return url.pathname;
-	if (/\.[a-z0-9]+$/i.test(url.pathname))
+	// A file name ends in an extension; a version, such as 5.4, does not.
+	if (/\.[a-z][a-z0-9]*$/i.test(url.pathname))
 		return url.pathname.replace(/\/[^/]*$/, "/") || "/";
 	const parts = url.pathname.split("/").filter(Boolean);
 	return parts.length <= 2 ? url.pathname : `/${parts.slice(0, -1).join("/")}/`;
@@ -76,9 +77,10 @@ export function chooseScope(inputScope: string, seed: string, links: string[]) {
 		inputScope !== "/" && pathInScope(seedPath, inputScope)
 			? inputScope
 			: seedScope;
-	if (inputScope !== "/" && seedPath === inputScope.replace(/\/$/, "")) {
+	// A URL that names a scope, with or without its slash, is that scope.
+	const bare = (path: string) => path.replace(/\/$/, "");
+	if (inputScope !== "/" && bare(seedPath) === bare(inputScope))
 		return inputScope;
-	}
 	let best = baseScope;
 	let bestCount = countInScope(links, seed, best);
 	for (const scope of parentScopes(baseScope)) {

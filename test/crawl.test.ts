@@ -190,6 +190,23 @@ describe("crawl", () => {
 		expect(summary).toMatchObject({ pages: 2, duplicates: 2, complete: true });
 	});
 
+	test.each(["/manual/5.4", "/manual/5.4/"])(
+		"stays under %s, wherever its page links",
+		async (seed) => {
+			const elsewhere = Array.from({ length: 9 }, (_, n) => `/news/${n}`);
+			const { origin, requests } = serve((path) => {
+				if (path === "/robots.txt") return robotsOpen();
+				if (path.replace(/\/$/, "") === "/manual/5.4")
+					return docPage("Manual", linksTo("/manual/5.4/api", ...elsewhere));
+				return docPage(path);
+			});
+			const run = crawl(`${origin}${seed}`);
+			for await (const _ of run);
+			expect(await run.summary).toMatchObject({ pages: 2, complete: true });
+			expect(requests.filter((path) => path.startsWith("/news/"))).toEqual([]);
+		},
+	);
+
 	test("reads a redirected seed and scopes the crawl to where it landed", async () => {
 		const { origin } = serve((path) => {
 			if (path === "/robots.txt") return robotsOpen();
