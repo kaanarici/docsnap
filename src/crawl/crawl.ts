@@ -7,7 +7,6 @@ import type {
 	Page,
 	PageFailure,
 	ReadResult,
-	RedirectHop,
 } from "../core/types.ts";
 import { type DiscoverySession, startDiscovery } from "../discover/index.ts";
 import { pathAllowed } from "../discover/scope.ts";
@@ -262,11 +261,11 @@ async function revisit(crawl: Crawl): Promise<boolean> {
 }
 
 // Tells the folder what a read says about a page it holds, at the URL the
-// read asked for or the one it led to. The page is gone when the site says
-// so. It has moved when its URL leads for good to another page, or to one
-// with the same content, and when the crawl read it under another URL.
-// Anything else, such as a login page or a blank one, does not say whether
-// the page still exists.
+// read asked for or the one it led to. The page is gone when that URL says
+// so itself, or leads for good to one that does. It has moved when its URL
+// leads for good to another page, or to one with the same content, and when
+// the crawl read it under another URL. Anything else, such as a login page
+// or a blank one, does not say whether the page still exists.
 function settleEarlier(
 	{ cache, captured }: Crawl,
 	url: string,
@@ -274,8 +273,18 @@ function settleEarlier(
 ) {
 	const contentHash = cache?.pages.get(url);
 	if (!cache || contentHash === undefined) return;
+	const forGood =
+		record.redirects.length > 0 &&
+		record.redirects.every(
+			({ type, status }) =>
+				type === "refresh" || status === 301 || status === 308,
+		);
 	if (!record.ok) {
-		if (record.failureKind === "not_found") cache.gone(url);
+		if (
+			record.failureKind === "not_found" &&
+			(forGood || record.finalUrl === url)
+		)
+			cache.gone(url);
 		return;
 	}
 	const read = identityKeys(record).map((key) => captured.get(key));
@@ -283,12 +292,9 @@ function settleEarlier(
 	const same =
 		candidateKey(record.finalUrl) === candidateKey(url) ||
 		record.contentHash === contentHash ||
-		(record.redirects.length > 0 && record.redirects.every(lasting));
+		forGood;
 	if (same && now !== url) cache.gone(url, now);
 }
-
-const lasting = ({ type, status }: RedirectHop) =>
-	type === "refresh" || status === 301 || status === 308;
 
 // What a read yields: its failure, counted; its page, unless another URL
 // already led to it; or nothing.

@@ -100,6 +100,8 @@ export async function fetchText(
 	let currentUrl = url;
 	let redirects: RedirectHop[] = [];
 	const triedRouteFallbacks = new Set<string>();
+	// What the URL answered before a route fallback was tried for it.
+	let own: FetchResult | undefined;
 	const seenRefreshes = new Set<string>();
 	for (let refresh = 0; refresh < 8; refresh++) {
 		const result = await fetchOnce(request, currentUrl, redirects);
@@ -115,11 +117,13 @@ export async function fetchText(
 				return fail(url, fallback, result.status, error, kind, redirects);
 			}
 			triedRouteFallbacks.add(fallback);
+			own ??= result;
 			currentUrl = fallback;
 			continue;
 		}
 		const next = refreshUrl(result);
-		if (!next || seenRefreshes.has(next)) return result;
+		if (!next || seenRefreshes.has(next))
+			return !result.ok && own ? own : result;
 		redirects = [...(result.redirects ?? [])];
 		const hop = redirectHop(result.finalUrl, next, "refresh", result.status);
 		if (hop) redirects.push(hop);

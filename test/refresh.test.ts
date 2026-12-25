@@ -39,7 +39,11 @@ const front = (...names: string[]) =>
 
 // A site of a front page and the pages a, b, and c, already crawled into a
 // folder. refresh crawls it again into the same folder.
-async function crawledSite(label: string, extra: Site = {}) {
+async function crawledSite(
+	label: string,
+	extra: Site = {},
+	options: CrawlOptions = {},
+) {
 	const site: Site = {
 		"/robots.txt": () => new Response("User-agent: *\nAllow: /\n"),
 		"/docs/": front("a", "b", "c"),
@@ -56,7 +60,7 @@ async function crawledSite(label: string, extra: Site = {}) {
 		const folder = await writeCrawl(dir, run);
 		return { folder, summary: await run.summary };
 	};
-	await refresh();
+	await refresh(options);
 	const text = (path: string) => readFile(join(dir, `${path}.md`), "utf8");
 	return { site, origin, requests, dir, refresh, text };
 }
@@ -107,6 +111,45 @@ describe("a page is removed only when the site shows it is gone", () => {
 		expect((await refresh()).folder).toMatchObject({ kept: [], removed: [] });
 		site["/docs/b"] = status(404);
 		expect((await refresh()).folder.removed).toEqual(["b"]);
+	});
+
+	test("a temporary redirect to a page that is not found keeps it", async () => {
+		const { site, refresh } = await crawledSite("maintenance");
+		site["/docs/b"] = redirect("/docs/maintenance", 302);
+		expect((await refresh()).folder).toMatchObject({
+			removed: [],
+			kept: ["b"],
+		});
+	});
+
+	test("a permanent redirect to a page that is not found removes it", async () => {
+		const { site, refresh } = await crawledSite("dead-end");
+		site["/docs/b"] = redirect("/docs/nowhere", 301);
+		expect((await refresh()).folder).toMatchObject({
+			removed: ["b"],
+			kept: [],
+		});
+	});
+
+	test("a Markdown page answers for itself, not for its URL without .md", async () => {
+		const markdown =
+			(body: string): Reply =>
+			() =>
+				new Response(body, { headers: { "content-type": "text/markdown" } });
+		const { site, refresh } = await crawledSite("markdown", {
+			"/docs/": front("a", "readme.md"),
+			"/docs/readme.md": markdown("# Readme\n\nHow the manual is laid out."),
+		});
+		site["/docs/readme.md"] = markdown("");
+		expect((await refresh()).folder).toMatchObject({
+			removed: [],
+			kept: ["readme"],
+		});
+		site["/docs/readme.md"] = status(404);
+		expect((await refresh()).folder).toMatchObject({
+			removed: ["readme"],
+			kept: [],
+		});
 	});
 
 	test("a site that sends every page to its login page loses none", async () => {
@@ -297,6 +340,23 @@ describe("a page that moved is reported as moved", () => {
 		});
 	});
 
+	test("a text file is not the page of the same name", async () => {
+		const { site, refresh, text, dir } = await crawledSite("text-file");
+		site["/docs/"] = front("a", "guide", "c");
+		site["/docs/guide"] = doc("Guide");
+		site["/docs/guide.txt"] = () =>
+			new Response("Beta checklist for the release team. ".repeat(8), {
+				headers: { "content-type": "text/plain" },
+			});
+		site["/docs/b"] = redirect("/docs/guide.txt", 301);
+		const { moved, removed } = (await refresh()).folder;
+		expect(removed).toEqual([]);
+		expect(moved).toMatchObject([{ from: "b" }]);
+		expect(await text(moved[0]?.to ?? "")).toContain("Beta checklist");
+		const index = JSON.parse(await readFile(join(dir, "docsnap.json"), "utf8"));
+		expect(index.pages).toHaveLength(5);
+	});
+
 	test("a page served without its .html is the same page", async () => {
 		const { site, refresh, dir } = await crawledSite("extension", {
 			"/docs/": front("a", "b.html", "c"),
@@ -308,6 +368,50 @@ describe("a page that moved is reported as moved", () => {
 		const index = JSON.parse(await readFile(join(dir, "docsnap.json"), "utf8"));
 		expect(index.pages).toHaveLength(4);
 	});
+});
+
+test("a list of pages cut short by the page limit is not complete", async () => {
+	const list = (...names: string[]) =>
+		`# Docs\n\n${names.map((name) => `- [${name}](/docs/${name})`).join("\n")}\n`;
+	const site: Site = {
+		"/robots.txt": () => new Response("User-agent: *\nAllow: /\n"),
+		"/llms.txt": () => new Response(list("a", "b", "c")),
+		"/docs/a": doc("Alpha"),
+		"/docs/b": doc("Beta"),
+		"/docs/c": doc("Gamma"),
+	};
+	const { origin } = serve((path) => site[path]?.());
+	const summary = async (max: number) => {
+		const run = crawl(`${origin}/llms.txt`, { max });
+		for await (const _ of run);
+		return run.summary;
+	};
+	expect(await summary(2)).toMatchObject({ pages: 2, complete: false });
+	expect(await summary(3)).toMatchObject({ pages: 3, complete: true });
+});
+
+test("a run that prefers Markdown leaves no stale URLs to one that does not", async () => {
+	const { site, refresh, dir, origin } = await crawledSite(
+		"preference",
+		{
+			"/docs/b.md": () =>
+				new Response("# Beta\n\nThe manual's Markdown copy.", {
+					headers: { "content-type": "text/markdown" },
+				}),
+			"/docs/index.md": () =>
+				new Response("# Docs\n\n- [b](/docs/b)\n", {
+					headers: { "content-type": "text/markdown" },
+				}),
+		},
+		{ preferMarkdown: true },
+	);
+	site["/docs/"] = front("a", "b.md", "c");
+	site["/docs/b"] = status(410);
+	await refresh();
+	const index = JSON.parse(await readFile(join(dir, "docsnap.json"), "utf8"));
+	const urls = index.pages.map(({ url }: { url: string }) => url);
+	expect(urls).toContain(`${origin}/docs/b.md`);
+	expect(urls).not.toContain(`${origin}/docs/b`);
 });
 
 test("an archive's history names moves, and pages it could not read", async () => {

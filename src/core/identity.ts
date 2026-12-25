@@ -81,8 +81,8 @@ function routeKey(raw: string) {
 	let path = url.pathname
 		.replace(/%[0-9a-f]{2}/gi, (value) => value.toUpperCase())
 		.replace(/\/+$/, "");
-	path = path.replace(/\/index(?:\.(?:html?|mdx?|txt))?$/i, "");
-	path = path.replace(/\.(?:html?|mdx?|txt)$/i, "");
+	path = path.replace(/\/index(?:\.(?:html?|mdx?))?$/i, "");
+	path = path.replace(/\.(?:html?|mdx?)$/i, "");
 	return `route:${url.origin}${path || "/"}${canonicalUrlSearch(url)}`;
 }
 

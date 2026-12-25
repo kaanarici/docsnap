@@ -78,10 +78,10 @@ export async function startDiscovery(
 		return {
 			seed: inputSeed,
 			scope: inputScope,
-			frontier: staticDiscoveryFrontier([
-				seedEntry(inputSeed, "seed", seedResponse),
-				...indexed.urls,
-			]),
+			frontier: staticDiscoveryFrontier(
+				[seedEntry(inputSeed, "seed", seedResponse), ...indexed.urls],
+				indexed.truncated,
+			),
 		};
 	}
 
@@ -147,7 +147,8 @@ async function discoverListed(
 		"/",
 		config,
 		{ cache },
-		config.max,
+		// One more page than the limit shows the limit cut the list short.
+		config.max + 1,
 	);
 	const response = await seedResponse;
 	if (listed.length === 0)
@@ -161,7 +162,10 @@ async function discoverListed(
 	return {
 		seed: inputSeed,
 		scope: "/",
-		frontier: staticDiscoveryFrontier(listed),
+		frontier: staticDiscoveryFrontier(
+			listed.slice(0, config.max),
+			listed.length > config.max,
+		),
 		seedResource: {
 			url: inputSeed,
 			finalUrl: normalizeResourceUrl(response.finalUrl) ?? inputSeed,

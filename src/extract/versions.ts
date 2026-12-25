@@ -9,11 +9,12 @@ const engines: Record<ExtractionEngine, string> = {
 	"pdf-inspector": packageJson.dependencies["@firecrawl/pdf-inspector"],
 };
 
-// What decides the Markdown a source yields: the versions of DocSnap and
-// every extraction engine, OCR, the plugins that may take a page over, and
-// whether Chrome renders every page.
+// What decides the Markdown a source yields and the URL it stands for: the
+// versions of DocSnap and every extraction engine, OCR, the plugins that may
+// take a page over, and whether Chrome renders every page or pages are read
+// through their Markdown alternates.
 export function extractionIdentity(
-	settings: Pick<Settings, "ocr" | "plugins" | "render">,
+	settings: Pick<Settings, "ocr" | "plugins" | "render" | "preferMarkdown">,
 ): string {
 	return [
 		extractorVersion(),
@@ -22,6 +23,7 @@ export function extractionIdentity(
 		`plugins=${settings.plugins.map((plugin) => plugin.name).join(",")}`,
 		// Rendering every page in Chrome replaces what HTTP alone read.
 		...(settings.render === "always" ? ["render=always"] : []),
+		...(settings.preferMarkdown ? ["markdown=preferred"] : []),
 	].join(" ");
 }
 
