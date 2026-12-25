@@ -123,7 +123,7 @@ With `-o`, each page is written to a path taken from its URL, one file per
 format, plus `docsnap.json`, which lists the files each page owns. Links
 between pages in the folder point at each other's Markdown files, so an
 agent can follow them on disk. The result lists the pages added, changed,
-and removed since the last run.
+moved, and removed since the last run.
 
 A rerun into the same folder is cheap when little changed. The folder keeps
 each page as it was read, in `.docsnap/`, with the `ETag` and
@@ -131,9 +131,24 @@ each page as it was read, in `.docsnap/`, with the `ETag` and
 the server says is unchanged (`304 Not Modified`), or one it sends again
 byte for byte, is reused instead of extracted again. A new DocSnap version
 or different extraction settings read every page afresh. A rerun rewrites
-only files whose content changed. It removes the files of pages that are
-gone only after a complete crawl: every page reached, nothing truncated, and
-no failure that might pass. An incomplete crawl keeps them.
+only files whose content changed.
+
+A page's files are removed only when the site shows the page is gone, never
+because a link to it disappeared or it failed to load. After a complete
+crawl (every page reached, nothing truncated, and no failure that might
+pass), DocSnap asks for each page the folder holds that the crawl did not
+come across. What its URL answers decides:
+
+| Its URL answers | The folder |
+| --- | --- |
+| Not found (`404`, `410`, or a page that says so) | Removes it: `removed` |
+| A permanent redirect, or any redirect to the same content | Replaces it with the page it leads to: `moved` |
+| The page | Keeps it up to date: `unlinked`, since the site no longer links to it |
+| Anything else: blank, forbidden, a login page, an app shell | Keeps the last copy: `kept`, and a warning |
+
+Pages that `--include` and `--exclude` now leave out are removed. Pages that
+robots.txt now closes are kept without being asked for. An incomplete crawl
+removes nothing.
 
 The folder changes as a unit. Pages are staged while the crawl runs and
 committed together when it ends; a commit a crash interrupted is finished
@@ -219,7 +234,8 @@ console.log(folder.added, (await run.summary).complete);
 `writeFolder` writes any stream of pages as a crawl folder. It asks for the
 pages once it has locked and checked the folder, and hands over the cache
 that `run.pages({ cache })` reads with; `writeCrawl` is `writeFolder` wired
-to a crawl.
+to a crawl. A stream that does not read with that cache lists every page
+there is, so a page it leaves out is removed.
 
 `fetchUrl` is a raw fetch with every network check below, and `parseHTML`
 is linkedom's, for scrapers that want the bytes or a DOM.

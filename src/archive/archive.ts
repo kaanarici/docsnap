@@ -272,14 +272,17 @@ function commitMessage(
 	folder: FolderSummary,
 	summary: CrawlSummary,
 ) {
-	const { added, changed, removed } = folder;
+	const { added, changed, moved, removed, kept } = folder;
 	const note = summary.complete ? "" : "; incomplete crawl, nothing removed";
-	const subject = `${new URL(seed).host}: ${added.length} added, ${changed.length} changed, ${removed.length} removed of ${summary.pages} pages${note}`;
+	const moves = moved.length ? `${moved.length} moved, ` : "";
+	const subject = `${new URL(seed).host}: ${added.length} added, ${changed.length} changed, ${moves}${removed.length} removed of ${summary.pages} pages${note}`;
 	const lists = (
 		[
 			["Added", added],
 			["Changed", changed],
+			["Moved", moved.map(({ from, to }) => `${from} -> ${to}`)],
 			["Removed", removed],
+			["Kept, not read this time", summary.complete ? kept : []],
 		] as const
 	)
 		.filter(([, paths]) => paths.length)

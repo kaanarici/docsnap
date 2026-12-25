@@ -93,7 +93,10 @@ Nothing in the folder changes until the crawl ends:
   that cannot be read stops the run instead.
 - A lock (`core/lock.ts`) keeps a second run out while one writes.
 - Only a complete crawl removes pages: every page reached, nothing
-  truncated, and no failure that might pass.
+  truncated, and no failure that might pass. It removes the ones it has
+  evidence against. The folder hands the crawl its pages with its cache; at
+  its end the crawl asks for those it did not come across, and tells the
+  cache which are gone or moved. Every other page it did not read is kept.
 
 The folder also keeps each page's cache record (`write/cache.ts`), so the
 next crawl can reuse what did not change. The cache is keyed by the
@@ -115,5 +118,7 @@ version or different settings read every page afresh.
 - **Output holds source content only.** Operational facts (quality reasons,
   warnings, plugin failures, change lists) go to the page's fields, the CLI
   output, and the summaries, never into the Markdown.
+- **Absence is not evidence.** A crawl never infers that a page is gone from
+  a missing link, a failed read, or a page that no longer reads as one.
 - **An unchanged page makes an unchanged file.** Frontmatter leaves out the
   capture time, and a file is replaced only when its bytes changed.

@@ -122,6 +122,8 @@ export type CachePlan = {
 };
 
 export type FolderCache = PageCache & {
+	// Pages the crawl said are gone, by URL, with where each moved.
+	readonly missing: ReadonlyMap<string, string | undefined>;
 	// The plan that keeps the records of the pages the folder will hold,
 	// named by their URLs in its index.
 	plan(pages: ReadonlySet<string>): CachePlan;
@@ -133,6 +135,7 @@ export async function openFolderCache(
 	root: string,
 	staging: string,
 	extraction: string,
+	pages: ReadonlyMap<string, string>,
 ): Promise<FolderCache> {
 	const previous = await readCacheIndex(root);
 	const prior = new Map(
@@ -141,6 +144,7 @@ export async function openFolderCache(
 	const reused = new Set<string>();
 	const stored = new Map<string, CacheEntry>();
 	const staged: string[] = [];
+	const missing = new Map<string, string | undefined>();
 	const stagingDir = join(staging, cacheDir);
 	await mkdir(stagingDir, { recursive: true });
 	const recover = async (
@@ -154,6 +158,9 @@ export async function openFolderCache(
 		return cached;
 	};
 	return {
+		pages,
+		missing,
+		gone: (url, movedTo) => void missing.set(url, movedTo),
 		validators: (url) => prior.get(url)?.validators,
 		revalidated: (url) =>
 			recover(url, (entry, cached) =>

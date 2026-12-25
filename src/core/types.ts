@@ -4,6 +4,8 @@ export const discoverySources = [
 	"sitemap",
 	"nav",
 	"crawl",
+	// A page the folder holds that this crawl did not come across.
+	"revisit",
 ] as const;
 
 export type DiscoverySource = (typeof discoverySources)[number];
@@ -19,6 +21,8 @@ export function discoverySourceScore(source: DiscoverySource): number {
 			return 2;
 		case "seed":
 			return 1;
+		case "revisit":
+			return 0;
 	}
 }
 

@@ -37,7 +37,7 @@ export async function runCrawl(
 			next: summary.complete
 				? "Read or grep the folder; docsnap.json maps files to URLs."
 				: "The crawl was incomplete; pages from earlier runs were kept. Rerun to fill gaps.",
-			warnings: crawlWarnings(summary),
+			warnings: [...crawlWarnings(summary), ...folderWarnings(folder)],
 		},
 		{ folder: folderReport(folder), crawl: summary },
 	);
@@ -63,8 +63,10 @@ function folderChanges(folder: FolderSummary) {
 		[folder.added.length, "added"],
 		[folder.changed.length, "changed"],
 		[folder.unchanged, "unchanged"],
+		[folder.moved.length, "moved"],
 		[folder.removed.length, "removed"],
-		[folder.kept, "earlier pages kept"],
+		[folder.kept.length, "kept unread"],
+		[folder.unlinked.length, "no longer linked"],
 	];
 	return counts
 		.filter(([count]) => count > 0)
@@ -72,22 +74,30 @@ function folderChanges(folder: FolderSummary) {
 		.join(", ");
 }
 
+// Pages whose copies may no longer match the site.
+export function folderWarnings({ kept, complete }: FolderSummary): string[] {
+	return complete && kept.length
+		? [
+				`${kept.length === 1 ? "1 earlier page" : `${kept.length} earlier pages`} could not be read this time. The folder keeps the last copy of each, listed under kept.`,
+			]
+		: [];
+}
+
 // Paths of what changed, up to this many of each kind; docsnap.json lists
 // every page.
 const listedChanges = 100;
 
 function folderReport(folder: FolderSummary) {
-	const listed = (paths: string[]) => paths.slice(0, listedChanges);
+	const { added, changed, moved, removed, kept, unlinked } = folder;
+	const lists = { added, changed, moved, removed, kept, unlinked };
+	const each = <T>(of: (list: readonly unknown[]) => T) =>
+		Object.fromEntries(
+			Object.entries(lists).map(([name, list]) => [name, of(list)]),
+		);
 	return {
 		...folder,
-		added: listed(folder.added),
-		changed: listed(folder.changed),
-		removed: listed(folder.removed),
-		counts: {
-			added: folder.added.length,
-			changed: folder.changed.length,
-			removed: folder.removed.length,
-		},
+		...each((list) => list.slice(0, listedChanges)),
+		counts: each((list) => list.length),
 	};
 }
 

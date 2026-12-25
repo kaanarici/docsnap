@@ -1,5 +1,5 @@
 import type { OpenPageCache, PageCache } from "../core/cache.ts";
-import { identityKeys } from "../core/identity.ts";
+import { candidateKey, identityKeys } from "../core/identity.ts";
 import type {
 	CrawlSettings,
 	DiscoveredUrl,
@@ -7,8 +7,10 @@ import type {
 	Page,
 	PageFailure,
 	ReadResult,
+	RedirectHop,
 } from "../core/types.ts";
 import { type DiscoverySession, startDiscovery } from "../discover/index.ts";
+import { pathAllowed } from "../discover/scope.ts";
 import { extractionIdentity } from "../extract/versions.ts";
 import { laterRetry } from "../fetch/retry.ts";
 import { loadedRobots, resourceAllowed } from "../fetch/robots.ts";
@@ -36,7 +38,6 @@ export type CrawlSummary = {
 	duplicates: number;
 	byFailureKind: Partial<Record<FailureKind, number>>;
 	// Every page in scope was reached and read without a transient failure.
-	// Only a complete crawl may be trusted to show that a page is gone.
 	complete: boolean;
 	maxReached: boolean;
 	discoveryTruncated: boolean;
@@ -137,7 +138,12 @@ type Crawl = {
 	// Reads in flight, by the order they started in.
 	active: Map<number, Promise<Read>>;
 	started: number;
-	captured: Set<string>;
+	// The page each identity key was captured as, by its URL.
+	captured: Map<string, string>;
+	// URLs asked for, and where they led.
+	reached: Set<string>;
+	// Whether the folder's pages discovery missed have been asked for.
+	revisited: boolean;
 	summary: CrawlSummary;
 	// A failure that says nothing about whether its page still exists.
 	transient: boolean;
@@ -167,7 +173,9 @@ async function* readPages(
 		),
 		active: new Map(),
 		started: 0,
-		captured: new Set(),
+		captured: new Map(),
+		reached: new Set(),
+		revisited: false,
 		summary: {
 			seedUrl: settings.seedUrl,
 			scope: session.scope,
@@ -189,9 +197,10 @@ async function* readPages(
 			settings.signal?.throwIfAborted();
 			startReads(crawl);
 			if (active.size === 0) {
-				if (!crawl.pending) break;
-				await crawl.pending;
-				crawl.pending = undefined;
+				if (crawl.pending) {
+					await crawl.pending;
+					crawl.pending = undefined;
+				} else if (!(await revisit(crawl))) break;
 				continue;
 			}
 			const { id, item, inspection } = await Promise.race(active.values());
@@ -234,6 +243,53 @@ function startReads(crawl: Crawl) {
 	}
 }
 
+// Asks for the pages the folder holds that this crawl did not come across: a
+// link that is gone does not mean its page is. An incomplete crawl removes
+// nothing, so it need not ask, and robots.txt may close a page to it.
+// Returns whether there was any to ask for.
+async function revisit(crawl: Crawl): Promise<boolean> {
+	const { cache, queue, reached, settings } = crawl;
+	if (crawl.revisited || !cache || !(await complete(crawl))) return false;
+	crawl.revisited = true;
+	const missed: DiscoveredUrl[] = [];
+	for (const url of cache.pages.keys()) {
+		if (!pathAllowed(url, settings)) cache.gone(url);
+		else if (!reached.has(url) && (await resourceAllowed(url, settings)))
+			missed.push({ url, source: "revisit" });
+	}
+	queue.revisit(missed);
+	return missed.length > 0;
+}
+
+// Tells the folder what a read says about a page it holds, at the URL the
+// read asked for or the one it led to. The page is gone when the site says
+// so. It has moved when its URL leads for good to another page, or to one
+// with the same content, and when the crawl read it under another URL.
+// Anything else, such as a login page or a blank one, does not say whether
+// the page still exists.
+function settleEarlier(
+	{ cache, captured }: Crawl,
+	url: string,
+	record: Inspection["record"],
+) {
+	const contentHash = cache?.pages.get(url);
+	if (!cache || contentHash === undefined) return;
+	if (!record.ok) {
+		if (record.failureKind === "not_found") cache.gone(url);
+		return;
+	}
+	const read = identityKeys(record).map((key) => captured.get(key));
+	const now = read.find((page) => page !== undefined) ?? record.finalUrl;
+	const same =
+		candidateKey(record.finalUrl) === candidateKey(url) ||
+		record.contentHash === contentHash ||
+		(record.redirects.length > 0 && record.redirects.every(lasting));
+	if (same && now !== url) cache.gone(url, now);
+}
+
+const lasting = ({ type, status }: RedirectHop) =>
+	type === "refresh" || status === 301 || status === 308;
+
 // What a read yields: its failure, counted; its page, unless another URL
 // already led to it; or nothing.
 async function settleRead(
@@ -241,8 +297,12 @@ async function settleRead(
 	item: DiscoveredUrl,
 	inspection: Inspection,
 ): Promise<ReadResult | undefined> {
-	const { summary, captured, cache } = crawl;
+	const { summary, captured, reached, cache } = crawl;
 	const { record, resources } = inspection;
+	for (const url of new Set([item.url, record.finalUrl])) {
+		reached.add(url);
+		settleEarlier(crawl, url, record);
+	}
 	for (const { plugin } of record.pluginFailures ?? []) {
 		summary.pluginFailures ??= {};
 		summary.pluginFailures[plugin] = (summary.pluginFailures[plugin] ?? 0) + 1;
@@ -258,7 +318,7 @@ async function settleRead(
 		summary.duplicates++;
 		return undefined;
 	}
-	for (const key of keys) captured.add(key);
+	for (const key of keys) captured.set(key, record.finalUrl);
 	summary.pages++;
 	if (inspection.reused) summary.reused++;
 	const page = inspection.reused ?? toPage(record, inspection);
@@ -275,27 +335,41 @@ async function settleRead(
 // everything it found, and what stopped it if not.
 async function finish(crawl: Crawl): Promise<CrawlSummary> {
 	const { settings, session, summary, queue } = crawl;
-	const exhausted = queue.exhausted();
-	const origin = new URL(session.seed).origin;
-	const robots = await loadedRobots(origin, settings);
+	const robots = await seedRobots(crawl);
 	if (robots?.unavailable)
-		summary.robots = { origin, unavailable: robots.unavailable };
+		summary.robots = {
+			origin: new URL(session.seed).origin,
+			unavailable: robots.unavailable,
+		};
 	// The limit matters only if it left pages unread.
-	summary.maxReached = !exhausted && summary.pages >= settings.max;
+	summary.maxReached = !queue.exhausted() && summary.pages >= settings.max;
 	summary.discoveryTruncated ||= session.frontier.truncated;
 	const render = chromeSummary(crawl.chrome);
 	if (render) summary.render = render;
-	summary.complete =
-		exhausted &&
+	summary.complete = await complete(crawl);
+	return summary;
+}
+
+// Whether the crawl has read everything it found, and nothing kept it from
+// finding or reading more.
+async function complete(crawl: Crawl): Promise<boolean> {
+	const { session, summary, queue } = crawl;
+	const render = chromeSummary(crawl.chrome);
+	return (
+		queue.exhausted() &&
 		!summary.discoveryTruncated &&
+		!session.frontier.truncated &&
 		!summary.rateLimited &&
-		!summary.robots &&
+		!(await seedRobots(crawl))?.unavailable &&
 		!crawl.transient &&
 		!queue.skipped &&
 		!render?.truncated &&
-		!render?.unavailable;
-	return summary;
+		!render?.unavailable
+	);
 }
+
+const seedRobots = ({ session, settings }: Crawl) =>
+	loadedRobots(new URL(session.seed).origin, settings);
 
 // Feeds the links a read found to discovery: the page's own, what else the
 // response linked to, and its rel=next page.

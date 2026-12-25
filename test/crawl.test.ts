@@ -605,7 +605,7 @@ describe("crawling into a folder", () => {
 		expect(second.folder).toMatchObject({
 			pages: 1,
 			removed: [],
-			kept: 3,
+			kept: ["a", "b", "hub"],
 			complete: false,
 		});
 		expect(await readFile(join(dir, "docsnap.json"), "utf8")).toBe(index);
@@ -664,7 +664,11 @@ describe("crawling into a folder", () => {
 		await crawlInto(dir, `${origin}/docs/`);
 		down = true;
 		const { folder } = await crawlInto(dir, `${origin}/docs/`);
-		expect(folder).toMatchObject({ pages: 0, removed: [], kept: 2 });
+		expect(folder).toMatchObject({
+			pages: 0,
+			removed: [],
+			kept: ["a", "index"],
+		});
 	});
 
 	test("a cancelled crawl commits the pages it read and removes none", async () => {

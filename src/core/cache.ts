@@ -31,6 +31,12 @@ export type SourceIdentity = { sourceHash: string; contentType: string };
 // page's server whether it changed since, reuses the pages that did not,
 // and stores every page it reads.
 export type PageCache = {
+	// The pages the folder holds, by URL, with their contentHash.
+	readonly pages: ReadonlyMap<string, string>;
+	// Says one of those pages is gone, and the URL of the page that took its
+	// place, if one did. A page the crawl neither reads nor says this about
+	// may still exist, so the folder keeps it.
+	gone(url: string, movedTo?: string): void;
 	// The validators of the response a cached page was read from.
 	validators(url: string): Validators | undefined;
 	// The cached page read from url, whose server says it has not changed

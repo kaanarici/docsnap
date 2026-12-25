@@ -32,8 +32,9 @@ export type FolderOptions = {
 	// Page paths are the URL path under this prefix.
 	scope: string;
 	formats?: readonly Format[];
-	// Asked once every page is read: only a complete crawl may remove the
-	// pages it no longer found.
+	// Asked once every page is read: only a complete run removes pages. A run
+	// that reads with the folder's cache says which pages are gone; any other
+	// stream of pages lists every page there is.
 	complete: () => Promise<boolean>;
 };
 
@@ -47,8 +48,14 @@ export type FolderSummary = {
 	changed: string[];
 	removed: string[];
 	unchanged: number;
-	// Pages from an earlier run kept because this crawl was incomplete.
-	kept: number;
+	// Pages that live at another URL now, by their old path and their new one.
+	moved: Array<{ from: string; to: string }>;
+	// Paths of pages from an earlier run that this run did not read, and that
+	// may still exist: the folder keeps its last copy of them.
+	kept: string[];
+	// Paths of pages this run read only because the folder held them: they
+	// are still there, but the crawl no longer finds them.
+	unlinked: string[];
 	complete: boolean;
 };
 
@@ -152,7 +159,14 @@ async function writePages(
 	let cache: FolderCache | undefined;
 	const { arrived, failure } = await stagePages(
 		pages(async (extraction) => {
-			cache = await openFolderCache(root, staging, extraction);
+			cache = await openFolderCache(
+				root,
+				staging,
+				extraction,
+				new Map(
+					previous?.pages.map(({ url, contentHash }) => [url, contentHash]),
+				),
+			);
 			return cache;
 		}),
 		staging,
@@ -163,16 +177,18 @@ async function writePages(
 		if (failure) throw failure.error;
 		return {
 			...emptySummary(root),
-			kept: previous?.pages.length ?? 0,
+			kept: (previous?.pages ?? []).map((entry) => entry.path).sort(),
 		};
 	}
 	// A run that failed or was cancelled still commits the pages it read,
 	// and removes nothing: earlier pages it did not read stay.
 	const complete = !failure && (await options.complete());
+	const missing = cache?.missing;
 	const kept = new Set(
-		complete
-			? []
-			: (previous?.pages ?? []).filter((entry) => !arrived.has(entry.url)),
+		previous?.pages.filter(
+			({ url }) =>
+				!arrived.has(url) && !(complete && (!missing || missing.has(url))),
+		),
 	);
 	const { entries, files } = settlePaths(
 		root,
@@ -187,7 +203,11 @@ async function writePages(
 		entries,
 		kept,
 		complete,
+		missing,
 	);
+	for (const [path, { url }] of entries)
+		if (arrived.get(url)?.revisited) summary.unlinked.push(path);
+	summary.unlinked.sort();
 	const index: FolderIndex = {
 		docsnap: 1,
 		seed: options.seedUrl,
@@ -215,6 +235,7 @@ async function writePages(
 // its files by its name in staging and the extension it takes in the folder.
 type StagedPage = Omit<IndexEntry, "path" | "files"> & {
 	files: Array<{ staged: string; extension: string }>;
+	revisited: boolean;
 };
 
 // Stages each page's files as the page arrives, under a name of its own:
@@ -248,6 +269,7 @@ async function stagePages(
 				...(page.title ? { title: page.title } : {}),
 				contentHash: page.contentHash,
 				files,
+				revisited: page.source === "revisit",
 			});
 		}
 		return { arrived };
@@ -325,6 +347,7 @@ function compare(
 	entries: Map<string, IndexEntry>,
 	kept: ReadonlySet<IndexEntry>,
 	complete: boolean,
+	missing: FolderCache["missing"] = new Map(),
 ) {
 	const summary: FolderSummary = {
 		...emptySummary(root),
@@ -332,7 +355,10 @@ function compare(
 		complete,
 	};
 	const removals: string[] = [];
+	// Paths pages moved to, and whether one brought its content unchanged.
+	const moved = new Map<string, boolean>();
 	const earlier = new Set<string>();
+	const paths = new Map([...entries].map(([path, { url }]) => [url, path]));
 	for (const old of previous?.pages ?? []) {
 		earlier.add(old.path);
 		const current = entries.get(old.path);
@@ -350,15 +376,28 @@ function compare(
 			else summary.unchanged++;
 		} else if (kept.has(old)) {
 			entries.set(old.path, old);
-			summary.kept++;
+			summary.kept.push(old.path);
 		} else {
 			removals.push(...old.files);
-			summary.removed.push(old.path);
+			const to = paths.get(missing.get(old.url) ?? "");
+			if (to === undefined) summary.removed.push(old.path);
+			else {
+				summary.moved.push({ from: old.path, to });
+				const same = entries.get(to)?.contentHash === old.contentHash;
+				moved.set(to, same || moved.get(to) === true);
+			}
 		}
 	}
 	for (const path of entries.keys())
-		if (!earlier.has(path)) summary.added.push(path);
-	for (const list of [summary.added, summary.changed, summary.removed])
+		if (earlier.has(path)) continue;
+		else if (!moved.has(path)) summary.added.push(path);
+		else if (!moved.get(path)) summary.changed.push(path);
+	for (const list of [
+		summary.added,
+		summary.changed,
+		summary.removed,
+		summary.kept,
+	])
 		list.sort();
 	return { summary, removals };
 }
@@ -370,7 +409,9 @@ const emptySummary = (dir: string): FolderSummary => ({
 	changed: [],
 	removed: [],
 	unchanged: 0,
-	kept: 0,
+	moved: [],
+	kept: [],
+	unlinked: [],
 	complete: false,
 });
 

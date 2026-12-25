@@ -10,6 +10,8 @@ export type CrawlQueue = {
 	// The next URL that may start now, counted as running.
 	next(): DiscoveredUrl | undefined;
 	finished(item: DiscoveredUrl): void;
+	// Adds URLs to read whether or not a page like them was read before.
+	revisit(items: readonly DiscoveredUrl[]): void;
 	rateLimited(item: DiscoveredUrl): void;
 	// Whether a rate-limited origin cost the crawl a URL.
 	readonly skipped: boolean;
@@ -92,6 +94,10 @@ export function crawlQueue(
 			if (origin === undefined) return;
 			started.delete(item);
 			running.set(origin, (running.get(origin) ?? 1) - 1);
+		},
+		revisit(items) {
+			for (const item of items)
+				wait({ item, origin: new URL(item.url).origin, order: order++ });
 		},
 		rateLimited(item) {
 			const origin = started.get(item) ?? new URL(item.url).origin;

@@ -94,7 +94,9 @@ describe("folder writer", () => {
 			changed: [],
 			removed: [],
 			unchanged: 0,
-			kept: 0,
+			moved: [],
+			kept: [],
+			unlinked: [],
 			complete: true,
 		});
 		expect(await files(dir)).toEqual(
@@ -219,7 +221,9 @@ describe("folder writer", () => {
 		expect(summary).toMatchObject({
 			pages: 2,
 			removed: ["old/deep/page"],
-			kept: 0,
+			moved: [],
+			kept: [],
+			unlinked: [],
 			complete: true,
 		});
 		expect(await files(dir)).toEqual(
@@ -240,7 +244,7 @@ describe("folder writer", () => {
 		expect(summary).toMatchObject({
 			pages: 1,
 			removed: [],
-			kept: 2,
+			kept: ["a", "b"],
 			complete: false,
 		});
 		expect(await files(dir)).toEqual(
@@ -268,7 +272,7 @@ describe("folder writer", () => {
 		expect(summary).toMatchObject({
 			pages: 0,
 			removed: [],
-			kept: 2,
+			kept: ["a", "guide"],
 			complete: false,
 		});
 		expect(await files(dir)).toEqual(
@@ -601,7 +605,10 @@ describe("folder commits", () => {
 			}),
 		);
 		// The next run replays the commit first, then reads nothing new.
-		expect(await write(dir, [])).toMatchObject({ pages: 0, kept: 2 });
+		expect(await write(dir, [])).toMatchObject({
+			pages: 0,
+			kept: ["guide", "new"],
+		});
 		expect(await files(dir)).toEqual(
 			sorted(folderIndexName, "guide.md", "new.md"),
 		);

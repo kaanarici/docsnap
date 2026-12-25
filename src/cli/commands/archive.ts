@@ -1,7 +1,7 @@
 import { archive, at, history } from "../../archive/archive.ts";
 import type { ArchiveFlags, RepoFlags } from "../../command/args.ts";
 import { succeed } from "../respond.ts";
-import { crawlWarnings, readNothing } from "./crawl.ts";
+import { crawlWarnings, folderWarnings, readNothing } from "./crawl.ts";
 
 export async function runArchive(
 	url: string,
@@ -10,14 +10,17 @@ export async function runArchive(
 ): Promise<void> {
 	const result = await archive(url, { ...flags, signal });
 	if (result.crawl.pages === 0) return readNothing(url, result.crawl);
-	const { added, changed, removed } = result.folder;
+	const { added, changed, moved, removed } = result.folder;
 	succeed(
 		{
 			message: result.commit
-				? `Archived ${result.crawl.pages} pages: ${added.length} added, ${changed.length} changed, ${removed.length} removed.`
+				? `Archived ${result.crawl.pages} pages: ${added.length} added, ${changed.length} changed, ${moved.length} moved, ${removed.length} removed.`
 				: `Archived ${result.crawl.pages} pages; nothing changed.`,
 			next: "Run docsnap history <url> to see a page's versions.",
-			warnings: crawlWarnings(result.crawl),
+			warnings: [
+				...crawlWarnings(result.crawl),
+				...folderWarnings(result.folder),
+			],
 		},
 		result,
 	);
